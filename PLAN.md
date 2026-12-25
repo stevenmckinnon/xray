@@ -65,7 +65,7 @@ Status: pending, running, review, done, blocked.
 | T2 | Engine performance and resilience | `src/client/{analyse,tokens,cssom,record,affinity,color}.ts`, their tests, `scripts/bench*` | none | done |
 | T3 | CLI polish | `src/cli/**`, `src/shared/recording.ts`, their tests | none | done |
 | T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | done |
-| T11 | Site design, layout and copy rethink | `site/**` | T4 | running |
+| T11 | Site design, layout and copy rethink | `site/**` | T4 | done |
 | T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | done |
 | T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | running |
 | T7 | README, contributing notes, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**` | T1 to T6 | pending |
@@ -222,6 +222,10 @@ describes the release, `CONTRIBUTING.md` matches the checks that exist.
 | 25 Dec | ~~Site keeps its blueprint identity; this pass fixes quality rather than rebranding.~~ Superseded the same day. | Steve widened the scope: the site's design, layout and copy may be rethought. |
 | 25 Dec | The rethink is its own task (T11) after T4, not a change to T4 mid-flight. | T4 lays measurable foundations (metadata, performance, contrast, copy rules); a redesign on top of a finished baseline is easier to review than a moving one. Renders go to Steve before production. |
 | 25 Dec | Wider framework support (SvelteKit, Astro, Nuxt, plain webpack) is out of scope and listed as outstanding. | Each needs its own injection path and fixture; not safe to bolt on inside this job. |
+| 25 Dec | One pull request, not two. | The redesigned site feature-detects the client and was verified against both the published 0.4.2 and the 0.5.0 build, so it no longer has to wait for the publish. One PR keeps all work on the pushed branch and removes a hand-over step. The release bot still bumps the site's dependency after publish. |
+| 25 Dec | Counts are by verdict, not by severity, everywhere. | A missing token is not off-scale and an untokenised value is not drift. The CLI already worded its totals by verdict; the overlay now matches. |
+| 25 Dec | Near misses need a token named for the property; a rule's own variables and viewport-sized tokens are never candidates. | Found by comparing old and new engine on 2,223 real elements. All three were producing confident findings from coincidences, against the rule that xray never reports what it is not sure of. |
+| 25 Dec | The site must pass its own tool. | Visitors are invited to inspect any element, and the new engine sees Tailwind arbitrary values the old one could not. |
 
 ## Outstanding
 

@@ -59,3 +59,11 @@ describe('colorDistance', () => {
     expect(colorDistance(lab('rgb(0, 0, 0)'), lab('rgba(0, 0, 0, 0.5)'))).toBeGreaterThan(0.5);
   });
 });
+
+describe('forms the parser does not model', () => {
+  // Null sends the caller to the browser's computed value. NaN would go into the report.
+  it.each(['rgb(from red r g b)', 'oklch(calc(1 - 0.5) 0.1 20)', 'hsl(0.5turn 50% 50%)', 'rgb(1 2 3 / calc(1/2))'])(
+    'returns null for %s',
+    (input) => expect(parseColor(input)).toBeNull(),
+  );
+});

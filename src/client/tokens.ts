@@ -14,7 +14,7 @@
  */
 
 import { parseColor, type Lab } from './color.js';
-import type { Collected } from './cssom.js';
+import type { Collected, CollectedRule } from './cssom.js';
 import { AXIS_MIN_TOKENS } from '../shared/types.js';
 
 /** Values no real token is likely to hold, used to detect "var() was invalid here". */
@@ -34,6 +34,11 @@ export interface TokenIndex {
   tokens: Map<string, ResolvedToken>;
   /** Rounded px → token names holding that value in this context. */
   byLength: Map<number, string[]>;
+  /**
+   * Tokens whose length depends on the window or a container, by the text that says so.
+   * Kept out of `byLength`: `100dvh` is 900px only until someone resizes the window.
+   */
+  fluid: Map<string, string[]>;
   colors: { name: string; lab: Lab }[];
   signature: string;
 }
@@ -229,20 +234,42 @@ function shortenLabels(variants: Variant[]): Variant[] {
 export function discoverAxes(collected: Collected, minTokens = AXIS_MIN_TOKENS): Axis[] {
   const byClassSet = new Map<string, Axis>();
 
+  // Both answers are properties of the rule, not of the token, and a theme block declares
+  // hundreds of tokens under one selector. Working them out per token made this quadratic
+  // in the size of a theme.
+  const conditions = new Map<CollectedRule, Map<string, Variant>>();
+  const declared = new Map<CollectedRule, Map<string, string[]>>();
+  const conditionsOf = (rule: CollectedRule) => {
+    let found = conditions.get(rule);
+    if (!found) conditions.set(rule, (found = new Map(conditionsIn(rule.selector).map((v) => [v.raw, v]))));
+    return found;
+  };
+  const declaredBy = (rule: CollectedRule, token: string): string[] => {
+    let found = declared.get(rule);
+    if (!found) {
+      found = new Map();
+      for (const decl of rule.declarations) {
+        const values = found.get(decl.prop);
+        if (values) values.push(decl.value);
+        else found.set(decl.prop, [decl.value]);
+      }
+      declared.set(rule, found);
+    }
+    return found.get(token) ?? [];
+  };
+
   for (const [token, rules] of collected.declarationsByToken) {
     if (rules.length < 2) continue;
 
     const values = new Set<string>();
     for (const rule of rules) {
-      for (const decl of rule.declarations) {
-        if (decl.prop === token) values.add(decl.value);
-      }
+      for (const value of declaredBy(rule, token)) values.add(value);
     }
     if (values.size < 2) continue;
 
     // Conditions common to every declaring selector are context, not axis:
     // `.salt-theme` appears on all of them, `[data-mode=dark]` does not.
-    const conditionSets = rules.map((r) => new Map(conditionsIn(r.selector).map((v) => [v.raw, v])));
+    const conditionSets = rules.map(conditionsOf);
     const shared = new Set(conditionSets[0]?.keys() ?? []);
     for (const set of conditionSets.slice(1)) {
       for (const raw of [...shared]) if (!set.has(raw)) shared.delete(raw);
@@ -385,12 +412,6 @@ export function tokenNamesInScope(el: Element, fallback: string[]): string[] {
   return names.length ? names : fallback;
 }
 
-interface ProbeHost {
-  host: HTMLElement;
-  spans: HTMLElement[];
-  dispose(): void;
-}
-
 /**
  * Styles that keep an injected node from disturbing the page.
  *
@@ -413,77 +434,175 @@ const OUT_OF_FLOW = [
   'contain:strict',
 ];
 
-function makeProbeHost(parent: Element, tokenNames: string[]): ProbeHost {
-  const host = document.createElement('div');
-  host.setAttribute('data-xray', 'probe');
-  // Invisible and out of flow, but still inheriting — font-size has to come
-  // through for `em`-based tokens to resolve as they would on the real element.
-  host.style.cssText = [
-    ...OUT_OF_FLOW,
-    `letter-spacing:${LENGTH_SENTINEL}`,
-    `color:${COLOR_SENTINEL}`,
-  ].join(';');
-
-  const spans: HTMLElement[] = [];
-  const frag = document.createDocumentFragment();
-  for (const name of tokenNames) {
-    const span = document.createElement('span');
-    span.style.setProperty('letter-spacing', `var(${name})`);
-    span.style.setProperty('color', `var(${name})`);
-    spans.push(span);
-    frag.appendChild(span);
-  }
-  host.appendChild(frag);
-  parent.appendChild(host);
-
-  return {
-    host,
-    spans,
-    dispose() {
-      host.remove();
-    },
-  };
+/** What one piece of token text means, independent of which token held it. */
+interface Resolution {
+  kind: ResolvedToken['kind'];
+  value: string;
+  px?: number;
+  lab?: Lab;
 }
 
-function readProbe(span: HTMLElement, name: string): ResolvedToken {
+const NOT_COMPARABLE: Resolution = { kind: 'other', value: '' };
+
+/** The probe's own property. Named so no page stylesheet can be declaring it. */
+const PROBE_PROPERTY = '--xray-probe';
+
+/**
+ * Units that resolve against the element's own font, so the same text means different
+ * lengths on two elements. `%` is not here: a percentage never becomes a px length.
+ */
+const FONT_SIZE_UNIT = /[\d.]em\b/i;
+const FONT_METRIC_UNIT = /[\d.](?:ex|ch|cap|ic|lh)\b/i;
+
+/** Text whose colour depends on `color-scheme` rather than on any token. */
+export const SCHEME_DEPENDENT =
+  /light-dark\(|(?<![-\w])(?:canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)(?![-\w])/i;
+
+/**
+ * Text with a different answer on every element, whatever theme it is in: container
+ * units, tree-counting functions, `random()`. There is no "value of this token here" to
+ * compare a literal with, so these are never offered as a match.
+ */
+const PER_ELEMENT = /[\d.]cq(?:w|h|i|b|min|max)\b|\bsibling-(?:index|count)\(|\brandom\(/i;
+
+/** Units that measure the window. */
+export const VIEWPORT_UNIT = /[\d.][sld]?v(?:w|h|i|b|min|max)\b/i;
+/** Text whose length is a share of something, so equal to an absolute one only by accident. */
+const isFluid = (text: string) => VIEWPORT_UNIT.test(text) || PER_ELEMENT.test(text) || /[\d.]%/.test(text);
+
+const VAR_REFERENCE = /var\(\s*(--[^\s,)]+)/gi;
+
+const fontSizeOf = (cs: CSSStyleDeclaration) => cs.fontSize;
+const fontMetricsOf = (cs: CSSStyleDeclaration) => `${cs.fontSize}/${cs.lineHeight}/${cs.fontWeight}/${cs.fontFamily}`;
+
+/** Everything about an element, besides the text itself, that decides what `text` means. */
+function dependencies(text: string, cs: CSSStyleDeclaration): string {
+  let out = '';
+  if (FONT_METRIC_UNIT.test(text)) out += `|${fontMetricsOf(cs)}`;
+  else if (FONT_SIZE_UNIT.test(text)) out += `|${fontSizeOf(cs)}`;
+  if (SCHEME_DEPENDENT.test(text)) out += `|${cs.colorScheme}`;
+  return out;
+}
+
+/**
+ * Ask the browser what each piece of text computes to, as a length and as a colour.
+ *
+ * The text goes in through a custom property and `var()` rather than being written into
+ * `letter-spacing` directly, so it is parsed exactly as it would be where the token is
+ * used, including in a quirks-mode document, and an unusable value inherits the sentinel.
+ *
+ * `!important` because a page rule as ordinary as `* { letter-spacing: 0 !important }`
+ * would otherwise answer for every probe.
+ */
+function measure(parent: Element, texts: string[], context?: CSSStyleDeclaration): Resolution[] | null {
+  const host = document.createElement('div');
+  host.setAttribute('data-xray', 'probe');
+  // Invisible and out of flow, but still inheriting: font-size has to come through for
+  // `em`-based tokens to resolve as they would on the real element.
+  host.style.cssText = [
+    ...OUT_OF_FLOW,
+    `letter-spacing:${LENGTH_SENTINEL} !important`,
+    `color:${COLOR_SENTINEL} !important`,
+  ].join(';');
+  if (context) {
+    for (const prop of ['font-size', 'line-height', 'font-weight', 'font-family', 'color-scheme']) {
+      host.style.setProperty(prop, context.getPropertyValue(prop));
+    }
+  }
+
+  const spans = texts.map((text) => {
+    const span = document.createElement('span');
+    span.style.cssText = `letter-spacing:var(${PROBE_PROPERTY}) !important;color:var(${PROBE_PROPERTY}) !important`;
+    span.style.setProperty(PROBE_PROPERTY, text);
+    host.appendChild(span);
+    return span;
+  });
+
+  parent.appendChild(host);
+  try {
+    // A node outside the flat tree has no computed style at all.
+    if (!getComputedStyle(host).letterSpacing) return null;
+    return spans.map(readProbe);
+  } finally {
+    host.remove();
+  }
+}
+
+function readProbe(span: HTMLElement): Resolution {
   const cs = getComputedStyle(span);
   const spacing = cs.letterSpacing;
-  const color = cs.color;
 
-  if (spacing && spacing !== 'normal' && spacing !== LENGTH_SENTINEL) {
+  // `px` has to be checked for: engines that accept a percentage here hand it back as
+  // one, and `50%` read as a number is a token claiming to be 50px.
+  if (spacing.endsWith('px') && spacing !== LENGTH_SENTINEL) {
     const px = parseFloat(spacing);
-    if (Number.isFinite(px)) return { name, kind: 'length', value: `${round(px)}px`, px };
+    if (Number.isFinite(px)) return { kind: 'length', value: `${round(px)}px`, px };
   }
+  const color = cs.color;
   if (color && color !== COLOR_SENTINEL) {
     const lab = parseColor(color);
-    if (lab) return { name, kind: 'color', value: color, lab };
+    if (lab) return { kind: 'color', value: color, lab };
   }
-  return { name, kind: 'other', value: '' };
+  return NOT_COMPARABLE;
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
+/** The class and attributes `applyVariant` and `clearVariant` can touch, as they were. */
+function snapshot(el: Element, axis: Axis): () => void {
+  const names = new Set(axis.variants.flatMap((v) => (v.kind === 'base' ? [] : [v.kind === 'class' ? 'class' : v.name])));
+  const before = [...names].map((name) => [name, el.getAttribute(name)] as const);
+  return () => {
+    for (const [name, value] of before) {
+      if (el.getAttribute(name) === value) continue;
+      if (value === null) el.removeAttribute(name);
+      else el.setAttribute(name, value);
+    }
+  };
+}
+
+/** One theme context: every element in it sees the same tokens with the same values. */
+interface Context {
+  signature: string;
+  index: TokenIndex | null;
+  /** Axis name, then token, then variant: what `acrossAxis` has already worked out. */
+  across: Map<string, Map<string, Map<string, string>>>;
+}
+
+/**
+ * How many contexts to keep. A page has a handful, but one that sets a custom property
+ * inline on every row of a list has one per row, and each holds every token there is.
+ */
+const MAX_CONTEXTS = 64;
+const MAX_RESOLUTIONS = 20_000;
+
 export class TokenResolver {
-  private cache = new Map<string, TokenIndex>();
-  private overridable: string[] | null = null;
+  /** Least recently used first. */
+  private contexts = new Map<string, Context>();
   /**
-   * Memo for `acrossAxis`, keyed by scope as well as token and axis.
+   * What token text resolves to, kept across contexts.
    *
-   * Every finding now probes its named token under every variant, and a sweep
-   * analyses many elements that share one scope, so the same question is asked
-   * repeatedly. Keyed on the same signature as the index, which is what makes it
-   * safe: a local override changes the signature, so a scope with an override
-   * cannot read another scope's answer.
+   * Measuring is the expensive part of an index: a probe per token, and a style pass to
+   * read them back. Reading a token's *text* off the element costs nothing by
+   * comparison, and two contexts agree on most of it, as do a token and its aliases. So
+   * each distinct text is measured once, and a new context only pays for what it changed.
    */
-  private variants = new Map<string, Map<string, string>>();
+  private resolutions = new Map<string, Resolution>();
+  private overridable: Set<string> | null = null;
+  /** Axis name, then token: the answers `mayMove` has given. */
+  private movable = new Map<string, Map<string, boolean>>();
+  /** Root font size and viewport, as of everything remembered below. */
+  private environment = '';
+  private fontUnits: { size: boolean; metrics: boolean } | null = null;
   /**
-   * Signatures are read from live computed style, so they are not free — and with
-   * the override-sensitive tokens folded in, computing one costs more than the probe
-   * a memo lookup saves. Caching per element made the memo worth having instead of a
-   * pessimisation. Replaced wholesale on `invalidate`, since a WeakMap cannot be
-   * cleared and a stale signature would hand back another scope's answer.
+   * Which context an element was last seen in, and what it looked like at the time.
+   *
+   * A signature reads every token that could have been overridden, which is most of the
+   * cost of inspecting an element for the first time. `witness` is what makes reusing it
+   * safe when a class or attribute above the element changes: the app switching its own
+   * theme does not tell xray it has done so.
    */
-  private signatures = new WeakMap<Element, string>();
+  private seen = new WeakMap<Element, { witness: string; signature: string }>();
 
   constructor(
     private collected: Collected,
@@ -493,8 +612,8 @@ export class TokenResolver {
   /**
    * Tokens whose value can differ between two elements in this document.
    *
-   * A token declared only by rules that apply to the whole document — `:root`,
-   * `html`, `html.dark` — has one value everywhere, so it cannot tell two contexts
+   * A token declared only by rules that apply to the whole document (`:root`,
+   * `html`, `html.dark`) has one value everywhere, so it cannot tell two contexts
    * apart. One declared anywhere else can: the component-level override hook that
    * every design system ships (`.my-card { --spacing-100: 20px }`) is exactly this.
    *
@@ -502,25 +621,158 @@ export class TokenResolver {
    * fingerprinting *every* token would mean hundreds of reads per element, and
    * fingerprinting none is the bug this replaces.
    */
-  private overridableTokens(): string[] {
+  private overridableTokens(): Set<string> {
     if (this.overridable) return this.overridable;
     const root = document.documentElement;
-    const out: string[] = [];
+    const isLocal = new Map<CollectedRule, boolean>();
+    const local = (rule: CollectedRule): boolean => {
+      // A rule we could not evaluate might apply here and not there, so treat it
+      // as local rather than assume it is harmless.
+      if (rule.conditional || rule.scopes) return true;
+      try {
+        return !root.matches(rule.selector);
+      } catch {
+        return true;
+      }
+    };
+    const out = new Set<string>();
     for (const [token, rules] of this.collected.declarationsByToken) {
-      const local = rules.some((rule) => {
-        // A rule we could not evaluate might apply here and not there, so treat it
-        // as local rather than assume it is harmless.
-        if (rule.conditional) return true;
-        try {
-          return !root.matches(rule.selector);
-        } catch {
-          return true;
-        }
-      });
-      if (local) out.push(token);
+      for (const rule of rules) {
+        let answer = isLocal.get(rule);
+        if (answer === undefined) isLocal.set(rule, (answer = local(rule)));
+        if (!answer) continue;
+        out.add(token);
+        break;
+      }
     }
     this.overridable = out;
     return out;
+  }
+
+  /**
+   * Whether `token` belongs to Tailwind's machinery rather than to anybody's theme.
+   *
+   * Its utilities pass values to each other through `--tw-*`, so on an element with several
+   * of them, one utility's variable would be offered as the explanation for another's
+   * value. The name alone is not enough: `prefix(tw)` puts the project's own theme under
+   * `--tw-*` as well. Those are declared on `:root`, and the machinery never is.
+   */
+  private isMachinery(token: string): boolean {
+    if (!token.startsWith('--tw-')) return false;
+    const rules = this.collected.declarationsByToken.get(token) ?? [];
+    return !rules.some((rule) => /:root|:host|(?<![-\w.#])html(?![-\w])/.test(rule.selector));
+  }
+
+  /**
+   * Whether a token's length depends on the window, or on whatever contains the element.
+   *
+   * An ordinary custom property computes to its own text with every `var()` filled in, so
+   * the text at the element settles it. One given a type by `@property` computes to a px
+   * value, so for those the declarations have to be followed instead.
+   */
+  private isFluidToken(token: string, text: string): boolean {
+    if (isFluid(text)) return true;
+    if (!this.collected.typedTokens?.size) return false;
+    const seen = new Set([token]);
+    for (const name of seen) {
+      // Past an untyped token whose own text is known to be absolute there is still
+      // whatever typed ones it was built from, so follow them all.
+      for (const rule of this.collected.declarationsByToken.get(name) ?? []) {
+        const declared = rule.style.getPropertyValue(name);
+        for (const [, reference] of declared.matchAll(VAR_REFERENCE)) seen.add(reference!);
+        if (this.collected.typedTokens.has(name) && isFluid(declared)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether any token is written in units that depend on the font of whoever reads it. */
+  private fontRelative(): { size: boolean; metrics: boolean } {
+    if (this.fontUnits) return this.fontUnits;
+    // An unreadable sheet could be declaring anything, so assume the worst of it.
+    const unknown = this.collected.skippedSheets.length > 0;
+    const units = { size: unknown, metrics: unknown };
+    for (const [token, rules] of this.collected.declarationsByToken) {
+      if (units.size && units.metrics) break;
+      for (const rule of rules) {
+        const text = rule.style.getPropertyValue(token);
+        units.size ||= FONT_SIZE_UNIT.test(text);
+        units.metrics ||= FONT_METRIC_UNIT.test(text);
+      }
+    }
+    this.fontUnits = units;
+    return units;
+  }
+
+  /**
+   * Whether switching `axis` could change `token` at all, judged from the stylesheets.
+   *
+   * Finding out by experiment is expensive when the answer is no. A nested probe that
+   * comes back unmoved proves nothing, so it has to be followed by swapping the class on
+   * the owner, and most tokens do not vary on most axes: every spacing value was
+   * restyling the whole page to confirm that dark mode leaves it alone.
+   *
+   * So this answers "no" only when every declaration the token can be built from is one we
+   * have read, none is written against the axis, and none reads anything a class could
+   * change by another route. Anything short of that is a maybe, and maybes are probed.
+   */
+  private mayMove(token: string, axis: Axis): boolean {
+    let known = this.movable.get(axis.name);
+    if (!known) this.movable.set(axis.name, (known = new Map()));
+    const answer = known.get(token);
+    if (answer !== undefined) return answer;
+
+    const names = axis.variants.filter((v) => v.kind !== 'base').map((v) => v.name);
+    const seen = new Set([token]);
+    const moves = () => {
+      if (this.collected.skippedSheets.length) return true;
+      // A Set visits what is added to it while it is being iterated.
+      for (const name of seen) {
+        const rules = this.collected.declarationsByToken.get(name);
+        if (!rules) return true;
+        for (const rule of rules) {
+          if (rule.conditional || rule.scopes || rule.selector.includes('[class')) return true;
+          // Compared without escapes, since `name` has already had its own removed. A
+          // substring match errs towards probing.
+          const selector = unescapeClass(rule.selector);
+          if (names.some((variant) => selector.includes(variant))) return true;
+
+          const text = rule.style.getPropertyValue(name);
+          if (SCHEME_DEPENDENT.test(text) || FONT_SIZE_UNIT.test(text) || FONT_METRIC_UNIT.test(text)) return true;
+          for (const [, reference] of text.matchAll(VAR_REFERENCE)) seen.add(reference!);
+        }
+      }
+      return false;
+    };
+    const result = moves();
+    known.set(token, result);
+    return result;
+  }
+
+  /** Which context `el` is in, creating it if this is the first element seen there. */
+  private context(el: Element): Context {
+    // `rem` and `vw` mean something new everywhere at once, and nothing on the element
+    // says so.
+    const environment = `${getComputedStyle(document.documentElement).fontSize}/${innerWidth}x${innerHeight}`;
+    if (environment !== this.environment) {
+      this.invalidate();
+      this.environment = environment;
+    }
+
+    const witness = witnessOf(el);
+    const seen = this.seen.get(el);
+    const signature = seen?.witness === witness ? seen.signature : this.computeSignature(el);
+
+    let context = this.contexts.get(signature);
+    if (context) this.contexts.delete(signature);
+    else context = { signature, index: null, across: new Map() };
+    this.contexts.set(signature, context);
+    if (this.contexts.size > MAX_CONTEXTS) this.contexts.delete(this.contexts.keys().next().value!);
+
+    // The context's own copy of the string: equal, but shared, and these run to tens of
+    // kilobytes each on a page with a few hundred overridable tokens.
+    if (seen?.witness !== witness) this.seen.set(el, { witness, signature: context.signature });
+    return context;
   }
 
   /**
@@ -528,11 +780,11 @@ export class TokenResolver {
    * reuse an index across the (usually many) elements that share one.
    *
    * The token values matter, not just the token names. `count` was meant to catch
-   * a subtree that declares its own tokens, and it does — but an override *replaces*
+   * a subtree that declares its own tokens, and it does, but an override *replaces*
    * a value without changing the count, so a locally overridden token produced a
    * signature identical to the theme's and reused the theme's index. On the
    * playground that made `padding: 20px` inside `.override` report as
-   * `--salt-spacing-250` — the token that happens to hold 20px at the root — and
+   * `--salt-spacing-250` (the token that happens to hold 20px at the root) and
    * then claim the element "renders wrong at high, low, mobile, touch", when the
    * override pins it to 20px at every density. A false positive at high severity,
    * in the verdict this tool exists to produce.
@@ -540,192 +792,293 @@ export class TokenResolver {
    * `getPropertyValue` is used rather than a probe: custom properties inherit and
    * can be read straight off the element, so this costs a string read each and needs
    * no DOM insertion.
+   *
+   * Font size is only part of it when some token is written in `em` or similar. It used
+   * to be unconditional, which split one theme into a context per font size and resolved
+   * every token again for each of them, to the same answers.
    */
-  private signature(el: Element): string {
-    const cached = this.signatures.get(el);
-    if (cached !== undefined) return cached;
-    const computed = this.computeSignature(el);
-    this.signatures.set(el, computed);
-    return computed;
-  }
-
   private computeSignature(el: Element): string {
     const parts: string[] = [];
     for (const axis of this.axes) {
       parts.push(`${axis.name}=${activeVariant(el, axis)?.raw ?? '-'}`);
     }
     const cs = getComputedStyle(el);
-    parts.push(`fs=${cs.fontSize}`, `cs=${cs.colorScheme}`, `count=${cs.length}`);
-    for (const token of this.overridableTokens()) {
-      parts.push(`${token}=${cs.getPropertyValue(token)}`);
+    parts.push(`cs=${cs.colorScheme}`, `count=${cs.length}`);
+
+    let { size, metrics } = this.fontRelative();
+    const overridable = this.overridableTokens();
+    // Declarations we have not read: a shadow root's own sheets, or a sheet from another
+    // origin. Any token could be overridden there, so none can be assumed constant.
+    const blind = this.collected.skippedSheets.length > 0 || el.getRootNode() !== document;
+    if (blind) {
+      size = metrics = true;
+      for (const token of tokenNamesInScope(el, this.collected.tokenNames)) {
+        parts.push(`${token}=${cs.getPropertyValue(token)}`);
+      }
+    } else {
+      // Values alone: these are the same tokens in the same order for every element.
+      for (const token of overridable) parts.push(cs.getPropertyValue(token));
+      // `style="--space-100: 20px"` overrides a token without any rule saying so.
+      for (const token of inlineTokens(el)) {
+        if (overridable.has(token)) continue;
+        const value = cs.getPropertyValue(token);
+        parts.push(`${token}=${value}`);
+        size ||= FONT_SIZE_UNIT.test(value);
+        metrics ||= FONT_METRIC_UNIT.test(value);
+      }
     }
+    if (metrics) parts.push(`font=${fontMetricsOf(cs)}`);
+    else if (size) parts.push(`font=${fontSizeOf(cs)}`);
     return parts.join(';');
   }
 
-  /** Resolve every token in the document, in this element's context. */
-  index(el: Element): TokenIndex {
-    const signature = this.signature(el);
-    const hit = this.cache.get(signature);
-    if (hit) return hit;
+  /** What each piece of token text means at `at`, measuring only what is not yet known. */
+  private resolve(texts: Iterable<string>, at: Element): Map<string, Resolution> {
+    const cs = getComputedStyle(at);
+    const out = new Map<string, Resolution>();
+    const unknown = new Map<string, string>();
+    for (const text of texts) {
+      if (out.has(text) || unknown.has(text)) continue;
+      if (text === '' || PER_ELEMENT.test(text)) {
+        out.set(text, NOT_COMPARABLE);
+        continue;
+      }
+      const key = text + dependencies(text, cs);
+      const known = this.resolutions.get(key);
+      if (known) out.set(text, known);
+      else unknown.set(text, key);
+    }
+    if (!unknown.size) return out;
 
-    const names = tokenNamesInScope(el, this.collected.tokenNames);
     // Inside the element, never beside it. A sibling changes `el`'s own
     // :nth-child/:last-child matching, which would corrupt the values we are
     // about to read off it. A child only affects `el`'s descendants, which we
     // never measure.
-    const probe = makeProbeHost(el, names);
+    //
+    // An `<input>` or a component host that slots nothing does not render its children,
+    // so a probe there has no style to read. The token's text has already been read from
+    // the right place, so what is left to ask is what that text means, and that can be
+    // asked anywhere given the same font and colour scheme.
+    const list = [...unknown.keys()];
+    const measured = measure(at, list) ?? measure(document.documentElement, list, cs);
+    if (this.resolutions.size > MAX_RESOLUTIONS) this.resolutions.clear();
+    list.forEach((text, i) => {
+      const resolution = measured?.[i] ?? NOT_COMPARABLE;
+      out.set(text, resolution);
+      if (measured) this.resolutions.set(unknown.get(text)!, resolution);
+    });
+    return out;
+  }
+
+  /** Whether `index` would answer from memory. */
+  hasIndex(el: Element): boolean {
+    return this.context(el).index !== null;
+  }
+
+  /** Whether `acrossAxis` would answer from memory. */
+  hasProbed(el: Element, token: string, axis: Axis): boolean {
+    return this.context(el).across.get(axis.name)?.has(token) ?? false;
+  }
+
+  /** Resolve every token in the document, in this element's context. */
+  index(el: Element): TokenIndex {
+    const context = this.context(el);
+    if (context.index) return context.index;
+
+    const cs = getComputedStyle(el);
+    const texts = new Map(
+      tokenNamesInScope(el, this.collected.tokenNames).map((name) => [name, cs.getPropertyValue(name).trim()]),
+    );
+    const resolved = this.resolve(texts.values(), el);
+
     const tokens = new Map<string, ResolvedToken>();
     const byLength = new Map<number, string[]>();
+    const fluid = new Map<string, string[]>();
     const colors: { name: string; lab: Lab }[] = [];
+    const push = <K>(map: Map<K, string[]>, key: K, name: string) => {
+      const bucket = map.get(key);
+      if (bucket) bucket.push(name);
+      else map.set(key, [name]);
+    };
+    for (const [name, text] of texts) {
+      const resolution = resolved.get(text)!;
+      tokens.set(name, { name, ...resolution });
+      if (this.isMachinery(name)) continue;
+      if (resolution.px !== undefined) {
+        if (this.isFluidToken(name, text)) push(fluid, text, name);
+        else push(byLength, round(resolution.px), name);
+      } else if (resolution.lab) {
+        colors.push({ name, lab: resolution.lab });
+      }
+    }
 
-    try {
-      for (let i = 0; i < names.length; i++) {
-        const name = names[i]!;
-        const resolved = readProbe(probe.spans[i]!, name);
-        tokens.set(name, resolved);
-        if (resolved.kind === 'length' && resolved.px !== undefined) {
-          const key = round(resolved.px);
-          const bucket = byLength.get(key);
-          if (bucket) bucket.push(name);
-          else byLength.set(key, [name]);
-        } else if (resolved.kind === 'color' && resolved.lab) {
-          colors.push({ name, lab: resolved.lab });
+    context.index = { tokens, byLength, fluid, colors, signature: context.signature };
+    return context.index;
+  }
+
+  /** What each token resolves to at `el`, right now. */
+  private valuesAt(el: Element, tokens: string[]): Map<string, string> {
+    const cs = getComputedStyle(el);
+    const texts = tokens.map((token) => cs.getPropertyValue(token).trim());
+    const resolved = this.resolve(texts, el);
+    return new Map(tokens.map((token, i) => [token, resolved.get(texts[i]!)!.value]));
+  }
+
+  /**
+   * The same, for a nested element carrying `variant`: how a nested density or theme
+   * provider works. Null when `el` does not render its children, so nothing can be nested.
+   */
+  private valuesNested(
+    el: Element,
+    owner: HTMLElement | null,
+    axis: Axis,
+    variant: Variant,
+    tokens: string[],
+  ): Map<string, string> | null {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-xray', 'probe');
+    if (owner) {
+      for (const attr of Array.from(owner.attributes)) {
+        if (attr.name !== 'id' && attr.name !== 'style' && attr.name !== 'data-xray') {
+          wrapper.setAttribute(attr.name, attr.value);
         }
       }
-    } finally {
-      probe.dispose();
     }
+    wrapper.style.cssText = OUT_OF_FLOW.join(';');
+    for (const other of axis.variants) clearVariant(wrapper, other);
+    applyVariant(wrapper, variant);
+    // Read from a child of the provider, since that is where a component would be. Put in
+    // before the wrapper goes in, so the page sees one insertion rather than two.
+    const inner = document.createElement('div');
+    wrapper.appendChild(inner);
 
-    const index: TokenIndex = { tokens, byLength, colors, signature };
-    this.cache.set(signature, index);
-    return index;
-  }
-
-  /** What `token` resolves to at `el`, read through a probe in `el`'s own scope. */
-  private readInScope(el: Element, token: string): string {
-    const probe = makeProbeHost(el, [token]);
+    el.appendChild(wrapper);
     try {
-      return readProbe(probe.spans[0]!, token).value;
+      if (!getComputedStyle(inner).display) return null;
+      return this.valuesAt(inner, tokens);
     } finally {
-      probe.dispose();
-    }
-  }
-
-  /**
-   * Is `token` re-declared somewhere between `owner` and `el`?
-   *
-   * Custom properties inherit, so comparing the computed value at each end answers
-   * this without touching the DOM or walking a single rule.
-   */
-  private overriddenBelow(el: Element, owner: Element, token: string): boolean {
-    return getComputedStyle(el).getPropertyValue(token) !== getComputedStyle(owner).getPropertyValue(token);
-  }
-
-  /**
-   * Probe every variant but the current one by swapping the class on the owner.
-   *
-   * Synchronously, so no frame is ever painted in the wrong variant, and in a
-   * `finally` so a throw cannot leave the page stuck in it.
-   */
-  private swapAcross(
-    el: Element,
-    owner: HTMLElement,
-    current: Variant,
-    axis: Axis,
-    token: string,
-    out: Map<string, string>,
-  ): void {
-    for (const variant of axis.variants) {
-      if (variant.raw === current.raw) continue;
-      clearVariant(owner, current);
-      applyVariant(owner, variant);
-      try {
-        out.set(variant.raw, this.readInScope(el, token));
-      } finally {
-        clearVariant(owner, variant);
-        applyVariant(owner, current);
-      }
+      wrapper.remove();
     }
   }
 
   /**
    * What this token resolves to under every value of an axis.
    *
-   * Works by re-declaring the axis class on a nested probe host — the same
-   * mechanism a nested density provider uses — and falls back to briefly
+   * Works by re-declaring the axis class on a nested probe host (the same
+   * mechanism a nested density provider uses) and falls back to briefly
    * swapping the class on the owning ancestor when the tokens are declared with
    * a selector a nested element cannot match (`html.dark`, say).
+   *
+   * `alsoLikely` names other tokens that will probably be asked about in this context.
+   * Swapping a class on `<html>` restyles the whole page twice over, which on a large app
+   * costs more than everything else here put together, and it costs the same whether one
+   * token is read while it is swapped or fifty. So they are all read at once. It is only
+   * called when there is something to probe, and only ever fills the memo: a token it
+   * misses is probed when it is asked for.
+   *
+   * Memoised per context, which is what makes it safe: a local override changes the
+   * signature, so a scope with an override cannot read another scope's answer.
    */
-  acrossAxis(el: Element, token: string, axis: Axis): Map<string, string> {
-    const key = `${this.signature(el)}|${token}|${axis.name}`;
-    const memo = this.variants.get(key);
-    if (memo) return memo;
+  acrossAxis(el: Element, token: string, axis: Axis, alsoLikely?: () => Iterable<string>): Map<string, string> {
+    const { across } = this.context(el);
+    let memo = across.get(axis.name);
+    if (!memo) across.set(axis.name, (memo = new Map()));
+    const known = memo.get(token);
+    if (known) return known;
 
-    const out = new Map<string, string>();
-    const owner = this.axisOwner(el, axis);
-    const current = owner ? activeVariant(owner, axis) : null;
-    this.variants.set(key, out);
+    const wanted = new Set([token]);
+    for (const other of alsoLikely?.() ?? []) if (!memo.has(other)) wanted.add(other);
+    const found = this.probeAxis(el, [...wanted], axis);
+    for (const [name, values] of found) memo.set(name, values);
+    return found.get(token)!;
+  }
 
-    // A local override between this element and wherever the axis is declared rules
-    // the nested probe out entirely: the wrapper below sits *inside* the element, so
-    // whatever variant it carries re-declares the token underneath the override and
-    // silently discards it. The variant has to be applied at or above the overriding
-    // scope for the override to survive, which means swapping on an ancestor.
-    //
+  private probeAxis(el: Element, asked: string[], axis: Axis): Map<string, Map<string, string>> {
+    const out = new Map(asked.map((token) => [token, new Map<string, string>()]));
+    const record = (variant: Variant, values: Map<string, string>) => {
+      for (const [token, value] of values) out.get(token)!.set(variant.raw, value);
+    };
+
+    // `mayMove` has only read the document's own rules, so it cannot speak for a shadow
+    // root's, or for a token set in a `style` attribute.
+    const unread = el.getRootNode() !== document || inlineTokens(el).size > 0;
+    const fixed = unread ? [] : asked.filter((token) => !this.mayMove(token, axis));
+    if (fixed.length) {
+      const values = this.valuesAt(el, fixed);
+      for (const variant of axis.variants) record(variant, values);
+    }
+    const tokens = asked.filter((token) => !fixed.includes(token));
+    if (!tokens.length) return out;
+
     // `documentElement` when there is no owner, because a page sitting at the base
     // variant has nothing carrying the axis and still needs its other variants
     // probed. Getting this wrong is what made `padding: 20px` inside
     // `.override { --space-100: 20px }` report as locked to one density and "wrong at
     // compact, cosy", when the override pins it to 20px at every density and the
     // element renders correctly everywhere.
+    const owner = this.axisOwner(el, axis);
     const target = owner ?? document.documentElement;
-    const here = current ?? activeVariant(target, axis);
-    if (here && this.overriddenBelow(el, target, token)) {
-      out.set(here.raw, this.readInScope(el, token));
-      this.swapAcross(el, target, here, axis, token, out);
-      return out;
-    }
+    const here = activeVariant(target, axis);
 
-    // Inside the element, not inside the theme provider: a component that
-    // overrides a token locally (`--saltButton-height`, `--salt-spacing-100` on a
-    // wrapper) must have that override reflected in every variant we report.
-    const parent = el;
+    // A local override between this element and wherever the axis is declared rules
+    // the nested probe out entirely: the wrapper sits *inside* the element, so
+    // whatever variant it carries re-declares the token underneath the override and
+    // silently discards it. The variant has to be applied at or above the overriding
+    // scope for the override to survive, which means swapping on an ancestor.
+    //
+    // Custom properties inherit, so comparing the computed value at each end answers
+    // "is it re-declared in between" without touching the DOM or walking a single rule.
+    const mine = getComputedStyle(el);
+    const theirs = getComputedStyle(target);
+    const swap = here ? tokens.filter((t) => mine.getPropertyValue(t) !== theirs.getPropertyValue(t)) : [];
+    const overridden = new Set(swap);
+    let nested = tokens.filter((t) => !overridden.has(t));
 
-    for (const variant of axis.variants) {
-      // A nested element re-declaring the axis gets the axis's values, which is
-      // exactly how a nested density or theme provider works.
-      const wrapper = document.createElement('div');
-      wrapper.setAttribute('data-xray', 'probe');
-      if (owner) {
-        wrapper.className = owner.className;
-        for (const attr of Array.from(owner.attributes)) {
-          if (attr.name !== 'class' && attr.name !== 'id' && attr.name !== 'style') {
-            wrapper.setAttribute(attr.name, attr.value);
-          }
-        }
+    for (const variant of nested.length ? axis.variants : []) {
+      // Inside the element, not inside the theme provider: a component that
+      // overrides a token locally (`--saltButton-height`, `--salt-spacing-100` on a
+      // wrapper) must have that override reflected in every variant we report.
+      const values = this.valuesNested(el, owner, axis, variant, nested);
+      if (values) {
+        record(variant, values);
+        continue;
       }
-      wrapper.style.cssText = OUT_OF_FLOW.join(';');
-      for (const other of axis.variants) clearVariant(wrapper, other);
-      applyVariant(wrapper, variant);
-
-      parent.appendChild(wrapper);
-      try {
-        const probe = makeProbeHost(wrapper, [token]);
-        try {
-          out.set(variant.raw, readProbe(probe.spans[0]!, token).value);
-        } finally {
-          probe.dispose();
-        }
-      } finally {
-        wrapper.remove();
+      // Nothing renders inside this element, so ask from above for all of them.
+      if (here) {
+        for (const token of nested) overridden.add(token);
+        swap.push(...nested);
       }
+      nested = [];
+      break;
     }
-
-    if (new Set(out.values()).size > 1 || !owner || !current) return out;
 
     // Re-declaring on a nested element did not move the value, so the token must
     // be declared against a selector only the ancestor can match (`html.dark`).
-    this.swapAcross(el, owner, current, axis, token, out);
+    if (owner) swap.push(...nested.filter((token) => new Set(out.get(token)!.values()).size < 2));
+    if (!here || !swap.length) return out;
+
+    const own = swap.filter((token) => overridden.has(token));
+    if (own.length) record(here, this.valuesAt(el, own));
+
+    // Synchronously, so no frame is ever painted in the wrong variant, and in a
+    // `finally` so a throw cannot leave the page stuck in it. Put back from a snapshot
+    // rather than by re-applying `here`, which would reorder the class list, blank the
+    // value of a presence-only attribute, and drop a second variant the owner also had.
+    const restore = snapshot(target, axis);
+    try {
+      for (const variant of axis.variants) {
+        if (variant.raw === here.raw) continue;
+        // An attribute about to be given another value is not taken off first, which would
+        // put it back at the end of the element's attribute list.
+        for (const other of axis.variants) {
+          if (other.kind !== 'attr' || other.name !== variant.name) clearVariant(target, other);
+        }
+        applyVariant(target, variant);
+        record(variant, this.valuesAt(el, swap));
+      }
+    } finally {
+      restore();
+    }
     return out;
   }
 
@@ -748,8 +1101,38 @@ export class TokenResolver {
   }
 
   invalidate(): void {
-    this.cache.clear();
-    this.variants.clear();
-    this.signatures = new WeakMap();
+    this.contexts.clear();
+    this.resolutions.clear();
+    this.seen = new WeakMap();
   }
+}
+
+/**
+ * Every class and attribute from `el` to the root, plus the inherited state a signature
+ * depends on. Cheap enough to rebuild on every lookup, and different whenever the element
+ * could have moved to another context by any route short of a stylesheet changing, which
+ * is what `invalidate` is for.
+ */
+function witnessOf(el: Element): string {
+  const cs = getComputedStyle(el);
+  let out = `${cs.colorScheme};${cs.fontSize}`;
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    out += '<';
+    for (const attr of node.attributes) out += `${attr.name}=${attr.value};`;
+  }
+  return out;
+}
+
+/** Custom properties set by a `style` attribute on `el` or anything above it. */
+function inlineTokens(el: Element): Set<string> {
+  const out = new Set<string>();
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    if (!node.getAttribute('style')?.includes('--')) continue;
+    const { style } = node as HTMLElement;
+    for (let i = 0; i < style.length; i++) {
+      const prop = style.item(i);
+      if (prop.startsWith('--')) out.add(prop);
+    }
+  }
+  return out;
 }

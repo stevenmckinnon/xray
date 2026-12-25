@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bucketRules,
   matchedRules,
+  resolveNested,
   rightmostCompound,
   type Collected,
   type CollectedRule,
@@ -119,5 +120,60 @@ describe('matchedRules candidate selection', () => {
       },
     } as unknown as Element;
     expect(matchedRules(el, c)).toEqual([]);
+  });
+});
+
+describe('bucket keys', () => {
+  const found = (selector: string, opts: { tag?: string; classes?: string[] }) =>
+    matchedRules(element({ ...opts, matches: [selector] }), collected([selector])).length;
+
+  it('does not file a rule under a class the element must not have', () => {
+    expect(found('button:not(.off)', { tag: 'button' })).toBe(1);
+  });
+
+  it('does not take a dot inside an attribute value for a class', () => {
+    expect(found('a[href="x.pdf"]', { tag: 'a' })).toBe(1);
+  });
+
+  it('files :is() and :where() under every alternative', () => {
+    expect(found(':is(.a, .card > .b)', { classes: ['b'] })).toBe(1);
+    expect(found(':where(.a, i)', { tag: 'i' })).toBe(1);
+    // One alternative with nothing to key on means the rule is always a candidate.
+    expect(found(':is(.a, [data-x])', {})).toBe(1);
+  });
+
+  it('returns a rule once when the element has two of its keys', () => {
+    expect(found(':is(.a, .b)', { classes: ['a', 'b'] })).toBe(1);
+  });
+
+  it('files an escaped class under the name classList holds', () => {
+    expect(found(String.raw`.md\:p-\[13px\]:hover`, { classes: ['md:p-[13px]'] })).toBe(1);
+    expect(found(String.raw`.\32 xl\:p-4`, { classes: ['2xl:p-4'] })).toBe(1);
+  });
+});
+
+describe('resolveNested', () => {
+  it('substitutes a simple parent', () => {
+    expect(resolveNested('&.active', ['.btn'])).toBe('.btn.active');
+    expect(resolveNested('& > .icon', ['.btn'])).toBe('.btn > .icon');
+    expect(resolveNested('.dark &', ['.btn'])).toBe('.dark .btn');
+  });
+
+  it('adds the parent when there is no &', () => {
+    expect(resolveNested('.icon', ['.btn'])).toBe('.btn .icon');
+  });
+
+  it('wraps a parent that would bind differently in its new place', () => {
+    expect(resolveNested('.dark &', ['.a .b'])).toBe('.dark :is(.a .b)');
+    expect(resolveNested('&:hover', ['.a', '.b'])).toBe(':is(.a, .b):hover');
+    expect(resolveNested('.x&', ['button'])).toBe('.x:is(button)');
+  });
+
+  it('never runs the parent into the name that follows it', () => {
+    expect(resolveNested('&div', ['.btn'])).not.toContain('.btndiv');
+  });
+
+  it('leaves an & that is not a nesting selector alone', () => {
+    expect(resolveNested(String.raw`& [title="a & b"] .\&x`, ['.btn'])).toBe(String.raw`.btn [title="a & b"] .\&x`);
   });
 });

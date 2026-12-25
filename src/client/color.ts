@@ -72,6 +72,13 @@ function alphaOf(args: string[]): number {
  * callers treat that as "not a colour we can compare".
  */
 export function parseColor(input: string): Lab | null {
+  const lab = parse(input);
+  // Forms this does not model (`rgb(from …)`, `calc()` in a channel) come out as NaN
+  // rather than failing, and NaN is neither near nor far from anything.
+  return lab && [lab.L, lab.a, lab.b, lab.alpha].every(Number.isFinite) ? lab : null;
+}
+
+function parse(input: string): Lab | null {
   const s = input.trim().toLowerCase();
   if (!s || s === 'none' || s === 'transparent' || s === 'currentcolor' || s === 'inherit') {
     return s === 'transparent' ? { L: 0, a: 0, b: 0, alpha: 0 } : null;
@@ -91,6 +98,8 @@ export function parseColor(input: string): Lab | null {
   const fn = s.match(/^([a-z-]+)\((.*)\)$/s);
   if (!fn) return null;
   const name = fn[1]!;
+  // A hue in anything but degrees. The browser's own answer is always in degrees.
+  if (/\d(?:g?rad|turn)\b/.test(fn[2]!)) return null;
   const args = splitArgs(fn[2]!);
   const alpha = alphaOf(args);
   const positional = args.slice(0, args.indexOf('/') === -1 ? args.length : args.indexOf('/'));
@@ -144,7 +153,7 @@ function fromSrgb(r: number, g: number, b: number, alpha: number): Lab {
     srgbToLinear(clamp01(g)),
     srgbToLinear(clamp01(b)),
   );
-  return { L, a: A, b: B, alpha: Number.isFinite(alpha) ? clamp01(alpha) : 1 };
+  return { L, a: A, b: B, alpha: clamp01(alpha) };
 }
 
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {

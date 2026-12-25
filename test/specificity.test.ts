@@ -54,3 +54,15 @@ describe('specificity', () => {
     expect(compareSpecificity([0, 1, 1], [0, 1, 1])).toBe(0);
   });
 });
+
+describe('escaped selectors', () => {
+  it('counts an escaped class once', () => {
+    expect(specificity(String.raw`.md\:p-\[13px\]`)).toEqual([0, 1, 0]);
+    expect(specificity(String.raw`.w-1\.5:hover`)).toEqual([0, 2, 0]);
+    expect(specificity(String.raw`.\32 xl\:p-4`)).toEqual([0, 1, 0]);
+  });
+
+  it('does not split a list on an escaped comma', () => {
+    expect(splitSelectorList(String.raw`.a\,b, .c`)).toEqual([String.raw`.a\,b`, '.c']);
+  });
+});

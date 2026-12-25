@@ -24,6 +24,16 @@ export interface CollectedRule {
   layer: number;
   /** True when the rule sits inside a condition we could not evaluate (e.g. a container query). */
   conditional: boolean;
+  /**
+   * The `@scope` blocks around the rule, which `selector` alone says nothing about. All
+   * of them have to contain an element for the rule to apply to it.
+   */
+  scopes?: Scope[];
+  /**
+   * Custom properties set by this style rule, counting the whole of it as written: the
+   * CSSOM splits off what sits in a nested `@media` or after a nested rule.
+   */
+  ownTokens?: Set<string>;
   declarations: Declaration[];
   /**
    * The live declaration block. Kept because enumeration yields whatever the
@@ -34,10 +44,35 @@ export interface CollectedRule {
   sheetHref: string | null;
 }
 
+/** `@scope (start) to (end)`, as selectors. */
+export interface Scope {
+  start: string;
+  end: string | null;
+}
+
 export type Specificity = [number, number, number];
 
 export function compareSpecificity(a: Specificity, b: Specificity): number {
   return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+/**
+ * Where the escape starting at the backslash `s[i]` ends.
+ *
+ * Tailwind puts punctuation in class names (`.md\:p-4`, `.p-\[13px\]`, `.w-1\/2`), and a
+ * scanner that does not step over the escaped character reads it as syntax: a pseudo-class,
+ * an attribute selector, the end of the name.
+ */
+function escapeEnd(s: string, i: number): number {
+  const hex = /^[0-9a-f]{1,6}\s?/i.exec(s.slice(i + 1, i + 8));
+  return i + 1 + (hex ? hex[0].length : 1);
+}
+
+/** The text an escaped identifier stands for, which is what `classList` holds. */
+function unescapeIdent(ident: string): string {
+  return ident.replace(/\\(?:([0-9a-f]{1,6})\s?|([^]))/gi, (_, hex: string | undefined, char: string) =>
+    hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : char,
+  );
 }
 
 /** Split a selector list on top-level commas only. */
@@ -48,8 +83,12 @@ export function splitSelectorList(selectorText: string): string[] {
   let start = 0;
   for (let i = 0; i < selectorText.length; i++) {
     const ch = selectorText[i]!;
+    if (ch === '\\') {
+      i = escapeEnd(selectorText, i) - 1;
+      continue;
+    }
     if (quote) {
-      if (ch === quote && selectorText[i - 1] !== '\\') quote = null;
+      if (ch === quote) quote = null;
       continue;
     }
     if (ch === '"' || ch === "'") quote = ch;
@@ -65,8 +104,8 @@ export function splitSelectorList(selectorText: string): string[] {
   return out;
 }
 
-/** Characters that can appear in a CSS identifier (incl. escapes and non-ASCII). */
-const IDENT_CHAR = /[-\w\u00a0-\uffff\\]/;
+/** Characters that can appear in a CSS identifier as themselves (incl. non-ASCII). */
+const IDENT_CHAR = /[-\w\u00a0-\uffff]/;
 
 const ZERO_SPECIFICITY_PSEUDOS = new Set(['where']);
 const MAX_OF_INNER_PSEUDOS = new Set(['is', 'not', 'has', 'matches', '-webkit-any', '-moz-any']);
@@ -97,7 +136,7 @@ export function specificity(selector: string): Specificity {
 
   const readIdent = (from: number): [string, number] => {
     let j = from;
-    while (j < s.length && IDENT_CHAR.test(s[j]!)) j++;
+    while (j < s.length && (s[j] === '\\' || IDENT_CHAR.test(s[j]!))) j = s[j] === '\\' ? escapeEnd(s, j) : j + 1;
     return [s.slice(from, j), j];
   };
 
@@ -165,7 +204,7 @@ export function specificity(selector: string): Specificity {
         b++;
       }
       i = next;
-    } else if (IDENT_CHAR.test(ch)) {
+    } else if (ch === '\\' || IDENT_CHAR.test(ch)) {
       const [name, next] = readIdent(i);
       if (name !== '*') c++;
       i = next;
@@ -215,6 +254,115 @@ export interface Collected {
   declarationsByToken: Map<string, CollectedRule[]>;
   /** Sheets we could not read (cross-origin). */
   skippedSheets: string[];
+  /**
+   * Properties `@property` gives a type to. Their computed value is a finished length, with
+   * no trace of the units it was written in.
+   */
+  typedTokens?: Set<string>;
+}
+
+/** One cascade layer. Children are in order of first appearance, which is their order. */
+interface Layer {
+  children: Map<string, Layer>;
+  rank: number;
+}
+
+const newLayer = (): Layer => ({ children: new Map(), rank: Infinity });
+
+/** The layer called `name` inside `parent`, declaring it if this is its first mention. */
+function layerIn(parent: Layer, name: string): Layer {
+  let layer = parent;
+  // An anonymous layer is a new one each time. No name can clash with the key, because
+  // no name can contain a space.
+  for (const part of name ? name.split('.') : [`anonymous ${parent.children.size}`]) {
+    let child = layer.children.get(part);
+    if (!child) layer.children.set(part, (child = newLayer()));
+    layer = child;
+  }
+  return layer;
+}
+
+/** Number the layers under `parent` lowest first. What a layer holds directly beats its children. */
+function rankLayers(parent: Layer, next = 0): number {
+  for (const child of parent.children.values()) {
+    next = rankLayers(child, next);
+    child.rank = next++;
+  }
+  return next;
+}
+
+/** What surrounds a rule in the stylesheet. */
+interface Surroundings {
+  layer: Layer;
+  conditional: boolean;
+  href: string | null;
+  /** The selectors `&` stands for, or null outside a style rule. */
+  parents: string[] | null;
+  /** The enclosing style rule's `ownTokens`, for the declarations split off from it. */
+  own: Set<string>;
+  scopes: Scope[];
+  /**
+   * What `:scope` means here, or `&` outside a style rule. Null inside an `@scope` with no
+   * start, whose root is wherever the `<style>` element sits: not something a selector can say.
+   */
+  scopeRoot: string | null;
+}
+
+/** `matches(':scope')` is true of whatever element is asked, so these have to be replaced. */
+const SCOPE_ROOT = /(?<!\\):scope(?![-\w])/g;
+/** Escaped, it is part of a name: Tailwind's `[&>svg]:p-4` is the class `.\[\&\>svg\]\:p-4`. */
+const NESTING = /(?<!\\)&/;
+
+/**
+ * Write a nested selector out in full, so it means the same thing on its own.
+ *
+ * `matches('&.active')` is not an error: outside a style rule `&` means the element being
+ * asked about, so it matches every `.active` on the page, and `& .icon` matches none.
+ * Both are wrong and neither says so.
+ */
+export function resolveNested(selector: string, parents: string[]): string {
+  const whole = parents.length === 1 ? parents[0]! : `:is(${parents.join(', ')})`;
+  // Substituting the text keeps the selector readable, and is only the same selector when
+  // nothing in the parent can bind differently in its new position.
+  const plain = parents.length === 1 && !/[\s>+~]/.test(whole);
+
+  let out = '';
+  let found = false;
+  let quote: string | null = null;
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]!;
+    if (ch === '\\') {
+      const end = escapeEnd(selector, i);
+      out += selector.slice(i, end);
+      i = end - 1;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '&') {
+      found = true;
+      const leading = out === '';
+      const starts = leading || /[\s>+~(,]$/.test(out);
+      // `&div` is legal and means `div:is(…)`; run together it would name another class.
+      const joins = IDENT_CHAR.test(selector[i + 1] ?? '');
+      out += starts && !joins && (leading || plain) ? whole : `:is(${parents.join(', ')})`;
+      continue;
+    }
+    out += ch;
+  }
+  return found ? out : `${whole} ${selector}`;
+}
+
+/** Does this media query apply right now? Anything that cannot be asked is assumed to. */
+function mediaMatches(media: string | undefined): boolean {
+  if (!media) return true;
+  try {
+    return window.matchMedia(media).matches;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -224,63 +372,81 @@ export interface Collected {
  * now, container queries are kept but flagged, since we cannot evaluate them
  * without knowing the element in advance.
  *
- * Accepts a shadow root as well as the document — a shadow root scopes its own
+ * Accepts a shadow root as well as the document: a shadow root scopes its own
  * selectors, so an element inside one must be matched against its rules, not the
  * document's.
  */
 export function collectRules(root: Document | ShadowRoot = document): Collected {
   const rules: CollectedRule[] = [];
+  const layers: Layer[] = [];
   const skippedSheets: string[] = [];
-  const layerOrder: string[] = [];
-  let order = 0;
+  const typedTokens = new Set<string>();
+  const unlayered = newLayer();
 
-  const layerRank = (name: string | null): number => {
-    if (name === null) return Infinity;
-    const idx = layerOrder.indexOf(name);
-    if (idx === -1) {
-      layerOrder.push(name);
-      return layerOrder.length - 1;
+  const add = (style: CSSStyleDeclaration, selectors: { text: string; specificity: Specificity }[], at: Surroundings) => {
+    const declarations = declarationsOf(style);
+    if (!declarations.length) return;
+    for (const { prop } of declarations) if (prop.startsWith('--')) at.own.add(prop);
+    for (const { text, specificity } of selectors) {
+      layers.push(at.layer);
+      rules.push({
+        selector: text,
+        specificity,
+        order: rules.length,
+        layer: Infinity, // Not known until every sheet has had its say.
+        conditional: at.conditional,
+        ...(at.scopes.length ? { scopes: at.scopes } : null),
+        ownTokens: at.own,
+        declarations,
+        style,
+        sheetHref: at.href,
+      });
     }
-    return idx;
   };
 
-  const walk = (list: CSSRuleList, layer: string | null, conditional: boolean, href: string | null) => {
+  const walk = (list: CSSRuleList, at: Surroundings) => {
     for (let i = 0; i < list.length; i++) {
       const rule = list[i]!;
       const type = rule.constructor?.name ?? '';
 
       if (type === 'CSSStyleRule' || rule instanceof CSSStyleRule) {
         const styleRule = rule as CSSStyleRule;
-        const decls = declarationsOf(styleRule.style);
-        if (decls.length) {
-          for (const selector of splitSelectorList(styleRule.selectorText)) {
-            rules.push({
-              selector,
-              specificity: specificity(selector),
-              order: order++,
-              layer: layerRank(layer),
-              conditional,
-              declarations: decls,
-              style: styleRule.style,
-              sheetHref: href,
-            });
+        const selectors = splitSelectorList(styleRule.selectorText);
+        const { parents, scopeRoot } = at;
+        const scored: { text: string; specificity: Specificity }[] = [];
+        for (const written of selectors) {
+          let text = written;
+          if (parents) text = resolveNested(text, parents);
+          else if (NESTING.test(text)) {
+            if (scopeRoot === null) continue;
+            text = resolveNested(text, [scopeRoot]);
           }
+          // Scored before this, because `:scope` counts as a pseudo-class whatever its root is.
+          const score = specificity(text);
+          if (text.search(SCOPE_ROOT) !== -1) {
+            if (scopeRoot === null) continue;
+            text = text.replace(SCOPE_ROOT, scopeRoot);
+          }
+          scored.push({ text, specificity: score });
         }
+        const own = new Set<string>();
+        add(styleRule.style, scored, { ...at, own });
         // Nested rules (CSS nesting, used heavily by Tailwind v4).
         const nested = (styleRule as CSSStyleRule & { cssRules?: CSSRuleList }).cssRules;
-        if (nested?.length) walk(nested, layer, true, href);
+        if (nested?.length && scored.length) walk(nested, { ...at, own, parents: scored.map((s) => s.text) });
+        continue;
+      }
+
+      // Declarations written after a nested rule, or directly inside a nested `@media`.
+      // They belong to the enclosing style rule.
+      if (type === 'CSSNestedDeclarations') {
+        if (at.parents) add((rule as unknown as { style: CSSStyleDeclaration }).style, at.parents.map((text) => ({ text, specificity: specificity(text) })), at);
         continue;
       }
 
       if (type === 'CSSMediaRule') {
-        const media = (rule as CSSMediaRule).media.mediaText;
-        let matches = true;
-        try {
-          matches = window.matchMedia(media).matches;
-        } catch {
-          matches = true;
-        }
-        if (matches) walk((rule as CSSMediaRule).cssRules, layer, conditional, href);
+        const media = rule as CSSMediaRule;
+        if (mediaMatches(media.media.mediaText)) walk(media.cssRules, at);
         continue;
       }
 
@@ -292,43 +458,67 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
         } catch {
           ok = true;
         }
-        if (ok) walk((rule as CSSSupportsRule).cssRules, layer, conditional, href);
+        if (ok) walk((rule as CSSSupportsRule).cssRules, at);
         continue;
       }
 
       if (type === 'CSSLayerBlockRule') {
-        const name = (rule as CSSLayerBlockRule).name || null;
-        const full = name ? (layer ? `${layer}.${name}` : name) : layer;
-        layerRank(full);
-        walk((rule as CSSLayerBlockRule).cssRules, full, conditional, href);
+        const block = rule as CSSLayerBlockRule;
+        walk(block.cssRules, { ...at, layer: layerIn(at.layer, block.name) });
         continue;
       }
 
       if (type === 'CSSLayerStatementRule') {
-        for (const name of (rule as CSSLayerStatementRule).nameList) {
-          layerRank(layer ? `${layer}.${name}` : name);
-        }
+        for (const name of (rule as CSSLayerStatementRule).nameList) layerIn(at.layer, name);
         continue;
       }
 
       if (type === 'CSSContainerRule') {
-        walk((rule as unknown as { cssRules: CSSRuleList }).cssRules, layer, true, href);
+        walk((rule as unknown as { cssRules: CSSRuleList }).cssRules, { ...at, conditional: true });
+        continue;
+      }
+
+      if (type === 'CSSScopeRule') {
+        const block = rule as unknown as { start: string | null; end: string | null; cssRules: CSSRuleList };
+        const { start, end } = block;
+        walk(block.cssRules, {
+          ...at,
+          parents: null,
+          conditional: at.conditional || !start,
+          scopes: start ? [...at.scopes, { start, end }] : at.scopes,
+          scopeRoot: start && `:where(${start})`,
+        });
         continue;
       }
 
       if (type === 'CSSImportRule') {
-        const sheet = (rule as CSSImportRule).styleSheet;
-        if (sheet) readSheet(sheet, layer);
+        const imported = rule as CSSImportRule & { layerName?: string | null; supportsText?: string | null };
+        const { styleSheet: sheet, layerName } = imported;
+        // Null when it never loaded, which includes a `supports()` that did not hold.
+        if (!sheet || !mediaMatches(imported.media.mediaText)) continue;
+        readSheet(sheet, layerName == null ? at.layer : layerIn(at.layer, layerName));
         continue;
       }
 
-      // Scope, starting-style, font-face, keyframes: nothing we can use.
+      if (type === 'CSSPropertyRule') {
+        const { name, syntax } = rule as CSSPropertyRule;
+        if (syntax !== '*') typedTokens.add(name);
+        continue;
+      }
+
+      // Only in force for the instant an element first appears, so never the answer to
+      // "what is this element's padding".
+      if (type === 'CSSStartingStyleRule') continue;
+
+      // Some group this was written before. Its rules may or may not apply.
       const kids = (rule as unknown as { cssRules?: CSSRuleList }).cssRules;
-      if (kids?.length && type !== 'CSSKeyframesRule') walk(kids, layer, true, href);
+      if (kids?.length && type !== 'CSSKeyframesRule') walk(kids, { ...at, conditional: true });
     }
   };
 
-  const readSheet = (sheet: CSSStyleSheet, layer: string | null = null) => {
+  const readSheet = (sheet: CSSStyleSheet, layer: Layer) => {
+    // `<link media="print">` and a switched-off theme are in the list, but style nothing.
+    if (sheet.disabled || !mediaMatches(sheet.media?.mediaText)) return;
     let list: CSSRuleList;
     try {
       list = sheet.cssRules;
@@ -336,11 +526,14 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
       skippedSheets.push(sheet.href ?? '(inline)');
       return;
     }
-    walk(list, layer, false, sheet.href);
+    walk(list, { layer, conditional: false, href: sheet.href, parents: null, own: new Set(), scopes: [], scopeRoot: ':root' });
   };
 
-  for (const sheet of Array.from(root.styleSheets)) readSheet(sheet as CSSStyleSheet);
-  for (const sheet of Array.from(root.adoptedStyleSheets ?? [])) readSheet(sheet);
+  for (const sheet of Array.from(root.styleSheets)) readSheet(sheet as CSSStyleSheet, unlayered);
+  for (const sheet of Array.from(root.adoptedStyleSheets ?? [])) readSheet(sheet, unlayered);
+
+  rankLayers(unlayered);
+  rules.forEach((rule, i) => (rule.layer = layers[i]!.rank));
 
   const declarationsByToken = new Map<string, CollectedRule[]>();
   for (const rule of rules) {
@@ -358,6 +551,7 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
     tokenNames: [...declarationsByToken.keys()],
     declarationsByToken,
     skippedSheets,
+    typedTokens,
   };
 }
 
@@ -368,8 +562,12 @@ export function rightmostCompound(selector: string): string {
   let start = 0;
   for (let i = 0; i < selector.length; i++) {
     const ch = selector[i]!;
+    if (ch === '\\') {
+      i = escapeEnd(selector, i) - 1;
+      continue;
+    }
     if (quote) {
-      if (ch === quote && selector[i - 1] !== '\\') quote = null;
+      if (ch === quote) quote = null;
       continue;
     }
     if (ch === '"' || ch === "'") quote = ch;
@@ -380,6 +578,52 @@ export function rightmostCompound(selector: string): string {
   return selector.slice(start).trim();
 }
 
+const IDENT = String.raw`((?:\\[0-9a-fA-F]{1,6}\s?|\\[^]|[-\w\u00a0-\uffff])+)`;
+const ID = new RegExp(`#${IDENT}`);
+const CLASS = new RegExp(`\\.${IDENT}`);
+
+type BucketKey = ['byId' | 'byClass' | 'byTag', string];
+
+/**
+ * What an element must have for `selector` to match it, or null when no one thing decides.
+ *
+ * Only what sits outside brackets counts. The class in `button:not(.off)` is one a
+ * matching button does *not* have, and the one in `a[href="x.pdf"]` is not a class, so
+ * filing either rule under it hides the rule from every element it applies to. `:is()` and
+ * `:where()` alone are filed under each alternative, since matching takes any one of them.
+ */
+function keysOf(selector: string): BucketKey[] | null {
+  const compound = rightmostCompound(selector);
+  let outside = '';
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < compound.length; i++) {
+    const ch = compound[i]!;
+    if (ch === '\\') {
+      const end = escapeEnd(compound, i);
+      if (!depth) outside += compound.slice(i, end);
+      i = end - 1;
+    } else if (quote) {
+      if (ch === quote) quote = null;
+    } else if (depth && (ch === '"' || ch === "'")) quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (!depth) outside += ch;
+  }
+
+  const id = outside.match(ID);
+  if (id) return [['byId', unescapeIdent(id[1]!)]];
+  const cls = outside.match(CLASS);
+  if (cls) return [['byClass', unescapeIdent(cls[1]!)]];
+  const tag = outside.match(/^([a-zA-Z][-\w]*)/);
+  if (tag) return [['byTag', tag[1]!.toLowerCase()]];
+
+  const list = compound.match(/^:(?:is|where)\(([^]*)\)$/);
+  if (!list) return null;
+  const alternatives = splitSelectorList(list[1]!).map(keysOf);
+  return alternatives.every((keys) => keys !== null) ? alternatives.flat() : null;
+}
+
 export function bucketRules(rules: CollectedRule[]): RuleBuckets {
   const buckets: RuleBuckets = {
     byId: new Map(),
@@ -388,30 +632,17 @@ export function bucketRules(rules: CollectedRule[]): RuleBuckets {
     unkeyed: [],
   };
 
-  const push = (map: Map<string, CollectedRule[]>, key: string, rule: CollectedRule) => {
-    const bucket = map.get(key);
-    if (bucket) bucket.push(rule);
-    else map.set(key, [rule]);
-  };
-
   for (const rule of rules) {
-    const compound = rightmostCompound(rule.selector);
-    const id = compound.match(/#([-\w\u00a0-\uffff\\]+)/);
-    if (id) {
-      push(buckets.byId, id[1]!, rule);
+    const keys = keysOf(rule.selector);
+    if (!keys) {
+      buckets.unkeyed.push(rule);
       continue;
     }
-    const cls = compound.match(/\.([-\w\u00a0-\uffff\\]+)/);
-    if (cls) {
-      push(buckets.byClass, cls[1]!, rule);
-      continue;
+    for (const [map, key] of keys) {
+      const bucket = buckets[map].get(key);
+      if (bucket) bucket.push(rule);
+      else buckets[map].set(key, [rule]);
     }
-    const tag = compound.match(/^([a-zA-Z][-\w]*)/);
-    if (tag) {
-      push(buckets.byTag, tag[1]!.toLowerCase(), rule);
-      continue;
-    }
-    buckets.unkeyed.push(rule);
   }
 
   return buckets;
@@ -424,6 +655,8 @@ export interface SpecifiedValue {
   selector: string | null;
   sheetHref: string | null;
   conditional: boolean;
+  /** True when the rule sits in an `@scope`, whose place in the cascade is only approximated. */
+  scoped?: boolean;
   /** Set when the value came from a shorthand we could not safely split, e.g. `padding: 0 var(--x)`. */
   viaShorthand: string | null;
 }
@@ -467,6 +700,15 @@ const SHORTHANDS: Record<string, string[]> = {
   left: ['inset'],
 };
 
+/** Is `el` inside a scope: under a `start`, with no `end` on the way up to it? */
+function inScope(el: Element, { start, end }: Scope): boolean {
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    if (node.matches(start)) return true;
+    if (end && node.matches(end)) return false;
+  }
+  return false;
+}
+
 /** Every rule matching an element, in document order. Compute once per element. */
 export function matchedRules(el: Element, collected: Collected): CollectedRule[] {
   const { buckets } = collected;
@@ -474,8 +716,11 @@ export function matchedRules(el: Element, collected: Collected): CollectedRule[]
 
   const byTag = buckets.byTag.get(el.tagName.toLowerCase());
   if (byTag) candidates.push(...byTag);
-  if (el.id) {
-    const byId = buckets.byId.get(el.id);
+  // Not `el.id`: a form exposes its controls as properties, so one with an
+  // `<input name="id">` inside answers with that input.
+  const id = el.id && (typeof el.id === 'string' ? el.id : el.getAttribute('id'));
+  if (id) {
+    const byId = buckets.byId.get(id);
     if (byId) candidates.push(...byId);
   }
   for (const cls of el.classList) {
@@ -484,15 +729,43 @@ export function matchedRules(el: Element, collected: Collected): CollectedRule[]
   }
 
   const out: CollectedRule[] = [];
-  for (const rule of candidates) {
+  // A Set, because a rule filed under two classes turns up twice on an element with both.
+  for (const rule of new Set(candidates)) {
     try {
-      if (el.matches(rule.selector)) out.push(rule);
+      if (el.matches(rule.selector) && (rule.scopes ?? []).every((scope) => inScope(el, scope))) out.push(rule);
     } catch {
       /* a selector this engine cannot evaluate (`::part`, a pseudo-element) */
     }
   }
   // Buckets are visited out of order; the cascade needs document order back.
   return out.sort((a, b) => a.order - b.order);
+}
+
+/**
+ * The rule behind each answer `specifiedValue` has given.
+ *
+ * On the side rather than in `SpecifiedValue`, which goes into reports that get serialised.
+ */
+const winners = new WeakMap<SpecifiedValue, CollectedRule>();
+
+/**
+ * Custom properties set in the same block as the declaration that won.
+ *
+ * Tailwind compiles `tracking-[0.2em]` to `{ --tw-tracking: 0.2em; letter-spacing: 0.2em }`.
+ * The two are equal because one utility wrote both, so the variable says nothing about what
+ * the author could have used instead. That holds for any block, whoever generated it, and
+ * for a `style` attribute as much as a rule.
+ *
+ * It stops at the block. `.btn { --btn-padding: 8px }` with a separate
+ * `.btn { padding: 8px }` is a component token and a place that forgot to use it, which is
+ * the finding, even though both rules match through the same class.
+ */
+export function ownTokens(el: Element, spec: SpecifiedValue): ReadonlySet<string> {
+  if (spec.origin === 'inline') {
+    const { style } = el as HTMLElement;
+    return new Set(Array.from(style).filter((prop) => prop.startsWith('--')));
+  }
+  return winners.get(spec)?.ownTokens ?? new Set();
 }
 
 /**
@@ -521,6 +794,7 @@ export function specifiedValue(
     sheetHref: string | null,
     conditional: boolean,
     viaShorthand: string | null,
+    rule: CollectedRule | null,
   ) => {
     // Higher is better in every slot. Layers invert under !important, which we
     // ignore here — it is vanishingly rare in token-driven CSS.
@@ -543,7 +817,8 @@ export function specifiedValue(
                   (compareSpecificity(key[3], bestKey[3]) === 0 && key[4] > bestKey[4])))))))
     ) {
       bestKey = key;
-      best = { value, important, origin, selector, sheetHref, conditional, viaShorthand };
+      best = { value, important, origin, selector, sheetHref, conditional, viaShorthand, ...(rule?.scopes ? { scoped: true } : null) };
+      if (rule) winners.set(best, rule);
     }
   };
 
@@ -564,7 +839,7 @@ export function specifiedValue(
   if (inline) {
     const found = lookup(inline);
     if (found) {
-      consider(found[0], found[1], 'inline', Infinity, [1, 0, 0], Number.MAX_SAFE_INTEGER, null, null, false, found[2]);
+      consider(found[0], found[1], 'inline', Infinity, [1, 0, 0], Number.MAX_SAFE_INTEGER, null, null, false, found[2], null);
     }
   }
 
@@ -582,6 +857,7 @@ export function specifiedValue(
       rule.sheetHref,
       rule.conditional,
       found[2],
+      rule,
     );
   }
 

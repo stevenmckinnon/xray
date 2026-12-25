@@ -15,7 +15,7 @@
 import type { Recording, RecordedFinding } from '../shared/recording.js';
 import { RECORDING_VERSION } from '../shared/recording.js';
 import { atLeast, severityRank, type Severity } from '../shared/types.js';
-import { analyseElement, type Finding } from './analyse.js';
+import { analyseElement, ProbeNeeded, type ElementReport, type Finding } from './analyse.js';
 import type { Collected } from './cssom.js';
 import { activeVariant, parentOf, type TokenResolver } from './tokens.js';
 
@@ -49,24 +49,53 @@ const SKIP_TAGS = new Set([
 ]);
 
 /**
+ * How far a sweep has got. It hands one of these over between every two units of work,
+ * and nothing it has done to the page is outstanding at that point.
+ */
+interface Step {
+  done: number;
+  /** Elements to analyse, or null while still finding out. */
+  total: number | null;
+  /** End the slice here, however much of it is left: usually because the next unit is a long one. */
+  heavy?: boolean;
+}
+
+const GATHERING: Step = { done: 0, total: null };
+const WALK_CHUNK = 100;
+
+/**
+ * Probe passes to put off per element before doing them on the spot. An element needs one
+ * for its context and one per axis, so this is only reached on a page that changes context
+ * faster than it can be read, where starting over would never end.
+ */
+const MAX_DEFERRED = 8;
+
+/**
  * Every element under `root`, descending into shadow roots.
  *
  * Anything xray injected is skipped along with its subtree — probe hosts are
  * transient, but the overlay is not, and inspecting our own panel produces
  * findings about our own hardcoded styling.
  */
-function walk(root: Element, out: Element[], cap: number): boolean {
+function* walk(root: Element, out: Element[], cap: number): Generator<Step, boolean> {
+  // Off the prototype, because a form exposes its controls as properties of itself: with
+  // an `<input name="children">` inside, `form.children` is that input.
+  const childrenOf = Object.getOwnPropertyDescriptor(Element.prototype, 'children')!.get!;
+  const hasAttribute = Element.prototype.hasAttribute;
+
   const queue: Element[] = [root];
-  while (queue.length) {
-    const el = queue.shift()!;
-    if (el.hasAttribute('data-xray')) continue;
+  // Indexed rather than `shift`ed, which moves the whole queue along every time.
+  for (let i = 0; i < queue.length; i++) {
+    const el = queue[i]!;
+    if (hasAttribute.call(el, 'data-xray')) continue;
     if (!SKIP_TAGS.has(el.tagName)) {
       if (out.length >= cap) return true;
       out.push(el);
     }
-    for (const child of Array.from(el.children)) queue.push(child);
+    for (const child of childrenOf.call(el) as HTMLCollection) queue.push(child);
     const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (shadow) for (const child of Array.from(shadow.children)) queue.push(child);
+    if (shadow) for (const child of shadow.children) queue.push(child);
+    if (i % WALK_CHUNK === WALK_CHUNK - 1) yield GATHERING;
   }
   return false;
 }
@@ -157,6 +186,78 @@ export interface RecordDeps {
 }
 
 export function recordPage(deps: RecordDeps, options: RecordOptions = {}): Recording {
+  const steps = sweep(deps, options);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+export interface RecordAsyncOptions extends RecordOptions {
+  /** Called at the end of each slice, and once more when everything is analysed. */
+  onProgress?: (done: number, total: number) => void;
+  /** Stops the sweep at the next slice boundary. The promise rejects with an `AbortError`. */
+  signal?: AbortSignal;
+  /**
+   * How long to work before giving the page a turn. Default 10ms, which leaves room for a
+   * frame. A single unit of work is never interrupted, so a slice can run over by one.
+   */
+  sliceMs?: number;
+}
+
+/**
+ * `recordPage`, giving the page a turn every few milliseconds.
+ *
+ * The two share every line that decides anything, so they cannot disagree about a page
+ * that holds still. A page that changes during the sweep is read as it is when each
+ * element's turn comes, and an element removed before its turn is left out.
+ *
+ * Every probe is inserted and removed within one unit of work, so there is nothing of
+ * xray's in the page between slices, including after an abort.
+ */
+export async function recordPageAsync(deps: RecordDeps, options: RecordAsyncOptions = {}): Promise<Recording> {
+  const { onProgress, signal, sliceMs = 10 } = options;
+  const stopIfAborted = () => {
+    // Not `signal.throwIfAborted()`, which throws whatever `abort()` was given.
+    if (signal?.aborted) throw new DOMException('The sweep was aborted.', 'AbortError');
+  };
+
+  stopIfAborted();
+  const steps = sweep(deps, options);
+  for (;;) {
+    const until = performance.now() + sliceMs;
+    let step: Step;
+    do {
+      const next = steps.next();
+      if (next.done) return next.value;
+      step = next.value;
+    } while (!step.heavy && performance.now() < until);
+
+    if (step.total !== null) onProgress?.(step.done, step.total);
+    await nextTask();
+    stopIfAborted();
+  }
+}
+
+/**
+ * Resolves in a new task, so input, rendering and the app's own work can go first.
+ *
+ * A message rather than `setTimeout`, which browsers clamp to 4ms once nested and to a
+ * second in a background tab, and rather than `scheduler.yield()`, whose continuation
+ * jumps ahead of whatever else was waiting.
+ */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+}
+
+function* sweep(deps: RecordDeps, options: RecordOptions): Generator<Step, Recording> {
   const started = Date.now();
   const root = options.root ?? document.body;
   const perSource = options.perSource ?? 3;
@@ -164,7 +265,7 @@ export function recordPage(deps: RecordDeps, options: RecordOptions = {}): Recor
   const minSeverity = options.minSeverity ?? 'low';
 
   const elements: Element[] = [];
-  const truncated = walk(root, elements, maxElements);
+  const truncated = yield* walk(root, elements, maxElements);
 
   // Group first, analyse second. Counting what shares a source location is a
   // string compare; analysing is a cascade walk, and the whole point of sampling
@@ -175,49 +276,80 @@ export function recordPage(deps: RecordDeps, options: RecordOptions = {}): Recor
   // are reported against the line with `exact: false`, so they must not inherit
   // the flag from whichever member happened to create the group.
   const groups = new Map<string, { el: Element; where: Attribution }[]>();
-  for (const el of elements) {
+  for (const [i, el] of elements.entries()) {
     const where = attribute(el);
     const group = groups.get(where.key);
     if (group) group.push({ el, where });
     else groups.set(where.key, [{ el, where }]);
+    if (i % WALK_CHUNK === WALK_CHUNK - 1) yield GATHERING;
   }
+  const chosen = [...groups.values()].flatMap((members) => members.slice(0, perSource));
 
   const aggregate = new Map<string, RecordedFinding>();
   const warnings = new Set<string>();
   const seenVariants = deps.resolver.axes.map(() => new Set<string>());
   let analysed = 0;
 
-  for (const members of groups.values()) {
-    for (const { el, where } of members.slice(0, perSource)) {
-      let report;
+  for (const [i, { el, where }] of chosen.entries()) {
+    const step: Step = { done: i, total: chosen.length };
+    let report: ElementReport | undefined;
+    for (let probes = 0; !report; ) {
+      yield step;
+      // Gone since the sweep started. There is nothing to read off it, and nothing left
+      // on the page to fix.
+      if (!el.isConnected && root.isConnected) break;
       try {
-        report = analyseElement(el, deps.collectedFor(el), deps.resolver, deps.analyseOptions);
+        report = analyseElement(el, deps.collectedFor(el), deps.resolver, {
+          ...deps.analyseOptions,
+          signature: false,
+          deferProbes: probes < MAX_DEFERRED,
+        });
       } catch (error) {
+        if (error instanceof ProbeNeeded) {
+          // Restyling a large page is slow enough that two probe passes back to back, on
+          // top of whatever else was in the slice, would be a dropped frame or three. A
+          // slice to itself, then analyse the element again from the top: nothing carries
+          // over from before the yield, so a page that changed in between is read as it
+          // now is.
+          probes++;
+          yield { ...step, heavy: true };
+          try {
+            error.run();
+          } catch {
+            probes = MAX_DEFERRED; // Fails the same way inline, where it is reported.
+          }
+          yield { ...step, heavy: true };
+          continue;
+        }
         // One bad element must not cost the whole sweep. Record it and move on.
         warnings.add(`Failed to analyse ${describe(el)}: ${error instanceof Error ? error.message : String(error)}`);
-        continue;
-      }
-      analysed++;
-      for (const warning of report.warnings) warnings.add(warning);
-      deps.resolver.axes.forEach((axis, i) => {
-        const label = activeVariant(el, axis)?.label;
-        if (label) seenVariants[i]!.add(label);
-      });
-
-      for (const finding of report.findings) {
-        if (!atLeast(finding.severity, minSeverity)) continue;
-        const flat = flatten(finding, where, describe(el));
-        // Keyed per source *location*, so a report is a work list: `padding: 8px`
-        // on four different lines is four rows to go and fix. The baseline diff
-        // collapses these to file level itself, because that is the granularity
-        // that survives editing — the two groupings are not the same job.
-        const key = [where.key, flat.line, flat.prop, flat.kind, flat.token ?? '', flat.computed].join('|');
-        const hit = aggregate.get(key);
-        if (hit) hit.elements++;
-        else aggregate.set(key, flat);
+        break;
       }
     }
+    if (!report) continue;
+    analysed++;
+    for (const warning of report.warnings) warnings.add(warning);
+    deps.resolver.axes.forEach((axis, i) => {
+      const label = activeVariant(el, axis)?.label;
+      if (label) seenVariants[i]!.add(label);
+    });
+
+    for (const finding of report.findings) {
+      if (!atLeast(finding.severity, minSeverity)) continue;
+      const flat = flatten(finding, where, describe(el));
+      // Keyed per source *location*, so a report is a work list: `padding: 8px`
+      // on four different lines is four rows to go and fix. The baseline diff
+      // collapses these to file level itself, because that is the granularity
+      // that survives editing — the two groupings are not the same job.
+      const key = [where.key, flat.line, flat.prop, flat.kind, flat.token ?? '', flat.computed].join('|');
+      const hit = aggregate.get(key);
+      if (hit) hit.elements++;
+      else aggregate.set(key, flat);
+    }
   }
+
+  // Its own slice end, so that a progress bar is always told it is full.
+  yield { done: chosen.length, total: chosen.length, heavy: true };
 
   const findings = [...aggregate.values()].sort(
     (a, b) =>

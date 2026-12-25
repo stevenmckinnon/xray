@@ -102,7 +102,26 @@ function primitiveness(name: string): number {
   return score;
 }
 
-const normalise = (name: string) => name.toLowerCase().replace(/[^a-z]/g, '');
+/**
+ * Token names, reduced to the letters the keyword lists are matched against.
+ *
+ * Remembered because the same few hundred names are ranked again for every hardcoded
+ * value on the page, and reducing them was most of the work.
+ */
+const flattened = new Map<string, string>();
+const MAX_FLATTENED = 20_000;
+
+function normalise(name: string): string {
+  let flat = flattened.get(name);
+  if (flat === undefined) {
+    if (flattened.size >= MAX_FLATTENED) flattened.clear();
+    flattened.set(name, (flat = name.toLowerCase().replace(/[^a-z]/g, '')));
+  }
+  return flat;
+}
+
+/** What `localeCompare` does, without looking the locale up again for each pair. */
+const alphabetical = new Intl.Collator().compare;
 
 export interface Ranked {
   name: string;
@@ -123,6 +142,7 @@ const STRONG = 4;
  */
 export function rankScored(prop: string, names: string[]): Ranked[] {
   const entry = AFFINITY.find((a) => a.props.test(prop));
+  const isColor = isColorProp(prop);
   const scored = names.map((name) => {
     const flat = normalise(name);
     let score = 0;
@@ -137,11 +157,11 @@ export function rankScored(prop: string, names: string[]): Ranked[] {
     // numbered scale steps (`--salt-spacing-100`) *are* the semantic layer.
     // This only reorders — it must not decide plausibility, or a token like
     // `--salt-palette-neutral-primary-background` would be dismissed.
-    if (isColorProp(prop)) score -= primitiveness(name);
+    if (isColor) score -= primitiveness(name);
     return { name, score, affinity, length: name.length };
   });
 
-  scored.sort((a, b) => b.score - a.score || a.length - b.length || a.name.localeCompare(b.name));
+  scored.sort((a, b) => b.score - a.score || a.length - b.length || alphabetical(a.name, b.name));
   return scored.map(({ name, score, affinity }) => ({ name, score, affinity }));
 }
 

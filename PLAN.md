@@ -64,7 +64,7 @@ Status: pending, running, review, done, blocked.
 | T1 | Overlay v2: toolbar, panel, interaction | `src/client/overlay.ts`, `src/client/index.ts`, `src/client/placement.ts`, `src/client/ui/**`, their tests | none | done |
 | T2 | Engine performance and resilience | `src/client/{analyse,tokens,cssom,record,affinity,color}.ts`, their tests, `scripts/bench*` | none | running |
 | T3 | CLI polish | `src/cli/**`, `src/shared/recording.ts`, their tests | none | done |
-| T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | running |
+| T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | done |
 | T11 | Site design, layout and copy rethink | `site/**` | T4 | pending |
 | T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | pending |
 | T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | pending |

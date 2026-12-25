@@ -1067,24 +1067,6 @@ function isNearElsewhereOnly(scope: Scope, token: string, lab: Lab, tolerance: n
   });
 }
 
-/** The nearest element, `el` included, that paints a background, and that background as written. */
-function surfaceOf(el: Element, collected: Collected): { node: Element; written: Written } | null {
-  for (let node: Element | null = el; node; node = parentOf(node)) {
-    const computed = getComputedStyle(node);
-    const { backgroundImage: image, backgroundColor } = computed;
-    const isColored = (parseColor(backgroundColor)?.alpha ?? 0) > 0;
-    if (image === 'none' && !isColored) continue;
-    // A gradient hides the colour under it. A picture need not: it may be the arrow of a select.
-    const prop = !isColored || image.includes('gradient(') ? 'background-image' : 'background-color';
-    const spec = specifiedValue(node, prop, collected);
-    const value = computed.getPropertyValue(prop);
-    // Nobody's that can be seen, so there is nothing to know about it.
-    if (!spec || isRefuted(node, prop, spec, computed, value)) return null;
-    return { node, written: { prop, spec, value, text: spec.value.includes('var(') ? (hardcodedIn(node, spec, computed, value, collected) ?? spec.value) : spec.value } };
-  }
-  return null;
-}
-
 /** One declaration, as it was written and as it came out. */
 interface Written {
   prop: string;
@@ -1094,38 +1076,79 @@ interface Written {
   text: string;
 }
 
+/** What decides `prop` on `el` itself, or null if that cannot be seen. */
+function writtenOn(el: Element, prop: string, collected: Collected): Written | null {
+  const computed = getComputedStyle(el);
+  const spec = specifiedValue(el, prop, collected);
+  const value = computed.getPropertyValue(prop);
+  if (!spec || isRefuted(el, prop, spec, computed, value)) return null;
+  return { prop, spec, value, text: spec.value.includes('var(') ? (hardcodedIn(el, spec, computed, value, collected) ?? spec.value) : spec.value };
+}
+
 /**
- * Whether a colour sits on a background that was hardcoded along with it, and that is not
- * locked itself.
+ * What is behind a colour, where that says something about whether it can be locked: `fixed`
+ * for a background that was hardcoded along with it and is not locked itself, and `picture`
+ * for white on a picture. Null where the colour is to be judged by itself.
  *
- * The two are then one pair, the same in every theme, and nothing about the theme can part
- * them: the white label of a green button is not wrong for being `--background` as well. A
- * background that the page's own rules change with the theme is no such thing.
+ * A colour and the solid background under it are one pair, the same in every theme, and
+ * nothing about the theme can part them: the white label of a green button is not wrong for
+ * being `--background` as well. That takes a background nothing shows through. Behind a tint
+ * or a gradient that fades out is whatever is further out, so that is looked for instead, as
+ * it is behind an element with `opacity` or a blend mode. A picture may have holes in it too.
+ * One over a solid colour of its own has that behind it, and is fixed with it.
  *
  * Asked only where the axis has a base variant, as `elsewhere` asks what a colour is there.
  */
-function isOnFixedSurface(scope: Scope, axisName: string, options: AnalyseOptions): boolean {
+function surfaceUnder(scope: Scope, lab: Lab, axisName: string, options: AnalyseOptions): 'fixed' | 'picture' | null {
   const { el, prop, collected, resolver, deferProbes, wants } = scope;
   const axis = resolver.axes.find(({ name }) => name === axisName);
-  if (prop === 'background-color' || !axis || !baseOf(axis)) return false;
-  const surface = surfaceOf(el, collected);
-  if (!surface) return false;
-  const { node, written } = surface;
-  if (written.text.includes('var(') || SCHEME_DEPENDENT.test(written.text) || /currentcolor/i.test(written.text)) return false;
+  if (prop === 'background-color' || !axis || !baseOf(axis)) return null;
 
-  if (mayFollow(node, written, axis, collected)) {
-    if (deferProbes && !resolver.hasRendered(node, axis, written.prop)) {
-      wants.push({ el: node, axis, props: [written.prop] });
-      return true; // To be asked again.
+  let solid: { node: Element; written: Written; isHidden: boolean } | null = null;
+  let alone: 'picture' | null = null;
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    const { backgroundImage: image, backgroundColor, backgroundClip, backgroundSize, backgroundRepeat, opacity, mixBlendMode } = getComputedStyle(node);
+    const alpha = parseColor(backgroundColor)?.alpha ?? 0;
+    if (!solid && backgroundClip !== 'text' && (image !== 'none' || alpha > 0)) {
+      for (const layer of ['background-image', 'background-color']) {
+        if (layer === 'background-image' ? image === 'none' : alpha === 0) continue;
+        const written = writtenOn(node, layer, collected);
+        if (!written || written.text.includes('var(') || SCHEME_DEPENDENT.test(written.text) || /currentcolor/i.test(written.text)) return alone;
+        if (mayFollow(node, written, axis, collected)) {
+          if (deferProbes && !resolver.hasRendered(node, axis, layer)) {
+            wants.push({ el: node, axis, props: [layer] });
+            return 'fixed'; // To be asked again.
+          }
+          const values = [...resolver.renderedAcross(node, axis, [layer]).values()].map((of) => of.get(layer));
+          if (values.some((value) => value && !sameValue(value, values[0] ?? undefined))) return alone;
+        }
+        const isHidden = image.includes('gradient(') && !SEE_THROUGH.test(image) && backgroundSize === 'auto';
+        if (layer === 'background-color' ? alpha === 1 : isHidden) solid = { node, written, isHidden };
+        if (isHidden) break;
+        // An icon is not what the text is on, and a picture over a solid colour is told by that.
+        const isIcon = backgroundSize === 'auto' && backgroundRepeat === 'no-repeat';
+        if (image.includes('url(') && alpha < 1 && !isIcon && isCommonplace(lab) && lab.L > 0.5) alone = 'picture';
+      }
     }
-    const values = [...resolver.renderedAcross(node, axis, [written.prop]).values()].map((of) => of.get(written.prop));
-    if (values.some((value) => value && !sameValue(value, values[0] ?? undefined))) return false;
+    // Everything up to here is mixed with what is behind it. One on its way in has not settled.
+    if ((opacity !== '1' || mixBlendMode !== 'normal') && !isAnimating(node)) solid = null;
   }
-  if (written.prop !== 'background-color') return true;
+  if (!solid) return alone;
+
+  const { node, written, isHidden } = solid;
+  if (isHidden) return 'fixed';
   if (deferProbes && !resolver.hasIndex(node)) throw new ProbeNeeded(() => resolver.index(node));
   const on: Scope = { ...scope, el: node, index: resolver.index(node), own: ownTokens(node, written.spec), prop: written.prop, spec: written.spec };
-  return analyseColor(written.prop, written.value, written.spec, written.text, on, options)?.kind !== 'variant-locked';
+  return analyseColor(written.prop, written.value, written.spec, written.text, on, options)?.kind === 'variant-locked' ? alone : 'fixed';
 }
+
+const UNDER = {
+  fixed: 'The background behind it is hardcoded too, so the two stay together in every theme.',
+  picture: 'It is on a picture, so there is no telling whether that is wrong in any theme.',
+};
+
+/** A computed image with anything in it that is not opaque, or that may not be. */
+const SEE_THROUGH = /url\(|image\(|image-set\(|element\(|rgba\(|transparent|\//i;
 
 /** Whether some rule of the page's own may give `el` another value for a property in another variant. */
 function mayFollow(el: Element, { prop, spec }: { prop: string; spec: SpecifiedValue | null }, axis: Axis, collected: Collected): boolean {
@@ -1154,20 +1177,21 @@ function unreadableIn(scope: Scope, lab: Lab, axis: Axis): Unreadable | null {
   if (lab.alpha !== 1 || !(isBackground || /^(?:color|-webkit-text-fill-color)$/.test(prop)) || mayFollow(el, scope, axis, collected)) return null;
   for (const { text, behind } of textsIn(el)) {
     if (isBackground ? behind.node !== el : colorDistance(text.lab, lab) >= SAME_COLOR) continue;
-    const partner = isBackground ? colourOf(text.node, collected) : surfaceOf(text.node, collected);
-    if (!partner || (!isBackground && partner.node !== behind.node)) continue;
+    const written = isBackground ? null : writtenOn(behind.node, 'background-color', collected);
+    const partner = isBackground ? colourOf(text.node, collected) : written && { node: behind.node, written };
+    if (!partner) continue;
     // Text further in that is this colour by another declaration is not this one's doing.
     if (!isBackground && colourOf(text.node, collected)?.node !== el) continue;
-    const { node, written } = partner;
-    if (written.prop === 'background-image' || !written.text.includes('var(') || mayFollow(node, written, axis, collected)) continue;
-    const { used, defaulted, dropped } = resolveRefs(node, written.text);
+    const { node, written: by } = partner;
+    if (!by.text.includes('var(') || mayFollow(node, by, axis, collected)) continue;
+    const { used, defaulted, dropped } = resolveRefs(node, by.text);
     const token = used[0];
     if (!token || used.length > 1 || defaulted.length || dropped.length) continue;
     const probe = () => resolver.acrossAxis(node, token, axis, () => likelyTokens(scope, axis));
     if (deferProbes && !resolver.hasProbed(node, [token], axis)) throw new ProbeNeeded(probe);
     const values = probe();
     // The token and nothing else, such as half of it.
-    if (!sameValue(written.value, values.get(activeVariant(node, axis)?.raw ?? ''))) continue;
+    if (!sameValue(by.value, values.get(activeVariant(node, axis)?.raw ?? ''))) continue;
     const labels: string[] = [];
     let value = '';
     for (const variant of axis.variants) {
@@ -1260,17 +1284,35 @@ function hasIllegibleText(el: Element, prop: string, lab: Lab): boolean {
 
 /** The first of the text in `el` that shows, and what is behind each. */
 function* textsIn(el: Element): Generator<{ text: { node: Element; lab: Lab }; behind: { node: Element; lab: Lab } }> {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let looked = 0; looked < MAX_TEXTS && walker.nextNode(); ) {
-    const { nodeValue, parentElement: node } = walker.currentNode;
-    if (!node || !nodeValue?.trim()) continue;
-    looked++;
+  let looked = 0;
+  for (const node of showingText(el)) {
+    if (looked++ >= MAX_TEXTS) return;
     const isVisible = native(node, 'checkVisibility') as Element['checkVisibility'] | undefined;
     if (isVisible?.call(node) === false || isAnimating(node)) continue;
     const { color, webkitTextFillColor } = getComputedStyle(node);
     const lab = parseColor(webkitTextFillColor || color);
     const behind = lab?.alpha === 1 ? backdropOf(node) : null;
     if (behind) yield { text: { node, lab: lab! }, behind };
+  }
+}
+
+/**
+ * Each element in `el` that has text directly in it, `el` included. What a form control shows
+ * is in no text node of the page: it is what is in the field, or the choice that was made.
+ */
+function* showingText(el: Element): Generator<Element> {
+  if (el instanceof HTMLSelectElement) {
+    if (el.selectedOptions[0]?.text.trim()) yield el;
+    return;
+  }
+  if (el instanceof HTMLInputElement) {
+    if (el.value.trim() && !/^(?:hidden|checkbox|radio|range|color|image|file)$/.test(el.type)) yield el;
+    return;
+  }
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const { nodeValue, parentElement } = walker.currentNode;
+    if (parentElement && nodeValue?.trim()) yield parentElement;
   }
 }
 
@@ -1514,7 +1556,8 @@ function analyseColor(
   const finding = { prop, computed: computedValue, specified: spec, nearest: null };
   if (locked) {
     const { tokens, variants, message } = locked;
-    if (!isOnFixedSurface(scope, variants.axis, options)) return { ...finding, kind: 'variant-locked', severity: 'high', tokens, variants, message };
+    const under = surfaceUnder(scope, lab, variants.axis, options);
+    if (!under) return { ...finding, kind: 'variant-locked', severity: 'high', tokens, variants, message };
     const at = variants.values.filter((v) => sameValue(computedValue, v.value)).map((v) => v.label);
     return {
       ...finding,
@@ -1522,7 +1565,7 @@ function analyseColor(
       severity: 'low',
       tokens,
       variants: null,
-      message: `${text} is ${tokens[0]} at ${listed(at)}. The background behind it is hardcoded too, so the two stay together in every theme.`,
+      message: `${text} is ${tokens[0]} at ${listed(at)}. ${UNDER[under]}`,
     };
   }
 

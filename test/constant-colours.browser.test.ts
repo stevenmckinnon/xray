@@ -68,10 +68,10 @@ describe.skipIf(!chromium)('colours that never change, in a real browser', () =>
       const { base, locked } = await judge(
         `${SHADCN} #code { background: #0a0a0a; color: #fafafa; border: 1px solid oklch(0.3 0 0) } #comment { color: oklch(0.708 0 0) }
          #foot { background: #0a0a0a; color: #a3a3a3; border-top: 1px solid oklch(0.3 0 0) } #link { color: #fafafa }
-         #buy { background: #2563eb; color: #fafafa } #modal { background: rgba(0, 0, 0, .5); color: #fafafa }
+         #buy { background: #2563eb; color: #fafafa }
          #hero { background: linear-gradient(#123, #312); color: #fafafa } #photo { background: url(x.png); color: #fafafa }`,
         `<pre id="code">x <i id="comment">y</i></pre><footer id="foot">x <a id="link">y</a></footer><button id="buy">Buy</button>
-         <div id="modal">x</div><h1 id="hero">x</h1><p id="photo">x</p>`,
+         <h1 id="hero">x</h1><p id="photo">x</p>`,
       );
       expect(locked).toEqual([]);
       expect(base['#code background-color']!.message).toBe('rgb(10, 10, 10) is --background at dark, not at base. If it should follow the theme, use the token.');
@@ -89,6 +89,59 @@ describe.skipIf(!chromium)('colours that never change, in a real browser', () =>
           message: 'oklch(0.985 0 0) is --primary-foreground at base. The background behind it is hardcoded too, so the two stay together in every theme.',
         });
       }
+    });
+
+    const LOCKED = ['#t color'];
+    const DARK_TEXT = 'color: #0a0a0a';
+    it.each<[string, string, string[], string?]>([
+      // The page shows through, so the text is on whatever the theme makes of it.
+      ['black at 5%', `background: rgba(0, 0, 0, .05); ${DARK_TEXT}`, LOCKED],
+      ['white at 10%', `background: rgba(255, 255, 255, .1); ${DARK_TEXT}`, LOCKED],
+      ['blue at 10%', `background: oklch(0.6 0.2 260 / 10%); ${DARK_TEXT}`, LOCKED],
+      ['black at 5% as Tailwind 3 writes it', `--tw-bg-opacity: 0.05; background-color: rgb(0 0 0 / var(--tw-bg-opacity)); ${DARK_TEXT}`, LOCKED],
+      ['a gradient that fades out', `background: linear-gradient(#fef3c7, transparent); ${DARK_TEXT}`, LOCKED],
+      ['a gradient with one see-through stop', `background: linear-gradient(#fef3c7, rgb(255 255 255 / 20%), #fff); ${DARK_TEXT}`, LOCKED],
+      ['a gradient that covers a strip', `background: linear-gradient(#fef3c7, #fde68a) no-repeat 0 100% / 100% 2px; ${DARK_TEXT}`, LOCKED],
+      ['a picture', `background: url(x.png); ${DARK_TEXT}`, LOCKED],
+      ['a solid colour, with opacity', `background: #fde68a; opacity: 0.5; ${DARK_TEXT}`, LOCKED],
+      ['a solid colour, blended', `background: #fde68a; mix-blend-mode: multiply; ${DARK_TEXT}`, LOCKED],
+      ['a gradient clipped to the text', `background: linear-gradient(#123, #312); -webkit-background-clip: text; background-clip: text; ${DARK_TEXT}`, LOCKED],
+      // Nothing does.
+      ['a solid colour', `background: #fde68a; ${DARK_TEXT}`, []],
+      ['an opaque gradient', `background: linear-gradient(#fef3c7, #fde68a); ${DARK_TEXT}`, []],
+      ['a picture over a solid colour', `background: #fde68a url(x.png); ${DARK_TEXT}`, []],
+      ['a fading gradient over a solid colour', `background: linear-gradient(red, transparent), #fde68a; ${DARK_TEXT}`, []],
+      // The next surface out decides, whichever it is.
+      ['a tint in a solid box', `background: rgba(0, 0, 0, .05); ${DARK_TEXT}`, [], 'background: #fde68a'],
+      ['a tint in a box that is a token', `background: rgba(0, 0, 0, .05); ${DARK_TEXT}`, LOCKED, 'background: var(--background)'],
+      ['a tint in a solid box with opacity', `background: rgba(0, 0, 0, .05); ${DARK_TEXT}`, LOCKED, 'background: #fde68a; opacity: 0.9'],
+      ['faded text in a solid box', `opacity: 0.8; ${DARK_TEXT}`, [], 'background: #fde68a'],
+      // White on a picture is what text on a picture is.
+      ['a tint on a picture, in white', 'background: rgba(0, 0, 0, .05); color: #fafafa', [], 'background: url(x.png)'],
+      ['a picture, in white', 'background: url(x.png); color: #fafafa', []],
+    ])('is one the page does not show through: %s', async (_, style, expected, box = '') => {
+      const { base, there, locked } = await judge(`${SHADCN} #t { ${style} } #box { ${box} }`, '<div id="box"><p id="t">x</p></div>');
+      expect(locked).toEqual(expected);
+      if (expected.length) {
+        expect(base['#t color']!.message).toContain('is --foreground at base only.');
+        expect(there['#t color']!.message).toContain('the hardcoded value is wrong here.');
+      } else {
+        for (const side of [base, there]) {
+          expect(side['#t color']!.message).toMatch(
+            style.includes('#fafafa')
+              ? /at base\. It is on a picture, so there is no telling whether that is wrong in any theme\.$/
+              : /at base\. The background behind it is hardcoded too, so the two stay together in every theme\.$/,
+          );
+        }
+      }
+    });
+
+    it.each([
+      ['an icon', 'background: url(x.png) no-repeat 100% 50%'],
+      ['a picture over a token', 'background: var(--background) url(x.png)'],
+      ['a tint', 'background: rgba(0, 0, 0, .5)'],
+    ])('is not one for white on %s', async (_, background) => {
+      expect((await judge(`${SHADCN} #t { ${background}; color: #fafafa }`, '<p id="t">x</p>')).locked).toEqual(LOCKED);
     });
 
     it('unless the page changes the surface, which leaves the text behind', async () => {
@@ -147,6 +200,20 @@ describe.skipIf(!chromium)('colours that never change, in a real browser', () =>
       const { locked, message } = await at('#t { color: #fafafa }', '<p id="t">x</p>');
       expect(locked).toEqual(['#t color']);
       expect(message).toMatch(/^rgb\(250, 250, 250\) is --foreground at dark, not at base\. At base the background behind it is --background, .*, and it cannot be read\.$/);
+    });
+
+    it.each([
+      ['a paragraph', '<p id="t">x</p>', true],
+      ['a textarea', '<textarea id="t">x</textarea>', true],
+      ['an input', '<input id="t" value="x">', true],
+      ['a button that is an input', '<input id="t" type="button" value="x">', true],
+      ['a select', '<select id="t"><option>x</option></select>', true],
+      ['an empty input', '<input id="t">', false],
+      ['a checkbox', '<input id="t" type="checkbox" value="x">', false],
+      ['a select with nothing chosen', '<select id="t"></select>', false],
+    ])('in %s', async (_, body, isLocked) => {
+      expect((await at('#t { color: #fafafa; background: var(--background) }', body)).locked).toEqual(isLocked ? ['#t color'] : []);
+      expect((await at('#t { color: var(--foreground); background: #0a0a0a }', body)).locked).toEqual(isLocked ? ['#t background-color'] : []);
     });
 
     it.each([
@@ -245,6 +312,11 @@ describe.skipIf(!chromium)('colours that never change, in a real browser', () =>
     it('does not claim text cannot be read where the other scheme hides it', async () => {
       const css = `${media()} #tip { background: #0a0a0a } @media (prefers-color-scheme: light) { #tip { display: none } }`;
       for (const { locked } of await under(css, '<p id="tip">x</p>')) expect(locked).toEqual([]);
+    });
+
+    it('lets the page show through a tint, and not through a solid colour', async () => {
+      const css = `${media()} #t, #s { background: rgba(0, 0, 0, .05); color: #0a0a0a } #s { background: #fde68a }`;
+      for (const { locked } of await under(css, '<p id="t">x</p><p id="s">x</p>')) expect(locked).toEqual(['#t color']);
     });
 
     it('leaves the text behind where the scheme changes a hardcoded surface', async () => {

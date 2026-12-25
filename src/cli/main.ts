@@ -17,7 +17,7 @@ import { painter, RECORDING_VERSION, type Recording } from '../shared/recording.
 import { parseArgs, UsageError, USAGE, type RecordCommand } from './args.js';
 import { wantsColor } from './color.js';
 import { CliError, describeFailure, stripAnsi } from './errors.js';
-import { BROKEN, render } from './output.js';
+import { BROKEN, render, truncationWarning } from './output.js';
 import { packageVersion } from './version.js';
 
 interface BrowserLike {
@@ -115,7 +115,54 @@ function mapFile(file: string): string {
   return fromRoot.startsWith('..') ? file : fromRoot;
 }
 
-async function sweep(command: RecordCommand): Promise<Recording> {
+/**
+ * How long to wait for the page to load a client of its own.
+ *
+ * `<Xray />` imports it from an effect, so it is never there at the load event. On
+ * `playground-next` it arrives about 75ms later with Turbopack and 150ms with webpack,
+ * and up to a second later with the CPU slowed six times.
+ *
+ * Both integrations stamp `data-xray-src` on the page's elements, in development only. A
+ * page that carries it is going to load a client, so it is worth waiting for. Any other
+ * page probably has none, and pays the short wait every time.
+ */
+const CLIENT_WAIT = { stamped: 5000, unstamped: 1000 };
+const CLIENT_POLL = 25;
+
+interface ClientFound {
+  client: NonNullable<Recording['client']>;
+  /** The page is set up for xray, and yet no client came. */
+  expected: boolean;
+  waited: number;
+}
+
+/**
+ * Make sure there is a client on the page, preferring the page's own: it has the options
+ * the app was set up with, and those can decide what is reported.
+ */
+async function ensureClient(page: PageLike): Promise<ClientFound> {
+  const started = Date.now();
+  for (;;) {
+    // Polled from here because Playwright's `waitForFunction` needs `eval`, which a page's
+    // Content Security Policy can forbid.
+    const { loaded, stamped } = await page.evaluate<{ loaded: boolean; stamped: boolean }>(
+      `({ loaded: !!window.__xray, stamped: !!document.querySelector('[data-xray-src]') })`,
+    );
+    const waited = Date.now() - started;
+    if (loaded) return { client: 'page', expected: true, waited };
+    if (waited >= (stamped ? CLIENT_WAIT.stamped : CLIENT_WAIT.unstamped)) {
+      await page.addScriptTag({ path: clientBundlePath() });
+      // Looked for once more, in the same turn, in case the page's own came in just now.
+      const client = await page.evaluate<ClientFound['client']>(
+        `window.__xray ? 'page' : (window.__xrayClient.start({}), 'injected')`,
+      );
+      return { client, expected: stamped, waited };
+    }
+    await new Promise((done) => setTimeout(done, CLIENT_POLL));
+  }
+}
+
+async function sweep(command: RecordCommand, debug: (note: string) => Promise<void>): Promise<Recording> {
   const browser = await launch();
   try {
     const page = await browser.newPage();
@@ -127,15 +174,13 @@ async function sweep(command: RecordCommand): Promise<Recording> {
       await page.waitForSelector(command.wait, { timeout: command.timeout });
     }
 
-    // A dev server running the Vite plugin has already booted a client; anything
-    // else — a preview build, a static page, a Storybook — needs the bundle
-    // injected. Reusing the page's own client keeps the two paths reporting
-    // identically rather than subtly diverging by version.
-    const alreadyLoaded = await page.evaluate<boolean>('!!window.__xray');
-    if (!alreadyLoaded) {
-      await page.addScriptTag({ path: clientBundlePath() });
-      await page.evaluate<void>('window.__xrayClient.start({})');
-    }
+    // After `--wait`, so the client has had that long to arrive as well.
+    const { client, expected, waited } = await ensureClient(page);
+    await debug(
+      client === 'page'
+        ? `used the page's own client, found after ${waited}ms`
+        : `used its own client with the default options: the page had none after ${waited}ms`,
+    );
 
     const recording = await page.evaluate<Recording>(
       `window.__xray.record(${JSON.stringify({
@@ -143,6 +188,15 @@ async function sweep(command: RecordCommand): Promise<Recording> {
         maxElements: command.maxElements,
       })})`,
     );
+
+    recording.client = client;
+    if (client === 'injected' && expected) {
+      recording.warnings.push(
+        `The page is set up for xray but its own client did not load within ${CLIENT_WAIT.stamped / 1000}s, ` +
+          `so this sweep used the default options and not the app's.`,
+      );
+    }
+    if (recording.scanned.truncated) recording.warnings.push(truncationWarning(recording));
 
     const status = response?.status() ?? 200;
     if (status >= 400) {
@@ -160,6 +214,11 @@ async function sweep(command: RecordCommand): Promise<Recording> {
   } finally {
     await browser.close();
   }
+}
+
+function wantsDebug(argv: string[]): boolean {
+  const { XRAY_DEBUG } = process.env;
+  return argv.includes('--debug') || (!!XRAY_DEBUG && XRAY_DEBUG !== '0');
 }
 
 /** Resolves once the text is flushed: exiting sooner can cut a long report short in a pipe. */
@@ -184,7 +243,9 @@ async function run(argv: string[]): Promise<number> {
 
   let recording: Recording;
   try {
-    recording = await sweep(parsed);
+    recording = await sweep(parsed, async (note) => {
+      if (wantsDebug(argv)) await print(process.stderr, `debug: ${note}`);
+    });
   } catch (cause) {
     if (cause instanceof CliError) throw cause;
     const raw = cause instanceof Error ? cause.message : String(cause);
@@ -192,7 +253,13 @@ async function run(argv: string[]): Promise<number> {
   }
 
   if (parsed.out) writeRecording(parsed.out, recording);
-  if (parsed.update) writeRecording(parsed.baseline!, recording);
+  if (parsed.update) {
+    // Everything past the cap would be reported as new by the first sweep that reached it.
+    if (recording.scanned.truncated) {
+      throw new CliError(`The baseline at ${parsed.baseline} was not written. ${truncationWarning(recording)}`);
+    }
+    writeRecording(parsed.baseline!, recording);
+  }
 
   const { stdout, stderr, code } = render(parsed, recording, baseline, {
     stdoutColor: wantsColor(process.env, process.stdout.isTTY),
@@ -212,8 +279,7 @@ async function fail(error: unknown, argv: string[]): Promise<number> {
   if (error instanceof UsageError) {
     await print(process.stderr, 'Run `xray --help` to see every option.');
   }
-  const { XRAY_DEBUG } = process.env;
-  if (argv.includes('--debug') || (XRAY_DEBUG && XRAY_DEBUG !== '0')) {
+  if (wantsDebug(argv)) {
     const cause = (error instanceof Error && error.cause) || error;
     const detail = cause instanceof Error ? (cause.stack ?? cause.message) : String(cause);
     await print(process.stderr, `\n${color ? detail : stripAnsi(detail)}`);

@@ -207,4 +207,65 @@ describe.skipIf(!chromium)('verdicts, in a real browser', () => {
       expect(kinds).toEqual(['literal', 'variant-locked']);
     });
   });
+
+  describe('which token a near miss names', () => {
+    /**
+     * A browser lists custom properties in an order of its own, which changes from one run
+     * to the next. Pin it, so that both orders are tried and not whichever turned up.
+     */
+    const inOrder = async (tokens: string[], css: string, direction: 1 | -1) => {
+      const declared = direction === 1 ? tokens : [...tokens].reverse();
+      await open(`:root { ${declared.join('; ')} } ${css}`, '<p id="t"></p>');
+      await page.evaluate((direction) => {
+        const proto = CSSStyleDeclaration.prototype;
+        const item = proto.item;
+        proto.item = function (this: CSSStyleDeclaration, i: number) {
+          const names = Array.from({ length: this.length }, (_, n) => item.call(this, n));
+          return names.sort((a, b) => direction * (a < b ? -1 : a > b ? 1 : 0))[i]!;
+        };
+        window.__xray!.refresh();
+      }, direction);
+    };
+    const bothWays = async (tokens: string[], css: string, prop: string) => {
+      const out: (Finding | undefined)[] = [];
+      for (const direction of [1, -1] as const) {
+        await inOrder(tokens, css, direction);
+        out.push(await find(prop));
+        await page.close();
+      }
+      expect(out[0]).toBeDefined();
+      expect(out[1]).toEqual(out[0]);
+      return out[0]!;
+    };
+
+    it('is the same whatever order the tokens come in', async () => {
+      const finding = await bothWays(['--size-b: 16px', '--size-a: 17px'], '#t { width: 16.5px }', 'width');
+      expect(finding).toMatchObject({ kind: 'off-scale', nearest: { name: '--size-a', value: '17px', delta: 0.5 } });
+    });
+
+    it('goes to the better name for the property, before the alphabet', async () => {
+      const finding = await bothWays(['--a-gap: 16px', '--size-z: 17px'], '#t { width: 16.5px }', 'width');
+      expect(finding).toMatchObject({ kind: 'off-scale', nearest: { name: '--size-z' } });
+    });
+
+    it('is settled the same way for colours', async () => {
+      const finding = await bothWays(
+        ['--accent: #336699', '--surface-b: #336699', '--surface-a: #336699'],
+        '#t { background-color: #386699 }',
+        'background-color',
+      );
+      expect(finding).toMatchObject({ kind: 'off-scale', nearest: { name: '--surface-a' } });
+    });
+
+    it('is still the nearer token when there is no tie', async () => {
+      const width = await bothWays(['--size-a: 16px', '--a-gap: 17px'], '#t { width: 16.6px }', 'width');
+      expect(width.nearest).toMatchObject({ name: '--a-gap' });
+      const color = await bothWays(
+        ['--surface: #336699', '--accent: #346799'],
+        '#t { background-color: #346899 }',
+        'background-color',
+      );
+      expect(color.nearest).toMatchObject({ name: '--accent' });
+    });
+  });
 });

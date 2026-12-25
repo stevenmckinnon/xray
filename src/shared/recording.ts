@@ -70,6 +70,12 @@ export interface Recording {
   findings: RecordedFinding[];
   totals: Record<Severity, number>;
   warnings: string[];
+  /**
+   * Whose client did the sweep: the page's own, with the options the app gave it, or the
+   * one `xray record` brought, with the defaults. Written by the command only, so it is
+   * missing from recordings made in the browser and from those written by 0.4.
+   */
+  client?: 'page' | 'injected';
 }
 
 /**
@@ -93,7 +99,10 @@ export function findingIdentity(finding: RecordedFinding): string {
 }
 
 export interface RecordingDiff {
+  /** True when the element cap cut the current sweep short. */
+  truncated: boolean;
   added: RecordedFinding[];
+  /** Always empty when `truncated`: a finding that was not reached has not been fixed. */
   removed: RecordedFinding[];
   /** Same finding, now on more elements: the bug spread rather than appeared. */
   spread: { finding: RecordedFinding; was: number; now: number }[];
@@ -148,7 +157,8 @@ export function diffRecordings(baseline: Recording, current: Recording): Recordi
     }
   }
 
-  const removed = [...before].filter(([id]) => !after.has(id)).map(([, f]) => f);
+  const { truncated } = current.scanned;
+  const removed = truncated ? [] : [...before].filter(([id]) => !after.has(id)).map(([, f]) => f);
 
   const bySeverity = (a: RecordedFinding, b: RecordedFinding) =>
     severityRank(a.severity) - severityRank(b.severity) ||
@@ -157,7 +167,7 @@ export function diffRecordings(baseline: Recording, current: Recording): Recordi
 
   added.sort(bySeverity);
   removed.sort(bySeverity);
-  return { added, removed, spread, unchanged };
+  return { truncated, added, removed, spread, unchanged };
 }
 
 /**
@@ -394,11 +404,22 @@ export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {
   const paint = painter(options.color);
   const out: string[] = [];
 
-  if (!diff.added.length && !diff.removed.length && !diff.spread.length) {
+  if (diff.truncated) {
+    out.push(
+      paint(
+        'yellow',
+        'This sweep hit the element cap, so it saw only part of the page and cannot say what is fixed.',
+      ),
+    );
+    if (!diff.added.length && !diff.spread.length) {
+      out.push('', `Nothing new in the part that was swept (${plural(diff.unchanged, 'finding')} already in the baseline).`);
+    }
+  } else if (!diff.added.length && !diff.removed.length && !diff.spread.length) {
     return paint('green', `No change against the baseline (${diff.unchanged} findings).`);
   }
 
   if (diff.added.length) {
+    if (out.length) out.push('');
     out.push(paint('bold', `New (${diff.added.length}):`));
     for (const finding of diff.added) {
       const label = KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH);

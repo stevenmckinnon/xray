@@ -32,7 +32,7 @@ export interface RecordCommand {
   /** Print every finding: the whole report before any diff, with no list cut short. */
   full: boolean;
   format: Format;
-  /** Print the original error, stack and all, when the run breaks. */
+  /** Say which client did the sweep, and print the original error, stack and all, when the run breaks. */
   debug: boolean;
 }
 
@@ -58,7 +58,8 @@ Options
   --format <format>     text | json | github. Default text
                         json prints only JSON on stdout; github prints GitHub
                         Actions annotations
-  --debug               Print the full underlying error when a run fails
+  --debug               Say whether the page's own client was used, and print the
+                        full underlying error when a run fails
   -v, --version         Print the version
   -h, --help            Show this
 

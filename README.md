@@ -182,7 +182,7 @@ Failing: 1 new finding. Fix it, or re-record with --update-baseline.
 | --- | --- |
 | `0` | No new findings at or above `--fail-on`, which is `high` by default. Also every run without a baseline |
 | `1` | New findings at or above `--fail-on` |
-| `2` | The run could not happen: a bad option, an unreachable page, no browser, an unreadable baseline |
+| `2` | The run could not happen: a bad option, an unreachable page, no browser, an unreadable baseline, `--update-baseline` on a page larger than `--max-elements` |
 
 `--format json` prints JSON for a script. `--format github` prints annotations that GitHub shows on the lines of a pull request. A workflow that uses it:
 
@@ -209,7 +209,7 @@ jobs:
         run: npx xray record http://localhost:5173 --wait "#root > *" --baseline xray.baseline.json --format github
 ```
 
-`--wait` takes a selector that exists once your app has rendered. Run `npx xray --help` for every option, or read the [CI guide](https://xray-styles.vercel.app/docs/ci).
+`--wait` takes a selector that exists once your app has rendered. A page with more than 2,000 elements is swept in part, with a warning, until you raise `--max-elements`. Run `npx xray --help` for every option, or read the [CI guide](https://xray-styles.vercel.app/docs/ci).
 
 ## Console API
 

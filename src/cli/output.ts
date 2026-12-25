@@ -20,7 +20,7 @@ import {
 } from '../shared/recording.js';
 import { atLeast } from '../shared/types.js';
 import type { RecordCommand } from './args.js';
-import { annotation } from './github.js';
+import { annotation, runAnnotation } from './github.js';
 
 /** Exit codes are part of the contract: 1 means "found something", 2 means "could not look". */
 export const FOUND = 1;
@@ -43,8 +43,18 @@ export interface JsonDiff extends RecordingDiff {
   failed: boolean;
   /** Things that may have made this sweep unreliable. */
   warnings: string[];
+  /** As in the recording. */
+  client?: Recording['client'];
   /** The whole sweep. Present only with `--full`. */
   recording?: Recording;
+}
+
+/** What to say about a sweep the element cap cut short. The cap is how many it got to. */
+export function truncationWarning({ scanned }: Recording): string {
+  return (
+    `Only the first ${plural(scanned.elements, 'element')} of the page ${scanned.elements === 1 ? 'was' : 'were'} swept, ` +
+    `and the rest was not checked. Set --max-elements above ${scanned.elements} to sweep the whole page.`
+  );
 }
 
 export interface Rendered {
@@ -100,6 +110,7 @@ export function render(
           baseline: command.baseline!,
           failOn: command.failOn,
           failed,
+          ...(recording.client ? { client: recording.client } : {}),
           ...diff,
           warnings: recording.warnings,
           ...(command.full ? { recording } : {}),
@@ -122,7 +133,7 @@ export function render(
     } else if (diff) {
       human.push(
         `${plural(diff.added.length, 'new finding')} (${flagged.length} at or above ${command.failOn}), ` +
-          `${diff.removed.length} fixed, ` +
+          (diff.truncated ? '' : `${diff.removed.length} fixed, `) +
           `${diff.unchanged} unchanged against ${command.baseline}.`,
       );
       if (failed) human.push(failure(diff, paint('red', 'Failing:')));
@@ -132,8 +143,13 @@ export function render(
           `${flagged.length} at or above ${command.failOn}.`,
       );
     }
+    const annotations = flagged.map((f) => annotation(f, 'error', options.mapFile));
+    // First, because GitHub shows only so many from one step.
+    if (recording.scanned.truncated) {
+      annotations.unshift(runAnnotation('warning', 'xray saw only part of the page', truncationWarning(recording)));
+    }
     return {
-      stdout: flagged.map((f) => annotation(f, 'error', options.mapFile)).join('\n'),
+      stdout: annotations.join('\n'),
       stderr: human.join('\n'),
       code,
     };
@@ -156,8 +172,10 @@ export function render(
 
 function failure(diff: RecordingDiff, label: string): string {
   const one = diff.added.length === 1;
+  // A baseline cannot be written from part of a page, so do not send anyone to try.
+  const accept = diff.truncated ? 'raise --max-elements and re-record' : 're-record';
   return (
     `${label} ${plural(diff.added.length, 'new finding')}. ` +
-    `Fix ${one ? 'it' : 'them'}, or re-record with --update-baseline.`
+    `Fix ${one ? 'it' : 'them'}, or ${accept} with --update-baseline.`
   );
 }

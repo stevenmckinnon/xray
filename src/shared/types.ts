@@ -46,13 +46,13 @@ export interface XrayOptions {
   source?: boolean;
 
   /**
-   * What toggles the overlay. Default `'mod+shift+x'` — Cmd on macOS, Ctrl
+   * What toggles the overlay. Default `'mod+shift+x'`: Cmd on macOS, Ctrl
    * elsewhere.
    *
-   * - `'mod+shift+x'`, `'alt+f8'`, `'ctrl+alt+period'` — a chord. Modifier state
+   * - `'mod+shift+x'`, `'alt+f8'`, `'ctrl+alt+period'`: a chord. Modifier state
    *   must match exactly, so it will not swallow a longer combination.
-   * - `'shift shift'` — tap a modifier twice. Collides with nothing.
-   * - `'f8'` — a function key may be used bare; a letter may not.
+   * - `'shift shift'`: tap a modifier twice. Collides with nothing.
+   * - `'f8'`: a function key may be used bare; a letter may not.
    * - An array binds several at once.
    * - `false` disables the hotkey; use `__xray.start()` from the console.
    *
@@ -74,8 +74,8 @@ export interface XrayOptions {
    * How many tokens a selector must move before it counts as a variant axis
    * rather than a state class. Default 3.
    *
-   * Lower it to 2 if your system is small enough that a real axis — a dark mode
-   * overriding only a foreground and a background — moves fewer tokens than a
+   * Lower it to 2 if your system is small enough that a real axis (a dark mode
+   * overriding only a foreground and a background) moves fewer tokens than a
    * modifier would. `__xray.diagnose().dismissedAxes` lists what the current
    * setting is throwing away.
    */
@@ -116,7 +116,7 @@ export interface ResolvedOptions {
  * The shape handed to the browser.
  *
  * The plugin sends pre-parsed chords so config errors surface at server start.
- * Anything embedding `dist/client.js` directly — a docs page, a demo — can pass
+ * Anything embedding `dist/client.js` directly (a docs page, a demo) can pass
  * plain strings instead and let the client parse them.
  */
 export interface ClientConfig {

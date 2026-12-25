@@ -545,25 +545,33 @@ function likelyTokens(collected: Collected, index: TokenIndex): Set<string> {
   return out;
 }
 
-/** Tokens holding exactly this colour, best fit for `prop` first, and the closest of any. */
+/**
+ * Tokens holding exactly this colour, best fit for `prop` first, and the closest of any when
+ * there are none. Of several equally close, the closest is the one `rankScored` puts first:
+ * the best name for the property, then the shortest, then the first in the alphabet. The
+ * index lists tokens in the browser's order, which is not the same from one run to the next.
+ */
 function colorMatches(
   prop: string,
   lab: Lab,
   index: TokenIndex,
   own: ReadonlySet<string> = NONE,
 ): { ranked: Ranked[]; nearest: { name: string; value: string; delta: number } | null } {
-  let nearest: { name: string; delta: number } | null = null;
+  let closest = Infinity;
+  let tied: string[] = [];
   const matches: string[] = [];
   for (const candidate of index.colors) {
     if (own.has(candidate.name)) continue;
     const delta = colorDistance(lab, candidate.lab);
     if (delta < SAME_COLOR) matches.push(candidate.name);
-    if (!nearest || delta < nearest.delta) nearest = { name: candidate.name, delta };
+    if (delta < closest) {
+      closest = delta;
+      tied = [candidate.name];
+    } else if (delta === closest) tied.push(candidate.name);
   }
-  return {
-    ranked: rankScored(prop, matches),
-    nearest: nearest && { name: nearest.name, value: index.tokens.get(nearest.name)?.value ?? '', delta: nearest.delta },
-  };
+  if (matches.length || !tied.length) return { ranked: rankScored(prop, matches), nearest: null };
+  const name = rankScored(prop, tied)[0]!.name;
+  return { ranked: [], nearest: { name, value: index.tokens.get(name)?.value ?? '', delta: closest } };
 }
 
 /**
@@ -710,18 +718,23 @@ function analyseLength(
     };
   }
 
-  let nearest: { name: string; value: string; delta: number } | null = null;
-  let meant = false;
+  // A value halfway between two tokens is as near to one as to the other. Both are ranked
+  // together then, for the reason given at `colorMatches`.
+  let closest = Infinity;
+  let tied: string[] = [];
   for (const [value, all] of fluid ? [] : index.byLength) {
     const delta = Math.abs(value - px);
-    if (!nearest || delta < nearest.delta) {
-      const names = without(all, own);
-      if (!names.length) continue;
-      const ranked = rankScored(prop, names);
-      nearest = { name: ranked[0]!.name, value: fmtPx(value), delta };
-      meant = isPlausible(ranked);
-    }
+    if (delta > closest) continue;
+    const names = without(all, own);
+    if (!names.length) continue;
+    tied = delta < closest ? names : [...tied, ...names];
+    closest = delta;
   }
+  const ranked = rankScored(prop, tied);
+  const meant = isPlausible(ranked);
+  const nearest = ranked.length
+    ? { name: ranked[0]!.name, value: fmtPx(index.tokens.get(ranked[0]!.name)!.px!), delta: closest }
+    : null;
 
   // Held to the same standard as an exact match: small lengths are all within a pixel of
   // each other, so without it `letter-spacing: 0.2em` was "almost certainly meant to be"

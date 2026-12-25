@@ -18,6 +18,11 @@ function escapeProperty(text: string): string {
   return escapeData(text).replace(/:/g, '%3A').replace(/,/g, '%2C');
 }
 
+/** An annotation about the run rather than about a line. */
+export function runAnnotation(level: AnnotationLevel, title: string, message: string): string {
+  return `::${level} title=${escapeProperty(title)}::${escapeData(message)}`;
+}
+
 export function annotation(
   finding: RecordedFinding,
   level: AnnotationLevel,

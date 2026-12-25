@@ -3,7 +3,7 @@ import type { RecordCommand } from '../src/cli/args';
 import { wantsColor } from '../src/cli/color';
 import { describeFailure } from '../src/cli/errors';
 import { annotation } from '../src/cli/github';
-import { render, type JsonDiff } from '../src/cli/output';
+import { render, truncationWarning, type JsonDiff } from '../src/cli/output';
 import { RECORDING_VERSION, type RecordedFinding, type Recording } from '../src/shared/recording';
 
 function command(overrides: Partial<RecordCommand> = {}): RecordCommand {
@@ -226,6 +226,63 @@ describe('render', () => {
 
   it('warns on stderr when a diff would hide it', () => {
     expect(render(command(against), now, before).stderr).toBe('warning: half the page threw');
+  });
+
+  describe('after a sweep that hit the element cap', () => {
+    const cut = (r: Recording): Recording => ({ ...r, scanned: { ...r.scanned, truncated: true } });
+    const warning = truncationWarning(recording([]));
+    const partial = cut(recording([known], [warning]));
+    const more = recording([known, finding({ prop: 'width' })]);
+
+    it('says so in text, and calls nothing fixed', () => {
+      const { stdout, stderr, code } = render(command(against), partial, more);
+      expect(stdout).toBe(
+        'This sweep hit the element cap, so it saw only part of the page and cannot say what is fixed.\n\n' +
+          'Nothing new in the part that was swept (1 finding already in the baseline).',
+      );
+      expect(stderr).toBe(`warning: ${warning}`);
+      expect(code).toBe(0);
+    });
+
+    it('says so in JSON, and calls nothing fixed', () => {
+      const { stdout, code } = render(command({ format: 'json', ...against }), partial, more);
+      expect(JSON.parse(stdout)).toMatchObject({ truncated: true, removed: [], unchanged: 1, warnings: [warning] });
+      expect(code).toBe(0);
+    });
+
+    it('says so on the pull request, and calls nothing fixed', () => {
+      for (const base of [null, more]) {
+        const { stdout } = render(command({ format: 'github', failOn: 'low', ...against }), partial, base);
+        expect(stdout.split('\n')[0]).toBe(`::warning title=xray saw only part of the page::${warning}`);
+      }
+      const { stderr } = render(command({ format: 'github', ...against }), partial, more);
+      expect(stderr).toContain('0 new findings (0 at or above high), 1 unchanged against xray.json.');
+      expect(stderr).not.toContain('fixed');
+    });
+
+    it('still fails on what is new, without suggesting an update it would refuse', () => {
+      for (const format of ['text', 'json', 'github'] as const) {
+        const out = render(command({ format, ...against }), partial, recording([]));
+        expect(out.code).toBe(1);
+        expect(out.stdout + out.stderr).not.toContain('or re-record with --update-baseline');
+      }
+    });
+
+    it('changes nothing about a whole sweep', () => {
+      const whole = recording([known]);
+      expect(render(command(against), whole, more).stdout).toBe(
+        'Fixed (1):\n  - src/App.tsx:36  width: 8px',
+      );
+      const json = JSON.parse(render(command({ format: 'json', ...against }), whole, more).stdout) as JsonDiff;
+      expect(json).toMatchObject({ truncated: false, warnings: [] });
+      expect(json.removed.map((f) => f.prop)).toEqual(['width']);
+      const github = render(command({ format: 'github', ...against }), whole, more);
+      expect(github).toEqual({
+        stdout: '',
+        stderr: '0 new findings (0 at or above high), 1 fixed, 1 unchanged against xray.json.',
+        code: 0,
+      });
+    });
   });
 
   it('prints no em-dash', () => {

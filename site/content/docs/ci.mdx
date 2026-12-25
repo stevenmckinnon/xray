@@ -66,13 +66,22 @@ Failing: 1 new finding. Fix it, or re-record with --update-baseline.
 Findings that have gone are listed under `Fixed`. Findings that are now on more elements are
 listed under `Spread to more elements`. Neither fails the run.
 
+## Pages larger than the cap
+
+A sweep stops at `--max-elements`, which is 2000 by default. When a page has more, the run
+warns you in every format. New findings in the part it saw still fail the run. Nothing is
+listed as fixed, because a finding it did not reach may still be there.
+
+`--update-baseline` is refused with exit code `2` and the file is left alone. Raise
+`--max-elements` until the warning goes.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| `0` | No new findings at or above `--fail-on`. Also every completed run without a baseline, and every `--update-baseline` run |
+| `0` | No new findings at or above `--fail-on`. Also every completed run without a baseline, and every `--update-baseline` run that wrote the file |
 | `1` | New findings at or above `--fail-on`, which is `high` by default |
-| `2` | The run could not happen: a bad option, an unreachable page, no Playwright or Chromium, a `--wait` that timed out, or a baseline that is missing or unreadable |
+| `2` | The run could not happen: a bad option, an unreachable page, no Playwright or Chromium, a `--wait` that timed out, a baseline that is missing or unreadable, or `--update-baseline` on a page larger than `--max-elements` |
 
 At the default, a new locked value or a `var()` that resolves to nothing fails the build.
 `--fail-on medium` adds off-scale values and missing tokens with a fallback.
@@ -130,7 +139,7 @@ on that line of the pull request. A summary goes to stderr, so it appears in the
 ```
 
 Without a baseline, every finding at or above `--fail-on` gets an annotation, and the run
-still exits `0`.
+still exits `0`. A page larger than `--max-elements` adds one warning annotation.
 
 ### json
 
@@ -144,6 +153,8 @@ stdout carries JSON and nothing else. With a baseline, it is the comparison:
   "baseline": "xray.baseline.json",
   "failOn": "high",
   "failed": true,
+  "client": "page",
+  "truncated": false,
   "added": [
     {
       "file": "src/Card.tsx",
@@ -171,7 +182,9 @@ stdout carries JSON and nothing else. With a baseline, it is the comparison:
 }
 ```
 
-`failed` is true exactly when the exit code is `1`. `--full` adds the whole sweep as
+`failed` is true exactly when the exit code is `1`. `client` is
+[whose client did the sweep](#which-client-it-uses). `truncated` is true when the page is
+larger than `--max-elements`, and `removed` is then empty. `--full` adds the whole sweep as
 `recording`. Without a baseline, or with `--update-baseline`, stdout is the recording
 itself, the same JSON that `--out` writes.
 
@@ -189,7 +202,7 @@ itself, the same JSON that `--out` writes.
 | `--timeout <ms>` | How long to wait for the page, and then for `--wait`. Default 30000 |
 | `--full` | List every finding, and print the whole report as well as the comparison |
 | `--format <format>` | `text`, `json` or `github`. Default `text` |
-| `--debug` | Print the full underlying error when a run fails. `XRAY_DEBUG=1` does the same |
+| `--debug` | Say which client did the sweep, and print the full underlying error when a run fails. `XRAY_DEBUG=1` does the same |
 | `-v`, `--version` | Print the version |
 | `-h`, `--help` | Print the options |
 
@@ -214,15 +227,17 @@ it and keep a second baseline.
 
 ## Which client it uses
 
-Point the command at a dev server running the plugin and it uses the client already on the
-page. Point it at a preview build or a static page and it injects the same bundle itself.
-Without the plugin there are no source locations, so findings are listed under
-`<no source>`.
+Point the command at a dev server running xray and it uses the page's own client, with the
+options you set. Point it at a preview build or a static page and it injects the same bundle
+itself, with the default options. Without the plugin there are no source locations, so
+findings are listed under `<no source>`.
 
-The command does not wait for the page's own client. In Next.js `<Xray />` loads it after the
-page renders, so it may not be there yet, most often with `next dev --webpack`. The command
-then injects its own with the default options, and any you set on `<Xray />`, such as
-`axisMinTokens`, do not apply to that run.
+In Next.js `<Xray />` loads the client after the page renders, so the command waits for it. It
+waits up to five seconds on a page with source links, and up to one second on any other page.
+If a page with source links never loads a client, the run says so in a warning.
+
+`--debug` says which client did the sweep. In the JSON, `client` is `page` or `injected`. Look
+there first if two runs of the same page disagree.
 
 ## From the console
 
@@ -239,6 +254,3 @@ __xray.report(); // the same, as text
   sample and not a census. A value hardcoded in a shared component appears once against the
   component, not once per usage.
 </Callout>
-
-A page with more elements than `--max-elements` is only swept in part. The report says so,
-but a comparison does not, so raise the cap if your page is that large.

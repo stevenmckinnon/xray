@@ -11,7 +11,8 @@
  * three go by ancestry, so while one is open the host is moved inside it.
  */
 
-import { parentOf } from '../tokens.js';
+import { bare, parentOf } from '../tokens.js';
+import { focus, popoverOf } from './dom.js';
 
 export interface Mount {
   /** Look for something open around `el` that nothing announced, as inside a shadow root. */
@@ -43,19 +44,20 @@ const SCROLLERS = '.body, .places, .axes, .others';
 /** False where the selector is not supported, rather than throwing. */
 function matches(el: Element, selector: string): boolean {
   try {
-    return el.matches(selector);
+    return bare(el).matches(selector);
   } catch {
     return false;
   }
 }
 
+const parentNodeOf = (node: Node) => (node instanceof Element ? bare(node) : node).parentNode;
 const isModal = (el: Element) => el instanceof HTMLDialogElement && matches(el, ':modal');
 const isPopover = (el: Element) => matches(el, ':popover-open');
 const isFullscreen = (el: Element) => matches(el, ':fullscreen');
-const inTopLayer = (el: Element) => el.isConnected && (isModal(el) || isPopover(el) || isFullscreen(el));
+const inTopLayer = (el: Element) => bare(el).isConnected && (isModal(el) || isPopover(el) || isFullscreen(el));
 /** Manual popovers neither make us inert nor close when we are pressed. */
 const takesUsIn = (el: Element) =>
-  isModal(el) || isFullscreen(el) || (isPopover(el) && (el as HTMLElement).popover !== 'manual');
+  isModal(el) || isFullscreen(el) || (isPopover(el) && popoverOf(el) !== 'manual');
 
 export function mountHost({ host, layer, handle, onMove, onLost }: MountOptions): Mount {
   const root = host.shadowRoot!;
@@ -80,7 +82,7 @@ export function mountHost({ host, layer, handle, onMove, onLost }: MountOptions)
 
   /** Attach to `home`, above everything else. True when the pointer can reach us there. */
   const put = (home: Node): boolean => {
-    if (host.parentNode !== home) home.appendChild(host);
+    if (host.parentNode !== home) Node.prototype.appendChild.call(home, host);
     if (layer.showPopover) {
       // Shown again even if it was showing: the last one shown is the one on top.
       try {
@@ -118,7 +120,7 @@ export function mountHost({ host, layer, handle, onMove, onLost }: MountOptions)
       .filter((el) => el.scrollTop || el.scrollLeft)
       .map((el) => [el, el.scrollLeft, el.scrollTop] as const);
 
-    const homes = [...opened].reverse().filter(takesUsIn).map((el) => el.shadowRoot ?? el);
+    const homes = [...opened].reverse().filter(takesUsIn).map((el) => bare(el).shadowRoot ?? el);
     // Nothing says which modal is topmost. The one we can be pressed in is.
     if (!homes.some(put)) put(document.documentElement);
 
@@ -191,7 +193,7 @@ export function mountHost({ host, layer, handle, onMove, onLost }: MountOptions)
     above.disconnect();
     for (const node of within) listen(node, 'removeEventListener');
     within = [];
-    for (let node: Node | null = host.parentNode; node; node = node.parentNode ?? (node as ShadowRoot).host ?? null) {
+    for (let node: Node | null = host.parentNode; node; node = node instanceof ShadowRoot ? node.host : parentNodeOf(node)) {
       above.observe(node, { childList: true, attributes: true, attributeFilter: ['open', 'class', 'style'] });
       if (node instanceof ShadowRoot) within.push(node);
     }
@@ -209,13 +211,13 @@ export function mountHost({ host, layer, handle, onMove, onLost }: MountOptions)
   // A modal takes focus when it opens, so whatever has it is the best clue to the topmost.
   const around = (el: Element | null) => {
     const found: Element[] = [];
-    for (let node = el; node; node = node.assignedSlot ?? parentOf(node)) {
+    for (let node = el; node; node = bare(node).assignedSlot ?? parentOf(node)) {
       if (!opened.has(node) && inTopLayer(node)) found.unshift(node);
     }
     return found;
   };
   let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  for (let inner = active; inner; inner = bare(inner).shadowRoot?.activeElement ?? null) active = inner;
   around(active).forEach(announce);
   if (document.fullscreenElement) announce(document.fullscreenElement);
   place();

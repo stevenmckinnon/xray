@@ -1,6 +1,6 @@
 /** What a batch of page mutations could mean for findings already worked out. */
 
-import type { Axis } from '../tokens.js';
+import { bare, type Axis } from '../tokens.js';
 
 export interface Change {
   /** A stylesheet came or went, so the rules themselves have to be read again. */
@@ -38,12 +38,13 @@ export function classify(records: MutationRecord[], axes: Axis[]): Change {
 
   const look = (nodes: NodeList) => {
     for (const node of nodes) {
-      if (node.nodeName === 'STYLE' || node.nodeName === 'LINK') change.sheets = true;
+      const name = node instanceof Element ? bare(node).nodeName : '';
+      if (name === 'STYLE' || name === 'LINK') change.sheets = true;
       else if (!(node instanceof Element)) change.moved = true;
       // Our own probes come and go on every analysis and move nothing.
-      else if (!node.hasAttribute('data-xray')) {
+      else if (!bare(node).hasAttribute('data-xray')) {
         change.moved = true;
-        if (node.nodeName !== 'SCRIPT') change.content = true;
+        if (name !== 'SCRIPT') change.content = true;
       }
     }
   };
@@ -65,9 +66,9 @@ export function classify(records: MutationRecord[], axes: Axis[]): Change {
   // back before anyone can see, and every one of those swaps is in here.
   const themeClasses = new Set(axes.flatMap((a) => a.variants.filter((v) => v.kind === 'class').map((v) => v.name)));
   for (const [el, attributes] of before) {
-    if (!el.isConnected) continue;
+    if (!bare(el).isConnected) continue;
     for (const [name, was] of attributes) {
-      const now = el.getAttribute(name);
+      const now = bare(el).getAttribute(name);
       if (was === now) continue;
       if (name === 'class') {
         const moved = classesMoved(was, now);

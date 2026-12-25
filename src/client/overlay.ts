@@ -2,9 +2,9 @@
 
 import type { ElementReport, Finding } from './analyse.js';
 import { fitPanel, placeList, placeSheet, type Side, type Size, type Slot } from './placement.js';
-import { activeVariant, parentOf, wearVariant, type Axis, type TokenResolver } from './tokens.js';
+import { activeVariant, bare, parentOf, wearVariant, type Axis, type TokenResolver } from './tokens.js';
 import { copyText } from './ui/clipboard.js';
-import { button, h } from './ui/dom.js';
+import { button, focus, h } from './ui/dom.js';
 import { openInEditor } from './ui/editor.js';
 import type { PageEntry } from './ui/findings.js';
 import { renderList, renderTotals, type Scan } from './ui/list.js';
@@ -125,6 +125,8 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   const timers = new Set<number>();
   let touch = !matchMedia('(any-pointer: fine)').matches;
   let shown: Element | null = null;
+  /** What the panel was last made from. See `fill`. */
+  let drawn = '';
   /** Where focus was on the page before it came in here. */
   let returnFocus: HTMLElement | null = null;
 
@@ -264,7 +266,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   };
 
   /** The rectangle the list has to keep off, if any. */
-  const avoid = () => (pinnedNow && shown && hasBox(shown) ? shown.getBoundingClientRect() : null);
+  const avoid = () => (pinnedNow && shown && hasBox(shown) ? bare(shown).getBoundingClientRect() : null);
 
   const place = (rect: DOMRect) => {
     placeDock(avoid());
@@ -284,7 +286,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   const settle = () => {
     measure();
     if (!shown) return placeDock(null);
-    place(shown.getBoundingClientRect());
+    place(bare(shown).getBoundingClientRect());
   };
 
   const outline = (rect: DOMRect, glide: boolean) => {
@@ -304,7 +306,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     if (!at || !shown || panel.hidden) return;
     const previous = { ...at, bottom: at.top + panel.offsetHeight };
     measure();
-    if (isSheet) return place(shown.getBoundingClientRect());
+    if (isSheet) return place(bare(shown).getBoundingClientRect());
     const { top, height: tall } = area();
     if (previous.side === 'above') {
       const height = Math.min(size.height, previous.bottom - top - MARGIN);
@@ -320,6 +322,16 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
 
   const announce = (message: string) => {
     live.textContent = message;
+  };
+
+  /**
+   * Say that a pin was made or let go, before it is recorded as the one shown.
+   *
+   * Only when that is news. The same pin is drawn again after every refresh, theme switch and
+   * scan, and saying so each time would talk over "Copied" and whatever else is being read.
+   */
+  const sayPin = (el: Element | null, message = '') => {
+    if (el !== (pinnedNow ? shown : null)) announce(el ? message : 'Unpinned');
   };
 
   const later = (run: () => void) => {
@@ -443,7 +455,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   const toggleList = () => (list.hidden ? showList() : closeList());
 
   const choose = (entry: PageEntry) => {
-    const el = entry.elements.map((ref) => ref.deref()).find((e) => e?.isConnected);
+    const el = entry.elements.map((ref) => ref.deref()).find((e) => e && bare(e).isConnected);
     if (!el) {
       const control = entries().find((b) => b.dataset.key === `entry:${entry.id}`);
       const props = control?.querySelector('.props');
@@ -465,16 +477,16 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     toolbar.dataset.dock = 'bottom';
     if (!hasBox(el)) return;
     // Out of any scroller inside the page first, moving as little as possible.
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    bare(el).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     const { height } = area();
-    const rect = el.getBoundingClientRect();
+    const rect = bare(el).getBoundingClientRect();
     const floor = isSheet ? height * 0.45 : height - MARGIN;
     if (rect.top >= MARGIN && rect.bottom <= floor) return;
     const tall = rect.height > height * (isSheet ? 0.3 : 0.5);
-    el.scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
+    bare(el).scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
     // The end of the page only scrolls so far. If that leaves the element under the
     // toolbar and there is room at the top, it is the toolbar that has to move.
-    const at = el.getBoundingClientRect();
+    const at = bare(el).getBoundingClientRect();
     const bar = toolbar.getBoundingClientRect();
     if (at.bottom > bar.top && at.top > bar.height + MARGIN * 2) toolbar.dataset.dock = 'top';
   };
@@ -551,9 +563,20 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     box.dataset.pinned = String(pinned);
   };
 
-  /** Swap the panel's contents, keeping focus, scroll and open disclosures where they make sense. */
-  const fill = (el: Element, pinned: boolean, build: () => Node[]) => {
+  /**
+   * Swap the panel's contents, keeping focus, scroll and open disclosures where they make sense.
+   *
+   * `content` is all that the panel is made from. xray looks at the element again whenever the
+   * page changes, and mostly finds what it found before. Then the controls stay as they are:
+   * one replaced between a press and its release never gets the click.
+   */
+  const fill = (el: Element, pinned: boolean, content: string, build: () => Node[]) => {
     const same = el === shown;
+    if (same && pinned === pinnedNow && content === drawn) {
+      settle();
+      return outline(bare(el).getBoundingClientRect(), true);
+    }
+    drawn = content;
     if (!same) open.clear();
     const scroll = same ? (panel.querySelector('.body')?.scrollTop ?? 0) : 0;
     const sideways = panel.querySelector('.axes')?.scrollLeft ?? 0;
@@ -569,7 +592,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     panel.replaceChildren(...build());
     // Everything is written; now read once, then write positions.
     measure();
-    const rect = el.getBoundingClientRect();
+    const rect = bare(el).getBoundingClientRect();
     outline(rect, true);
     place(rect);
     markCurrent();
@@ -593,7 +616,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     if (!root.activeElement) returnFocus = null;
     else if (part.contains(root.activeElement)) {
       (root.activeElement as HTMLElement).blur();
-      if (back?.isConnected) back.focus({ preventScroll: true });
+      if (back && bare(back).isConnected) focus(back);
       returnFocus = null;
     }
   };
@@ -622,7 +645,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     handle: toolbar,
     onMove() {
       settle();
-      if (shown) outline(shown.getBoundingClientRect(), false);
+      if (shown) outline(bare(shown).getBoundingClientRect(), false);
     },
     onLost: () => options.onExit(),
   });
@@ -631,28 +654,24 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     root,
     show(report, el, pinned) {
       mount.notice(el);
-      fill(el, pinned, () =>
-        renderPanel(
-          {
-            report,
-            axes: axesFor(el),
-            pinned,
-            steps: {
-              parent: pinned && !!stepFrom(el, 'parent'),
-              child: pinned && !!stepFrom(el, 'child'),
-              previous: pinned && !!stepFrom(el, 'previous'),
-              next: pinned && !!stepFrom(el, 'next'),
-            },
-            open,
-          },
-          actions,
-        ),
-      );
-      if (pinned) announce(`Pinned ${report.tag}. ${spoken(report.findings)}`);
+      const content = {
+        report,
+        axes: axesFor(el),
+        pinned,
+        steps: {
+          parent: pinned && !!stepFrom(el, 'parent'),
+          child: pinned && !!stepFrom(el, 'child'),
+          previous: pinned && !!stepFrom(el, 'previous'),
+          next: pinned && !!stepFrom(el, 'next'),
+        },
+      };
+      sayPin(pinned ? el : null, `Pinned ${report.tag}. ${spoken(report.findings)}`);
+      fill(el, pinned, JSON.stringify(content), () => renderPanel({ ...content, open }, actions));
     },
     showError(message, el, pinned) {
       mount.notice(el);
-      fill(el, pinned, () => renderError(message, pinned, actions));
+      sayPin(pinned ? el : null, 'Pinned. xray could not analyse this element');
+      fill(el, pinned, `error: ${message}`, () => renderError(message, pinned, actions));
     },
     /**
      * Move without re-rendering.
@@ -664,13 +683,14 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     reposition(el) {
       if (!shown) return;
       mount.syncZoom();
-      const rect = el.getBoundingClientRect();
+      const rect = bare(el).getBoundingClientRect();
       outline(rect, false);
       if (!isSheet) place(rect);
     },
     hide() {
       const focused = inside(panel);
       if (!focused || !listOpen) leave(panel);
+      sayPin(null);
       shown = null;
       pinnedNow = false;
       at = null;
@@ -718,7 +738,9 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
       settle();
       // Not every step of the way, and not that it went stale: just what it came to.
       if (next.state === 'done' && !(before.state === 'done' && before.result === next.result)) {
-        scanned.textContent = totals.getAttribute('aria-label');
+        const name = totals.getAttribute('aria-label');
+        // Writing the same words again would have them read out again.
+        if (scanned.textContent !== name) scanned.textContent = name;
       }
     },
     back() {
@@ -755,7 +777,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
 }
 
 /** False for an element that renders nothing, which has nowhere to draw an outline. */
-const hasBox = (el: Element) => el.getClientRects().length > 0;
+const hasBox = (el: Element) => bare(el).getClientRects().length > 0;
 
 function spoken(findings: Finding[]): string {
   return spokenCounts(tally(findings), 'Nothing to fix');

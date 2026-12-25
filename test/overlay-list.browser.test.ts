@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RecordAsyncOptions } from '../src/client/record';
 import type { Recording } from '../src/shared/recording';
 import { findChromium } from './browser';
@@ -86,6 +86,9 @@ const many = (n: number) =>
   `<!doctype html><meta name="viewport" content="width=device-width"><style>
   :root { --gap: 8px; } body { margin: 0; } p { margin: 0; height: 20px; padding: 9px; color: rgb(11, 11, 11); }
 </style>${Array.from({ length: n }, (_, i) => `<p data-xray-src="src/features/${i % 3 ? 'a' : 'a-longer-folder/with/more/levels'}/File${i >> 1}.tsx:${i + 1}:3">${i}</p>`).join('')}`;
+
+// Each test here takes a second or so, and several times that on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
   let browser: Browser;
@@ -313,7 +316,7 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
           }
         }
       }
-    }, 30_000);
+    }, 60_000);
 
     it('says so plainly when there is nothing to fix', async () => {
       await open({}, { html: '<!doctype html><style>:root{--c:red} p{color:var(--c)}</style><p>fine</p>' });

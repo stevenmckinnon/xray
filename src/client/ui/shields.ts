@@ -6,6 +6,8 @@
  * a transparent cover in xray's layer, and a press on that is a press on the `<iframe>`.
  */
 
+import { bare } from '../tokens.js';
+
 type StyleRoot = Document | ShadowRoot;
 
 export class Shields {
@@ -90,10 +92,10 @@ export class Shields {
 /** The topmost element that is not xray's, looking inside open shadow roots. */
 function pageElementAt(x: number, y: number): Element | null {
   let found: Element | null = null;
-  for (let root: Document | ShadowRoot | null = document; root; root = found?.shadowRoot ?? null) {
+  for (let root: Document | ShadowRoot | null = document; root; root = found && bare(found).shadowRoot) {
     const scope: Document | ShadowRoot = root;
     // A shadow root answers with what is outside it as well.
-    const next: Element | undefined = scope.elementsFromPoint(x, y).find((el) => el.getRootNode() === scope && !el.hasAttribute('data-xray'));
+    const next: Element | undefined = scope.elementsFromPoint(x, y).find((el) => bare(el).getRootNode() === scope && !bare(el).hasAttribute('data-xray'));
     if (!next) break;
     found = next;
   }

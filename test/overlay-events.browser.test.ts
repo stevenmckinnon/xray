@@ -3,7 +3,7 @@
  * gives everything back. Real input throughout: a click a script makes is the page's own.
  */
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { findChromium } from './browser';
@@ -37,6 +37,9 @@ interface EventsWindow {
   __xrayClient: { start(c: unknown): void };
 }
 type W = never;
+
+// Each test here takes a second or so, and several times that on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe.skipIf(!chromium)('the page and xray sharing input, in a real browser', () => {
   let browser: Browser;

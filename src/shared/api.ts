@@ -2,8 +2,8 @@
  * What `window.__xray` is, for the people who call it.
  *
  * Its own file, and only types: the client is published as a script with no declarations of
- * its own. The class it describes implements it, so the two cannot come apart. What
- * `inspect()` and `diagnose()` return is described here only as far as it is meant to be used.
+ * its own. The class it describes implements it, so nothing here can be missing there, and
+ * `test/console-types.browser.test.ts` checks that nothing there is missing here.
  */
 
 import type { FormatOptions, Recording } from './recording.js';
@@ -28,17 +28,53 @@ export interface XraySweepAsyncOptions extends XraySweepOptions {
   sliceMs?: number;
 }
 
+export interface XrayFinding {
+  prop: string;
+  /** What the browser ended up with. */
+  computed: string;
+  /** What the author wrote, and where. Null when it could not be traced to a rule. */
+  specified: {
+    value: string;
+    important: boolean;
+    origin: 'inline' | 'rule';
+    selector: string | null;
+    sheetHref: string | null;
+    /** The rule has a condition xray cannot evaluate, such as a container query. */
+    conditional: boolean;
+    /** True when the rule sits in an `@scope`, whose place in the cascade is only approximated. */
+    scoped?: boolean;
+    /** The shorthand the value came from, when it could not be split. */
+    viaShorthand: string | null;
+  } | null;
+  kind: FindingKind;
+  severity: Severity;
+  /** Tokens holding exactly this value in the current context. */
+  tokens: string[];
+  /** The closest token, when none holds exactly this value. */
+  nearest: { name: string; value: string; delta: number; unit: 'px' | 'ΔE' } | null;
+  /** What the token is in each variant of an axis that changes it. */
+  variants: {
+    /** The axis, such as `density` or `dark`. */
+    axis: string;
+    values: { label: string; raw: string; value: string; wrong: boolean; active: boolean; unset: boolean }[];
+    /** The variant applied now. */
+    active: string | null;
+    /** The variants where the hardcoded value would be wrong. */
+    wrongIn: string[];
+  } | null;
+  message: string;
+}
+
 export interface XrayElementReport {
   tag: string;
+  /** `data-xray-src` on the element itself. */
   source: string | null;
-  findings: {
-    prop: string;
-    computed: string;
-    kind: FindingKind;
-    severity: Severity;
-    tokens: string[];
-    message: string;
-  }[];
+  /** The token context it was analysed in. Only good for comparing with another report's. */
+  signature: string;
+  findings: XrayFinding[];
+  /** How many findings there are of each severity. */
+  counts: Record<Severity, number>;
+  /** What limits how far to trust this. */
   warnings: string[];
 }
 
@@ -48,7 +84,8 @@ export interface XrayDiagnostics {
   tokensInScope: number;
   enumeratesCustomProperties: boolean;
   axes: { name: string; variants: string[]; tokens: number }[];
-  dismissedAxes: { name: string; variants: string[]; tokens: number }[];
+  /** What looks like an axis and is not checked as one, and why. */
+  dismissedAxes: { name: string; variants: string[]; tokens: number; why: string }[];
   unreadableStylesheets: string[];
   unmodelledScheme: { sheet: string; why: string }[];
   shadowRoots: number;
@@ -75,7 +112,7 @@ export interface XrayApi {
   /** `record()` without blocking the page. */
   recordAsync(options?: XraySweepAsyncOptions): Promise<Recording>;
   /** `record()` as text. */
-  report(options?: XraySweepOptions & FormatOptions): string;
+  report(options?: XraySweepOptions & Pick<FormatOptions, 'perFile'>): string;
   /** What xray can and cannot see on this page. */
   diagnose(): XrayDiagnostics;
   /** Read the stylesheets again, now. */

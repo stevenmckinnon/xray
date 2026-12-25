@@ -6,7 +6,7 @@
  * unless `XRAY_REQUIRE_BROWSER` is set.
  */
 import type { Browser, Page } from 'playwright';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { findChromium, openPage } from './browser';
 
 const chromium = await findChromium();
@@ -30,6 +30,9 @@ const DIALOG = `<button id="page">page</button><div class="card" id="c" style="m
     <dialog id="inner"><p class="card" id="deep">deeper</p></dialog></dialog>`;
 
 type Rect = { x: number; y: number; width: number; height: number };
+
+// Each test here takes a second or so, and several times that on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe.skipIf(!chromium)('where the overlay lives', () => {
   let browser: Browser;

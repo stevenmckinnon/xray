@@ -10,7 +10,7 @@
 
 import { analyseElement, ProbeNeeded, type ElementReport, type Finding } from '../analyse.js';
 import type { RecordDeps } from '../record.js';
-import { isTooling, parentOf } from '../tokens.js';
+import { bare, isTooling, parentOf } from '../tokens.js';
 import { basename } from './panel.js';
 import { byVerdict, isProblem, tally, type Tally } from './verdicts.js';
 
@@ -54,16 +54,16 @@ interface Place {
   exact: boolean;
 }
 
-/** Off the prototype: a form exposes its controls as properties of itself. */
-const getAttribute = Element.prototype.getAttribute;
-
-const shapeOf = (el: Element) => [el.localName, ...[...el.classList].sort()].join('.');
+const shapeOf = (el: Element) => {
+  const { localName, classList } = bare(el);
+  return [localName, ...[...classList].sort()].join('.');
+};
 
 /** Where a sweep reports this element. Has to agree with `attribute` in `record.ts`. */
 function placeOf(el: Element): Place {
   let exact = true;
   for (let node: Element | null = el; node; node = parentOf(node)) {
-    const src = getAttribute.call(node, 'data-xray-src');
+    const src = bare(node).getAttribute('data-xray-src');
     if (src) {
       const [, file, line] = /^(.*):(\d+):\d+$/.exec(src) ?? [];
       return { key: src, file: file || src, line: line ? Number(line) : null, exact };
@@ -129,7 +129,7 @@ export async function groupFindings(
   for (const [i, el] of elements.entries()) {
     await pause();
     onProgress(i, elements.length);
-    if (!el.isConnected) continue;
+    if (!bare(el).isConnected) continue;
     const report = await reportOn(el, deps, pause);
     if (!report) continue;
     const place = placeOf(el);
@@ -245,7 +245,8 @@ async function countAlike(wanted: Set<string>, pause: () => Promise<void>): Prom
     let node: Node | null = root instanceof Element ? root : walker.nextNode();
     for (let i = 1; node; i++) {
       const el = node as Element;
-      if (el.shadowRoot instanceof ShadowRoot) roots.push(el.shadowRoot);
+      const { shadowRoot } = bare(el);
+      if (shadowRoot) roots.push(shadowRoot);
       const key = `${placeOf(el).key}|${shapeOf(el)}`;
       if (wanted.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
       if (i % 50 === 0) await pause();

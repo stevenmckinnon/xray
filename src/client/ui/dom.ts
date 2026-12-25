@@ -39,3 +39,15 @@ export function button(
   el.addEventListener('click', () => onPress(el));
   return el;
 }
+
+/*
+ * What `bare()` cannot reach on a form of the page's, being HTML's own rather than every
+ * element's. A control called `focus` answers for `form.focus`.
+ */
+const html = <K extends keyof HTMLElement>(el: Element, name: K): HTMLElement[K] =>
+  el instanceof HTMLElement ? Reflect.get(HTMLElement.prototype, name, el) : (el as HTMLElement)[name];
+
+export const focus = (el: HTMLElement) => html(el, 'focus').call(el, { preventScroll: true });
+export const blur = (el: HTMLElement) => html(el, 'blur').call(el);
+export const isContentEditable = (el: HTMLElement) => html(el, 'isContentEditable');
+export const popoverOf = (el: Element) => html(el, 'popover');

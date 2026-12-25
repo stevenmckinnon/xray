@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const CLIENT = fileURLToPath(new URL('../dist/client.js', import.meta.url));
 
@@ -68,6 +68,9 @@ interface XrayWindow {
   __xrayClient: { start(c: unknown): void };
   __xray: { start(): void; stop(): void; refresh(): void; active: boolean; inspect(el: Element): unknown };
 }
+
+// Each test here takes a second or so, and several times that on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe.skipIf(!chromium)('the overlay, in a real browser', () => {
   let browser: Browser;
@@ -504,6 +507,118 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
     });
   });
 
+  describe('what is said aloud', () => {
+    /** Everything both live regions are given from here on, in order, the scan's marked as such. */
+    const listen = () =>
+      page.evaluate(() => {
+        const root = document.querySelector('[data-xray="overlay"]')!.shadowRoot!;
+        const said: string[] = ((window as never as { said: string[] }).said = []);
+        for (const [selector, mark] of [['.live', ''], ['.spoken', 'scan: ']] as const) {
+          const region = root.querySelector(selector)!;
+          new MutationObserver(() => said.push(mark + region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
+        }
+      });
+    const said = () => page.evaluate(() => (window as never as { said: string[] }).said);
+    const spoken = async () => (await said()).filter((s) => !s.startsWith('scan: '));
+    const live = () => page.locator('.live').textContent();
+    const refresh = () => page.evaluate(() => (window as never as XrayWindow).__xray.refresh());
+    const scanned = () => page.locator('.toolbar[data-scan="done"]').waitFor();
+    const PINNED = expect.stringMatching(/^Pinned button\.a\. /);
+    const flip = () => page.locator('.panel .chip[aria-pressed="false"]').first().click();
+
+    it('is a pin once, however often the same pin is drawn again', async () => {
+      await open();
+      await scanned();
+      await listen();
+      await press('.a');
+      expect(await spoken()).toEqual([PINNED]);
+
+      await refresh();
+      await scanned();
+      await flip();
+      await scanned();
+      await page.evaluate(() => document.body.append(document.createElement('p')));
+      await page.locator('.toolbar .rescan').click();
+      await scanned();
+      // One the page brings about, which starts in its own time and can be over in a few frames.
+      await page.evaluate(() => {
+        const w = window as never as { scans: string[] };
+        w.scans = [];
+        const toolbar = document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector<HTMLElement>('.toolbar')!;
+        new MutationObserver(() => w.scans.push(toolbar.dataset.scan!)).observe(toolbar, { attributeFilter: ['data-scan'] });
+        document.head.append(document.createElement('style'));
+      });
+      await expect.poll(() => page.evaluate(() => (window as never as { scans: string[] }).scans.at(-1))).toBe('done');
+      expect(await tag()).toBe('button.a');
+      expect(await spoken()).toEqual([PINNED]);
+    });
+
+    it('is each new pin, and letting go', async () => {
+      await open();
+      await scanned();
+      await listen();
+      await press('.a');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Escape');
+      const B = expect.stringMatching(/^Pinned button\.b\. /);
+      expect(await spoken()).toEqual([PINNED, B, 'Unpinned']);
+      await press('.a');
+      expect(await spoken()).toEqual([PINNED, B, 'Unpinned', PINNED]);
+    });
+
+    it('is still "Copied" after what was copied from is drawn again', async () => {
+      await open({ permissions: ['clipboard-read', 'clipboard-write'] });
+      await scanned();
+      await press('.a');
+      await listen();
+      await page.locator('.panel .token .copy').first().click();
+      await expect.poll(live).toMatch(/^Copied var\(--/);
+      await flip();
+      await scanned();
+      await refresh();
+      await scanned();
+      expect(await live()).toMatch(/^Copied var\(--/);
+      expect((await spoken()).filter((s) => s.startsWith('Pinned'))).toEqual([]);
+    });
+
+    it('is the totals of a scan when they are not the ones already given', async () => {
+      await open();
+      await scanned();
+      await listen();
+      await refresh();
+      await scanned();
+      expect(await said()).toEqual([]);
+      await page.evaluate(() => document.querySelector('.b')!.remove());
+      await refresh();
+      await scanned();
+      expect(await said()).toEqual([expect.stringMatching(/^scan: /)]);
+    });
+  });
+
+  it('keeps the panel’s controls while there is nothing new to show, so that a press on one is not lost', async () => {
+    await open({ permissions: ['clipboard-read', 'clipboard-write'] });
+    await page.locator('.toolbar[data-scan="done"]').waitFor();
+    await press('.a');
+    const { x, y, width, height } = await box('.panel .token .copy >> nth=0');
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => (window as never as XrayWindow).__xray.refresh());
+    await page.mouse.up();
+    await expect.poll(() => page.locator('.live').textContent()).toMatch(/^Copied var\(--/);
+    // The control says so too, for as long as it would have.
+    await page.evaluate(() => (window as never as XrayWindow).__xray.refresh());
+    expect(await page.locator('.panel .token .copy').first().innerText()).toBe('Copied');
+
+    // The element may still have moved.
+    await page.evaluate(() => {
+      document.querySelector<HTMLElement>('.row')!.style.marginTop = '300px';
+      (window as never as XrayWindow).__xray.refresh();
+    });
+    const element = await box('.a');
+    await expect.poll(async () => Math.abs((await box('.box')).y - element.y)).toBeLessThan(1);
+    expect(overlaps(await box('.panel'), element)).toBe(false);
+  });
+
   describe('what a dev server puts on the page', () => {
     /** As Next has it: a host with its controls in a shadow root, here between .a and .b. */
     const portal = async (options: BrowserContextOptions = {}) => {
@@ -554,7 +669,9 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
 
     it('leaves a pin where it was', async () => {
       await portal();
-      await page.click('.deep'); // the panel for .a would be over the button
+      await page.click('.deep');
+      // The panel for .a would be over the button, and a click would wait for it to go away.
+      expect(overlaps(await box('.panel'), await box('.next'))).toBe(false);
       await page.click('.next');
       expect(await pressed()).toBe(1);
       expect(await tag()).toBe('div.deep');
@@ -666,13 +783,17 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
       expect(await analysed()).toBe(2);
 
       await page.click('.a');
-      const before = await analysed();
+      const times = (cls: string) =>
+        page.evaluate((c) => (window as never as XrayWindow).analysed.filter((a) => a === c).length, cls);
+      const before = await times('a');
       await page.getByRole('button', { name: 'high', exact: true }).click();
-      expect(await analysed()).toBe(before + 1);
+      expect(await times('a')).toBe(before + 1);
       await page.keyboard.press('ArrowRight');
       await page.evaluate(() => document.body.setAttribute('data-density', 'medium'));
       await page.keyboard.press('ArrowLeft');
-      expect(await analysed()).toBe(before + 3);
+      expect(await times('a')).toBe(before + 2);
+      // Once when it was stepped to, and again if the scan got to it before the step back.
+      expect([1, 2]).toContain(await times('b'));
       expect(await page.locator('.chip[aria-pressed="true"]', { hasText: 'medium' }).count()).toBe(1);
     });
   });

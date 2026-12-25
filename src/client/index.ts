@@ -21,6 +21,7 @@ import { collectRules, type Collected } from './cssom.js';
 import { createOverlay, type OverlayHost } from './overlay.js';
 import { recordPage, recordPageAsync, type RecordAsyncOptions, type RecordDeps, type RecordOptions } from './record.js';
 import { classify } from './ui/changes.js';
+import { blur, isContentEditable } from './ui/dom.js';
 import { groupFindings } from './ui/findings.js';
 import type { Scan, ScanResult } from './ui/list.js';
 import { stepFrom, type Step } from './ui/navigate.js';
@@ -28,6 +29,7 @@ import { Shields } from './ui/shields.js';
 import { tally, type Tally } from './ui/verdicts.js';
 import {
   activeVariant,
+  bare,
   configuredAxis,
   discoverAxes,
   isTooling,
@@ -434,7 +436,7 @@ class Xray implements XrayApi {
    * shapes the sweep, and passing the whole object to only one of them silently
    * ignored half of it.
    */
-  report(options: RecordOptions & FormatOptions = {}): string {
+  report(options: RecordOptions & Pick<FormatOptions, 'perFile'> = {}): string {
     return formatRecording(this.record(options), { perFile: options.perFile });
   }
 
@@ -649,14 +651,14 @@ class Xray implements XrayApi {
     const classes: string[] = [];
     // Sorted, because probing an axis can put a class back in a different position.
     for (let node: Element | null = el; node; node = parentOf(node)) {
-      classes.push([...node.classList].sort().join(' '));
+      classes.push([...bare(node).classList].sort().join(' '));
     }
     return `${axes.join('|')}\n${classes.join('\n')}`;
   }
 
   private render(el: Element): void {
     if (!this.overlay) return;
-    if (!el.isConnected) {
+    if (!bare(el).isConnected) {
       this.clear();
       return;
     }
@@ -682,7 +684,7 @@ class Xray implements XrayApi {
    */
   pin(el: Element): void {
     // Anyone can call this with anything, and a `querySelector` that found nothing is common.
-    if (!(el instanceof Element) || !el.isConnected || el.ownerDocument !== document || isOffLimits(el)) return;
+    if (!(el instanceof Element) || !bare(el).isConnected || bare(el).ownerDocument !== document || isOffLimits(el)) return;
     this.start();
     if (this.overlay) this.hold(el);
   }
@@ -703,7 +705,7 @@ class Xray implements XrayApi {
   /** Back to following the pointer, starting from `next` when there is something there. */
   private letGo(next: Element | null): void {
     this.pinned = false;
-    if (next?.isConnected) {
+    if (next && bare(next).isConnected) {
       this.current = next;
       this.render(next);
     } else {
@@ -721,9 +723,9 @@ class Xray implements XrayApi {
     if (!this.pinned || !this.current) return;
     const next = stepFrom(this.current, step);
     if (!next) return;
-    const { top, right, bottom, left } = next.getBoundingClientRect();
+    const { top, right, bottom, left } = bare(next).getBoundingClientRect();
     if (bottom <= 0 || right <= 0 || top >= window.innerHeight || left >= window.innerWidth) {
-      next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      bare(next).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     }
     this.hold(next);
   }
@@ -791,7 +793,7 @@ class Xray implements XrayApi {
     // for as long as it has focus.
     const focused = deepActiveElement();
     // A frame that already had it would keep it, and every key with it.
-    if (focused instanceof HTMLElement && (isEditable(focused) || focused.localName === 'iframe')) focused.blur();
+    if (focused instanceof HTMLElement && (isEditable(focused) || bare(focused).localName === 'iframe')) blur(focused);
   };
 
   private onClick = (event: MouseEvent): void => {
@@ -887,7 +889,7 @@ class Xray implements XrayApi {
     this.moveFrame = requestAnimationFrame(() => {
       this.moveFrame = 0;
       if (!this.current || !this.overlay) return;
-      if (this.current.isConnected) this.overlay.reposition(this.current);
+      if (bare(this.current).isConnected) this.overlay.reposition(this.current);
       else this.clear();
     });
   };
@@ -919,7 +921,7 @@ function isOffLimits(el: Element): boolean {
  */
 function isOurs(el: Element): boolean {
   for (let node: Element | null = el; node; node = parentOf(node)) {
-    if (node.hasAttribute('data-xray')) return true;
+    if (bare(node).hasAttribute('data-xray')) return true;
   }
   return false;
 }
@@ -938,7 +940,7 @@ function consume(event: Event): void {
 /** In a disabled control. A disabled fieldset only counts through the controls it holds. */
 function isDisabled(el: Element): boolean {
   for (let node: Element | null = el; node; node = parentOf(node)) {
-    if (node.matches(':disabled:not(fieldset)')) return true;
+    if (bare(node).matches(':disabled:not(fieldset)')) return true;
   }
   return false;
 }
@@ -950,14 +952,14 @@ function describeError(error: unknown): string {
 
 function stateOf(el: Element): string {
   const styles: string[] = [];
-  for (let node: Element | null = el; node; node = parentOf(node)) styles.push(node.getAttribute('style') ?? '');
-  return `${el.matches(':hover')}|${el.matches(':focus')}|${styles.join('\n')}`;
+  for (let node: Element | null = el; node; node = parentOf(node)) styles.push(bare(node).getAttribute('style') ?? '');
+  return `${bare(el).matches(':hover')}|${bare(el).matches(':focus')}|${styles.join('\n')}`;
 }
 
 /** The focused element, looking inside open shadow roots rather than stopping at the host. */
 function deepActiveElement(): Element | null {
   let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  for (let inner = active; inner; inner = bare(inner).shadowRoot?.activeElement ?? null) active = inner;
   return active;
 }
 
@@ -977,8 +979,8 @@ const COLOUR_SCHEME = matchMedia('(prefers-color-scheme: dark)');
 
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (target instanceof HTMLElement && target.isContentEditable) return true;
-  return /^(input|textarea|select)$/i.test(target.tagName);
+  if (target instanceof HTMLElement && isContentEditable(target)) return true;
+  return /^(input|textarea|select)$/i.test(bare(target).tagName);
 }
 
 /**

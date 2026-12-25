@@ -1,6 +1,6 @@
 /** Moving around the tree from a pinned element, the way the eye reads it. */
 
-import { isTooling, parentOf } from '../tokens.js';
+import { bare, isTooling, parentOf } from '../tokens.js';
 
 export type Step = 'parent' | 'child' | 'previous' | 'next';
 
@@ -9,7 +9,7 @@ const INVISIBLE = new Set(['script', 'style', 'link', 'meta', 'title', 'base', '
 
 function visitable(el: Element): boolean {
   if (isTooling(el)) return false;
-  if (INVISIBLE.has(el.localName)) return false;
+  if (INVISIBLE.has(bare(el).localName)) return false;
   return getComputedStyle(el).display !== 'none';
 }
 
@@ -18,7 +18,8 @@ function visitable(el: Element): boolean {
  * sends both back to the host. Anything reachable going up is reachable going down.
  */
 function childrenOf(el: Element): Element[] {
-  return [...(el.shadowRoot?.children ?? []), ...el.children];
+  const { shadowRoot, children } = bare(el);
+  return [...(shadowRoot?.children ?? []), ...children];
 }
 
 export function stepFrom(el: Element, step: Step): Element | null {

@@ -2,7 +2,7 @@
 
 import type { ElementReport, Finding } from './analyse.js';
 import { fitPanel, placeList, placeSheet, type Side, type Size, type Slot } from './placement.js';
-import { activeVariant, applyVariant, clearVariant, parentOf, type Axis, type TokenResolver } from './tokens.js';
+import { activeVariant, parentOf, wearVariant, type Axis, type TokenResolver } from './tokens.js';
 import { copyText } from './ui/clipboard.js';
 import { button, h } from './ui/dom.js';
 import { openInEditor } from './ui/editor.js';
@@ -505,8 +505,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     if (resolver.flip(el, axis, variant)) return true;
     const owner = ownerOf(el, axis);
     if (!owner) return false;
-    for (const other of axis.variants) clearVariant(owner, other);
-    applyVariant(owner, variant);
+    wearVariant(owner, axis, variant);
     resolver.invalidate();
     return true;
   };

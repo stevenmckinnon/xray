@@ -34,11 +34,17 @@ export function atLeast(severity: Severity, threshold: Severity): boolean {
 
 export interface XrayOptions {
   /**
-   * Class-name axes to probe for variant-locking, e.g. `[['salt-density-high',
+   * Axes to probe for variant-locking, e.g. `[['salt-density-high',
    * 'salt-density-medium', 'salt-density-low', 'salt-density-touch'], ['dark']]`.
    *
+   * Each inner array is one axis. Each string is a class (`dark` or `.dark`), an
+   * attribute (`[data-mode=dark]`), or `:root` for the page with none of the others. An
+   * axis given as one variant, like `['dark']`, is checked against the page without it.
+   *
    * Leave unset and xray discovers axes itself: any token declared with
-   * different values under different selectors defines an axis.
+   * different values under different selectors defines an axis. Setting it turns
+   * discovery off, so list every axis you want checked. `__xray.diagnose().dismissedAxes`
+   * names any that no stylesheet mentions.
    */
   axes?: string[][];
 

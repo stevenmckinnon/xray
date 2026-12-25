@@ -260,3 +260,63 @@ describe('discoverAxes — escaped class names', () => {
     expect(variant?.name).toBe('dark');
   });
 });
+
+describe('discoverAxes: what variants are called', () => {
+  const named = (names: string[], root = false) => {
+    const axes = discoverAxes(
+      collected([
+        ...(root ? [[':root', { '--a': '0px', '--b': '0px', '--c': '0px' }] as [string, Record<string, string>]] : []),
+        ...names.map((name, i): [string, Record<string, string>] => [name, { '--a': `${i + 1}px`, '--b': `${i + 1}px`, '--c': `${i + 1}px` }]),
+      ]),
+    );
+    return axes.map((a) => [a.name, ...a.variants.map((v) => v.label)]);
+  };
+
+  it.each<[string[], string[]]>([
+    [['.theme-dark', '.theme-dim'], ['theme', 'dark', 'dim']],
+    [['.density-compact', '.density-comfortable'], ['density', 'comfortable', 'compact']],
+    [['.themeDark', '.themeDim'], ['theme', 'Dark', 'Dim']],
+    [['.dark', '.dim'], ['dark|dim', 'dark', 'dim']],
+    [['.dark', '.darker'], ['dark|darker', 'dark', 'darker']],
+    [['[data-theme="dark"]', '[data-theme="dim"]'], ['theme', 'dark', 'dim']],
+    [['[data-theme="blueprint"]', '[data-theme="paper"]'], ['theme', 'blueprint', 'paper']],
+    [['[data-density="tight"]', '[data-density="regular"]', '[data-density="loose"]'], ['density', 'loose', 'regular', 'tight']],
+    [['.salt-density-high', '.salt-density-low', '.salt-density-medium', '.salt-density-mobile', '.salt-density-touch'], ['density', 'high', 'low', 'medium', 'mobile', 'touch']],
+    [['.ui-x-dark', '.ui-x-dim'], ['ui-x', 'dark', 'dim']],
+  ])('%j', (selectors, expected) => {
+    expect(named(selectors)).toEqual([expected]);
+  });
+
+  it('keeps names whole beside a base variant', () => {
+    expect(named(['.theme-dark', '.theme-dim'], true)).toEqual([['theme', 'base', 'theme-dark', 'theme-dim']]);
+  });
+});
+
+describe('discoverAxes: conditions in selectors', () => {
+  const pair = (light: string, dark: string) =>
+    discoverAxes(
+      collected([
+        [light, { '--a': '1px', '--b': '1px', '--c': '1px' }],
+        [dark, { '--a': '2px', '--b': '2px', '--c': '2px' }],
+      ]),
+    ).map((a) => a.variants.map((v) => v.raw));
+
+  it.each([
+    [':root:not(.dark)', '.dark', [':root', '.dark']],
+    [':root:not([data-theme="dark"])', '[data-theme="dark"]', [':root', '[data-theme="dark"]']],
+    ['html:not(.dark) .x', '.dark .x', [':root', '.dark']],
+    [':root', ':where(.dark)', [':root', '.dark']],
+    [':root', ':root:not(:not(.dark))', [':root', '.dark']],
+    [':root', '.dark a[href$=".pdf"]:not([class*="x"])', [':root', '.dark', '[href]']],
+  ])('%s and %s', (light, dark, raws) => {
+    expect(pair(light, dark)).toEqual([raws]);
+  });
+
+  it('takes no variant from a selector that matches part of a class or style attribute', () => {
+    for (const op of ['*=', '^=', '$=', '|=', '=']) {
+      expect(pair(':root', `[class${op}"theme-dark"]`)).toEqual([]);
+      expect(pair(':root', `[style${op}"dark"]`)).toEqual([]);
+    }
+    expect(pair(':root', '[class~="dark"]')).toEqual([[':root', '.dark']]);
+  });
+});

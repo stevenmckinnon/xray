@@ -74,7 +74,7 @@ export async function openPage(
 
 declare global {
   interface Window {
-    __xrayClient: { start(config: { hotkeys: string[]; axisMinTokens?: number }): unknown };
+    __xrayClient: { start(config: { hotkeys: string[]; axes?: string[][]; axisMinTokens?: number }): unknown };
     __xrayRecord: typeof import('../src/client/record');
   }
 }

@@ -27,17 +27,28 @@ import { Shields } from './ui/shields.js';
 import { tally, type Tally } from './ui/verdicts.js';
 import {
   activeVariant,
+  configuredAxis,
   discoverAxes,
   isTooling,
+  matchesVariant,
   parentOf,
-  parseVariant,
+  surveyAxes,
   tokenNamesInScope,
   TokenResolver,
+  unmentioned,
   type Axis,
+  type DismissedAxis,
 } from './tokens.js';
 
 /** A document or shadow root: both own stylesheets, and both scope selectors. */
 type StyleRoot = Document | ShadowRoot;
+
+export interface DismissedAxisReport {
+  name: string;
+  variants: string[];
+  tokens: number;
+  why: string;
+}
 
 export interface Diagnostics {
   active: boolean;
@@ -47,11 +58,11 @@ export interface Diagnostics {
   enumeratesCustomProperties: boolean;
   axes: { name: string; variants: string[]; tokens: number }[];
   /**
-   * Conditions that look like axes but move too few tokens to clear
-   * `axisMinTokens`. Empty is the normal case; anything here is a candidate for
-   * lowering the option.
+   * What looks like an axis and is not checked as one, and why. Empty is the normal
+   * case. One that moves too few tokens to clear `axisMinTokens` is a candidate for
+   * lowering the option. One you configured is here when no rule mentions it.
    */
-  dismissedAxes: { name: string; variants: string[]; tokens: number }[];
+  dismissedAxes: DismissedAxisReport[];
   unreadableStylesheets: string[];
   /** Stylesheets that follow the system colour scheme in a way xray could not model, and why. */
   unmodelledScheme: { sheet: string; why: string }[];
@@ -107,6 +118,8 @@ class Xray {
   /** One rule model per style root; shadow roots scope their own selectors. */
   private roots = new Map<StyleRoot, Collected>();
   private resolver: TokenResolver | null = null;
+  /** Component variants that have the shape of an axis. */
+  private components: DismissedAxis[] = [];
   private overlay: OverlayHost | null = null;
   private shields: Shields | null = null;
   private observer: MutationObserver | null = null;
@@ -181,19 +194,21 @@ class Xray {
     this.roots.clear();
     this.reports = new WeakMap();
     const collected = this.document;
-    const axes: Axis[] = this.options.axes
-      ? this.options.axes.map((values, i) => ({
-          name: `axis${i + 1}`,
-          variants: values.map(parseVariant),
-          // Configured axes opt out of the "which tokens does this move" filter:
-          // if you named it, we assume every token might depend on it.
-          tokens: new Set(collected.tokenNames),
-        }))
-      : discoverAxes(collected, this.options.axisMinTokens);
+    // Configured axes opt out of the "which tokens does this move" filter: if you named
+    // it, we assume every token might depend on it.
+    const found = this.options.axes
+      ? { axes: this.configuredAxes(collected).filter((axis) => axis.variants.length), dismissed: [] }
+      : surveyAxes(collected, this.options.axisMinTokens);
+    const { axes } = found;
+    this.components = found.dismissed;
     this.resolver = new TokenResolver(collected, axes);
     this.watch();
     if (this.current) this.render(this.current);
     this.scheduleScan(cause);
+  }
+
+  private configuredAxes(collected: Collected): Axis[] {
+    return (this.options.axes ?? []).map((values, i) => configuredAxis(`axis${i + 1}`, values, collected.tokenNames));
   }
 
   private scheduleRefresh(cause: Cause): void {
@@ -273,6 +288,12 @@ class Xray {
     if (change.theme) {
       this.abortSweeps();
       this.scheduleScan(cause);
+      // `.compact` arriving on an element that is `.dark` already is how it comes out that
+      // the two are not alternatives, and then the axes were read wrongly.
+      const mixed = (this.resolver?.axes ?? []).some((axis) =>
+        records.some(({ type, target }) => type === 'attributes' && axis.variants.filter((v) => matchesVariant(target as Element, v)).length > 1),
+      );
+      if (mixed) this.scheduleRefresh(cause);
     } else if (change.content && !this.stale) {
       this.stale = true;
       // One in flight finds out when it finishes.
@@ -419,24 +440,43 @@ class Xray {
   }
 
   /**
-   * Axes the token threshold threw away.
+   * Axes that were dismissed, most of them by the token threshold.
    *
    * The threshold has to reject state classes, and nothing in a stylesheet tells a
    * two-token dark mode apart from a two-token promo modifier. So rather than
    * guess, say what was dismissed: a missed axis otherwise shows up as values
    * reported as constant "drift", which looks like an answer rather than a gap.
    */
-  private dismissedAxes(): { name: string; variants: string[]; tokens: number }[] {
-    if (this.options.axes) return []; // axes were configured; nothing was inferred
+  private dismissedAxes(): DismissedAxisReport[] {
     const collected = this.document;
+    const describe = (axis: Axis, tokens: number, why: string) => ({
+      name: axis.name,
+      variants: axis.variants.map((v) => v.label),
+      tokens,
+      why,
+    });
+    if (this.options.axes) {
+      // Nothing was inferred, but a typo in the option checks nothing, and says nothing.
+      return this.configuredAxes(collected).flatMap((axis, i) => {
+        if (!axis.variants.length) {
+          const asked = this.options.axes![i]!.join(', ') || 'an empty list';
+          return [describe(axis, 0, `configured as ${asked}, which names no class or attribute to switch`)];
+        }
+        const missing = unmentioned(axis, collected).map((v) => v.raw);
+        const named = axis.variants.filter((v) => v.kind !== 'base').length;
+        return missing.length < named ? [] : [describe(axis, 0, `configured, but no rule xray read mentions ${missing.join(' or ')}`)];
+      });
+    }
     const kept = new Set((this.resolver?.axes ?? []).map((a) => a.name));
     // From 2, not 1. A condition moving a single token is what the threshold
     // exists to reject and is never the near miss anyone wants to know about — and
     // on a Tailwind page there are dozens of them, which buried the one entry that
     // mattered under `shadow`, `blur` and `duration`.
-    return discoverAxes(collected, 2)
-      .filter((a) => !kept.has(a.name) && a.tokens.size < this.options.axisMinTokens)
-      .map((a) => ({ name: a.name, variants: a.variants.map((v) => v.label), tokens: a.tokens.size }));
+    const { axisMinTokens } = this.options;
+    const small = discoverAxes(collected, 2)
+      .filter((a) => !kept.has(a.name) && a.tokens.size < axisMinTokens)
+      .map((a) => describe(a, a.tokens.size, `changes ${a.tokens.size} tokens, and axisMinTokens is ${axisMinTokens}`));
+    return [...small, ...this.components.map(({ axis, why }) => describe(axis, axis.tokens.size, why))];
   }
 
   // ---------------------------------------------------------------- the page scan

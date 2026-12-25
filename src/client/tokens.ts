@@ -14,7 +14,7 @@
  */
 
 import { parseColor, type Lab } from './color.js';
-import { collectRules, type Collected, type CollectedRule } from './cssom.js';
+import { collectRules, splitSelectorList, type Collected, type CollectedRule } from './cssom.js';
 import {
   allowsBoth,
   currentScheme,
@@ -153,6 +153,39 @@ export function clearVariant(el: HTMLElement, variant: Variant): void {
   else el.removeAttribute(variant.name);
 }
 
+/** What a flipped element's attributes said, by what they come to, so it can say it again. */
+const spellings = new WeakMap<Element, Map<string, string | null>>();
+
+/**
+ * Put `owner` into `variant` of `axis` for the person to look at.
+ *
+ * Taking a class out and adding it again moves it to the end of the list and tidies the
+ * spaces, and a presence-only attribute loses its value. So each state the element has been
+ * seen in is kept as it was written, and going back to one puts that back.
+ */
+export function wearVariant(owner: HTMLElement, axis: Axis, variant: Variant): void {
+  const known = spellings.get(owner) ?? new Map<string, string | null>();
+  spellings.set(owner, known);
+  const attributes = new Set(axis.variants.flatMap((v) => (v.kind === 'class' ? ['class'] : v.kind === 'attr' ? [v.name] : [])));
+  const presence = new Set(axis.variants.filter((v) => v.kind === 'attr' && v.value === null).map((v) => v.name));
+  const meaning = (name: string) => {
+    const value = owner.getAttribute(name);
+    if (name === 'class') return `class ${[...owner.classList].sort().join(' ')}`;
+    return presence.has(name) ? `${name} ${value !== null}` : `${name}=${value}`;
+  };
+  for (const name of attributes) known.set(meaning(name), owner.getAttribute(name));
+
+  for (const other of axis.variants) clearVariant(owner, other);
+  applyVariant(owner, variant);
+
+  for (const name of attributes) {
+    const before = known.get(meaning(name));
+    if (before === undefined || before === owner.getAttribute(name)) continue;
+    if (before === null) owner.removeAttribute(name);
+    else owner.setAttribute(name, before);
+  }
+}
+
 export function matchesVariant(el: Element, variant: Variant): boolean {
   if (variant.kind === 'base' || variant.kind === 'scheme') return false;
   try {
@@ -185,7 +218,7 @@ export function activeVariant(el: Element, axis: Axis): Variant | null {
  * look like the same condition, which is how a page using Tailwind grew an `md`
  * axis that does not exist anywhere in its stylesheet.
  */
-const CLASS_IN_SELECTOR = /\.((?:\\.|[-_a-zA-Z\u00a0-\uffff])(?:\\.|[-\w\u00a0-\uffff])*)/g;
+const CLASS_IN_SELECTOR = /\.((?:\\.|[-_a-zA-Z\u00a0-\uffff])(?:\\.|[-\w\u00a0-\uffff])*)/y;
 
 /**
  * `md\:ms-4` \u2192 `md:ms-4`.
@@ -196,73 +229,207 @@ const CLASS_IN_SELECTOR = /\.((?:\\.|[-_a-zA-Z\u00a0-\uffff])(?:\\.|[-\w\u00a0-\
  * match, rather than matching the wrong thing.
  */
 const unescapeClass = (name: string) => name.replace(/\\(.)/g, '$1');
-const ATTR_IN_SELECTOR = /\[\s*([-\w]+)\s*(?:([~^$*|]?=)\s*("[^"]*"|'[^']*'|[^\]\s]*))?\s*[iIsS]?\s*\]/g;
+const ATTR_IN_SELECTOR = /\[\s*([-\w]+)\s*(?:([~^$*|]?=)\s*("[^"]*"|'[^']*'|[^\]\s]*))?\s*[iIsS]?\s*\]/y;
+const PSEUDO_IN_SELECTOR = /::?([-\w]+)(\()?/y;
 
-/** The class and attribute conditions a selector imposes, as reusable fragments. */
-function conditionsIn(selector: string): Variant[] {
-  const out: Variant[] = [];
-  for (const m of selector.matchAll(CLASS_IN_SELECTOR)) {
-    // `raw` keeps the escapes, because that is what `matches()` needs; `name` and
-    // `label` drop them, because that is what `classList` and a human need.
-    const plain = unescapeClass(m[1]!);
-    out.push({ raw: `.${m[1]!}`, kind: 'class', name: plain, value: null, label: plain });
+const classVariant = (escaped: string): Variant => {
+  // `raw` keeps the escapes, because that is what `matches()` needs; `name` and
+  // `label` drop them, because that is what `classList` and a human need.
+  const plain = unescapeClass(escaped);
+  return { raw: `.${escaped}`, kind: 'class', name: plain, value: null, label: plain };
+};
+
+function attrVariant(name: string, op: string | undefined, rawValue: string | undefined): Variant | null {
+  const pinned = rawValue?.replace(/^["']|["']$/g, '');
+  // These two hold more than one thing, and most of it is not the theme's. Applying a
+  // variant that set or removed either would take the rest of it away, so nothing written
+  // against the whole attribute can be one. `~=` names a single class, which can.
+  if (/^(?:class|style)$/i.test(name)) {
+    return op === '~=' && pinned && /^[-_a-z][-\w]*$/i.test(pinned) ? classVariant(pinned) : null;
   }
-  for (const m of selector.matchAll(ATTR_IN_SELECTOR)) {
-    const name = m[1]!;
-    const op = m[2];
-    const rawValue = m[3];
-    // Only equality pins a value we can reproduce; `[data-x]` alone is presence.
-    const value = op === '=' && rawValue ? rawValue.replace(/^["']|["']$/g, '') : null;
-    out.push({
-      raw: value === null ? `[${name}]` : `[${name}="${value}"]`,
-      kind: 'attr',
-      name,
-      value,
-      label: value ?? name,
-    });
+  // Only equality pins a value we can reproduce; `[data-x]` alone is presence.
+  const value = op === '=' && pinned ? pinned : null;
+  return {
+    raw: value === null ? `[${name}]` : `[${name}="${value}"]`,
+    kind: 'attr',
+    name,
+    value,
+    label: value ?? name,
+  };
+}
+
+/** The class and attribute conditions a selector imposes. */
+interface Conditions {
+  /** Those that have to hold. */
+  on: Map<string, Variant>;
+  /** Those that must not: the `.dark` in `:root:not(.dark)`. */
+  off: Map<string, Variant>;
+  /** The part of `on` that is about the element the rule applies to. */
+  subject: Map<string, Variant>;
+  /** Pairs of `on` that one element has to meet at once, as in `.btn.active`. */
+  together: [string, string][];
+}
+
+/** Where the bracket opened at `s[from]` closes, stepping over quotes and escapes. */
+function closing(s: string, from: number): number {
+  let depth = 0;
+  let quote = '';
+  for (let i = from; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === '\\') i++;
+    else if (quote) quote = ch === quote ? '' : quote;
+    else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && --depth === 0) return i;
   }
+  return s.length;
+}
+
+function conditionsIn(selector: string): Conditions {
+  const out: Conditions = { on: new Map(), off: new Map(), subject: new Map(), together: [] };
+  // What the compound being read asks for. The options of an `:is()` are one entry between
+  // them, because meeting one of them says nothing about the others.
+  let compound: Variant[][] = [];
+  const ask = (options: Variant[]) => {
+    for (const earlier of compound.flat()) {
+      for (const v of options) if (v.raw !== earlier.raw) out.together.push([earlier.raw, v.raw]);
+    }
+    compound.push(options);
+  };
+  const at = (pattern: RegExp, i: number) => {
+    pattern.lastIndex = i;
+    return pattern.exec(selector);
+  };
+
+  for (let i = 0; i < selector.length; ) {
+    const ch = selector[i]!;
+    let next = i + 1;
+    if (ch === '\\') {
+      next = i + 2;
+    } else if (ch === '.') {
+      const m = at(CLASS_IN_SELECTOR, i);
+      if (m) {
+        const variant = classVariant(m[1]!);
+        out.on.set(variant.raw, variant);
+        ask([variant]);
+        next = i + m[0].length;
+      }
+    } else if (ch === '[') {
+      const m = at(ATTR_IN_SELECTOR, i);
+      const variant = m && attrVariant(m[1]!, m[2], m[3]);
+      if (variant) {
+        out.on.set(variant.raw, variant);
+        ask([variant]);
+      }
+      next = m ? i + m[0].length : closing(selector, i) + 1;
+    } else if (ch === ':') {
+      const m = at(PSEUDO_IN_SELECTOR, i);
+      if (m) next = i + m[0].length;
+      if (m?.[2]) {
+        const end = closing(selector, next - 1);
+        const pseudo = m[1]!.toLowerCase();
+        const inner = splitSelectorList(selector.slice(next, end)).map(conditionsIn);
+        const [on, off] = pseudo === 'not' ? [out.off, out.on] : [out.on, out.off];
+        for (const part of inner) {
+          for (const [raw, v] of part.on) on.set(raw, v);
+          for (const [raw, v] of part.off) off.set(raw, v);
+          // `:has()` is about something further down.
+          if (pseudo !== 'not' && pseudo !== 'has') out.together.push(...part.together);
+        }
+        if (pseudo !== 'not' && pseudo !== 'has') ask(inner.flatMap((part) => [...part.subject.values()]));
+        next = end + 1;
+      }
+    } else if (/[\s>+~]/.test(ch)) {
+      while (next < selector.length && /[\s>+~]/.test(selector[next]!)) next++;
+      if (next < selector.length) compound = [];
+    }
+    i = next;
+  }
+  for (const v of compound.flat()) out.subject.set(v.raw, v);
   return out;
 }
 
-/** Parse a user-supplied axis value: `dark`, `.dark` or `[data-mode=dark]`. */
-export function parseVariant(raw: string): Variant {
+/**
+ * Parse a user-supplied axis value: `dark`, `.dark`, `html.dark`, `[data-mode=dark]`, or
+ * `:root` for the absence of the others. Null for one that names no single class or
+ * attribute xray could switch.
+ */
+export function parseVariant(raw: string): Variant | null {
   const trimmed = raw.trim();
-  if (trimmed.startsWith('[')) {
-    const found = conditionsIn(trimmed)[0];
-    if (found) return found;
+  if (trimmed === ':root') return { ...BASE_VARIANT };
+  if (/[.[\s]/.test(trimmed)) {
+    const { on } = conditionsIn(trimmed);
+    return on.size === 1 ? [...on.values()][0]! : null;
   }
-  const name = trimmed.replace(/^\./, '');
-  return { raw: `.${name}`, kind: 'class', name, value: null, label: name };
+  return trimmed ? classVariant(trimmed.replace(/[^-\w\\\u00a0-\uffff]/g, '\\$&')) : null;
 }
 
-/** Longest common prefix of the variant labels, used to name the axis. */
+/** An axis the user described, one string per variant. */
+export function configuredAxis(name: string, values: string[], tokens: Iterable<string>): Axis {
+  const variants = new Map<string, Variant>();
+  for (const value of values) {
+    const variant = parseVariant(value);
+    if (variant) variants.set(variant.raw, variant);
+  }
+  // `['dark']` means dark or not. One variant has nothing to differ from.
+  if (variants.size === 1 && !variants.has(BASE_VARIANT.raw)) {
+    return { name, variants: [{ ...BASE_VARIANT }, ...variants.values()], tokens: new Set(tokens) };
+  }
+  return { name, variants: [...variants.values()], tokens: new Set(tokens) };
+}
+
+/** The variants of `axis` that no rule in `collected` is written against. */
+export function unmentioned(axis: Axis, collected: Collected): Variant[] {
+  const missing = new Map(axis.variants.filter((v) => v.kind !== 'base').map((v) => [v.raw, v]));
+  for (const { selector } of collected.rules) {
+    if (!missing.size) break;
+    if (!/[.[]/.test(selector)) continue;
+    const { on, off } = conditionsIn(selector);
+    for (const raw of missing.keys()) if (on.has(raw) || off.has(raw)) missing.delete(raw);
+  }
+  return [...missing.values()];
+}
+
+const SEPARATOR = /[-_:]/;
+
+/**
+ * What every name starts with, cut back to where a word ends. `theme-dark` and `theme-dim`
+ * share `theme-` and not `theme-d`; `dark` and `dim` share nothing.
+ */
+function sharedStem(names: string[]): string {
+  const first = names[0] ?? '';
+  let end = first.length;
+  for (const name of names) {
+    let i = 0;
+    while (i < end && name[i] === first[i]) i++;
+    end = i;
+  }
+  for (; end > 0; end--) {
+    if (SEPARATOR.test(first[end - 1]!)) break;
+    // `themeDark` and `themeDim`, or `theme` and `theme-dark`.
+    const word = /[^A-Z]/.test(first[end - 1]!);
+    if (names.every((n) => n.length === end || SEPARATOR.test(n[end]!) || (word && /[A-Z]/.test(n[end]!)))) break;
+  }
+  return first.slice(0, end);
+}
+
+/** What to call the axis: the attribute its variants set, or what their names share. */
 function axisLabel(variants: Variant[]): string {
   if (variants.length === 1) return variants[0]!.label;
   const attr = variants.find((v) => v.kind === 'attr');
   if (attr) return attr.name.replace(/^data-/, '');
-  const first = variants[0]!.label;
-  let prefix = first.length;
-  for (const v of variants.slice(1)) {
-    let i = 0;
-    while (i < prefix && i < v.label.length && v.label[i] === first[i]) i++;
-    prefix = i;
-  }
-  const common = first.slice(0, prefix).replace(/[-_]+$/, '');
-  return common.length > 2 ? common.split(/[-_]/).pop()! : variants.map((v) => v.label).join('|');
+  const common = sharedStem(variants.map((v) => v.label)).replace(/[-_:]+$/, '');
+  if (common.length < 3) return variants.map((v) => v.label).join('|');
+  const last = common.split(/[-_:]/).pop()!;
+  return last.length > 1 ? last : common;
 }
 
 /** Trim a shared prefix off each label so chips read `high` not `salt-density-high`. */
 function shortenLabels(variants: Variant[]): Variant[] {
   if (variants.length < 2 || variants.some((v) => v.kind !== 'class')) return variants;
-  const labels = variants.map((v) => v.label);
-  let prefix = labels[0]!.length;
-  for (const l of labels.slice(1)) {
-    let i = 0;
-    while (i < prefix && i < l.length && l[i] === labels[0]![i]) i++;
-    prefix = i;
-  }
-  if (prefix < 3) return variants;
-  return variants.map((v) => ({ ...v, label: v.label.slice(prefix).replace(/^[-_]+/, '') || v.label }));
+  const stem = sharedStem(variants.map((v) => v.label)).length;
+  if (stem < 3) return variants;
+  return variants.map((v) => ({ ...v, label: v.label.slice(stem).replace(/^[-_:]+/, '') || v.label }));
 }
 
 /**
@@ -275,20 +442,33 @@ function shortenLabels(variants: Variant[]): Variant[] {
  * declared under `:root` and `.dark` yields the dark-mode axis. No config, no
  * per-library adapters.
  */
-
 export function discoverAxes(collected: Collected, minTokens = AXIS_MIN_TOKENS): Axis[] {
-  const byClassSet = new Map<string, Axis>();
+  return surveyAxes(collected, minTokens).axes;
+}
+
+/** Something that looked like an axis, and why it is not treated as one. */
+export interface DismissedAxis {
+  axis: Axis;
+  why: string;
+}
+
+/** The axes in a document, and what was taken for one until it was looked at closely. */
+export function surveyAxes(
+  collected: Collected,
+  minTokens = AXIS_MIN_TOKENS,
+): { axes: Axis[]; dismissed: DismissedAxis[] } {
+  const byClassSet = new Map<string, Candidate>();
   /** Axes some rule selects whatever the colour scheme is. */
   const anchored = new Set<Axis>();
 
   // Both answers are properties of the rule, not of the token, and a theme block declares
   // hundreds of tokens under one selector. Working them out per token made this quadratic
   // in the size of a theme.
-  const conditions = new Map<CollectedRule, Map<string, Variant>>();
+  const conditions = new Map<CollectedRule, Conditions>();
   const declared = new Map<CollectedRule, Map<string, string[]>>();
   const conditionsOf = (rule: CollectedRule) => {
     let found = conditions.get(rule);
-    if (!found) conditions.set(rule, (found = new Map(conditionsIn(rule.selector).map((v) => [v.raw, v]))));
+    if (!found) conditions.set(rule, (found = conditionsIn(rule.selector)));
     return found;
   };
   const declaredBy = (rule: CollectedRule, token: string): string[] => {
@@ -317,20 +497,23 @@ export function discoverAxes(collected: Collected, minTokens = AXIS_MIN_TOKENS):
     // Conditions common to every declaring selector are context, not axis:
     // `.salt-theme` appears on all of them, `[data-mode=dark]` does not.
     const conditionSets = rules.map(conditionsOf);
-    const shared = new Set(conditionSets[0]?.keys() ?? []);
-    for (const set of conditionSets.slice(1)) {
-      for (const raw of [...shared]) if (!set.has(raw)) shared.delete(raw);
+    const shared = new Set(conditionSets[0]?.on.keys() ?? []);
+    for (const { on } of conditionSets.slice(1)) {
+      for (const raw of [...shared]) if (!on.has(raw)) shared.delete(raw);
     }
     const distinguishing = new Map<string, Variant>();
     let hasBase = false;
-    for (const set of conditionSets) {
+    for (const { on, off } of conditionSets) {
       let distinguishingHere = 0;
-      for (const [raw, variant] of set) {
+      for (const [raw, variant] of on) {
         if (shared.has(raw)) continue;
         distinguishing.set(raw, variant);
         distinguishingHere++;
       }
-      // This rule is the unqualified one — `:root`, or `.salt-theme` alone.
+      // `:root:not(.dark)` says that `.dark` is an axis as plainly as `.dark` does, and
+      // that this is what the page looks like without it.
+      for (const [raw, variant] of off) if (!shared.has(raw)) distinguishing.set(raw, variant);
+      // This rule is the unqualified one: `:root`, or `.salt-theme` alone.
       if (distinguishingHere === 0) hasBase = true;
     }
     if (distinguishing.size === 0) continue;
@@ -340,22 +523,44 @@ export function discoverAxes(collected: Collected, minTokens = AXIS_MIN_TOKENS):
     if (hasBase) variants.unshift({ ...BASE_VARIANT });
     const key = variants.map((v) => v.raw).join('|');
     let axis = byClassSet.get(key);
-    if (axis) axis.tokens.add(token);
-    else {
-      axis = { name: axisLabel(variants), variants: shortenLabels(variants), tokens: new Set([token]) };
+    if (axis) {
+      axis.tokens.add(token);
+      for (const raw of axis.context) if (!shared.has(raw)) axis.context.delete(raw);
+    } else {
+      axis = {
+        name: axisLabel(variants.filter((v) => v.kind !== 'base')),
+        variants: shortenLabels(variants),
+        tokens: new Set([token]),
+        context: shared,
+      };
       byClassSet.set(key, axis);
     }
     // The class in `@media (prefers-color-scheme: dark) { :root:not(.light) { … } }` is a
     // way out of the system setting, not a theme. On its own it is not an axis, and would
     // only be mistaken for one with the system in dark.
-    if (rules.some((rule, i) => !rule.schemeOnly && conditionSets[i]!.size > shared.size)) anchored.add(axis);
+    if (anchored.has(axis)) continue;
+    const names = ({ on, off }: Conditions) => on.size > shared.size || [...off.keys()].some((raw) => !shared.has(raw));
+    if (rules.some((rule, i) => !rule.schemeOnly && names(conditionSets[i]!))) anchored.add(axis);
   }
 
-  const real = [...byClassSet.values()]
+  const bulky = [...byClassSet.values()]
     .filter((a) => a.tokens.size >= minTokens && anchored.has(a))
     .sort((a, b) => b.tokens.size - a.tokens.size);
 
-  const axes = mergeOverlapping(real);
+  const overlaps = findOverlaps(bulky, collected, conditionsOf, declaredBy);
+  const real: Axis[] = [];
+  const components: Axis[] = [];
+  const readers = readersIn(collected.rules);
+  for (const candidate of bulky) {
+    if (isComponent(candidate, collected, readers, overlaps, conditionsOf)) components.push(candidate);
+    else real.push(...separate(candidate, bulky, overlaps));
+  }
+
+  const axes = mergeOverlapping(real, overlaps);
+  const dismissed = mergeOverlapping(components, NO_OVERLAPS).map((axis) => ({
+    axis,
+    why: 'only the component that sets these tokens reads them, so they are its variants and not a theme',
+  }));
   const tokens = schemeTokens(collected, axes);
   // Not held to `minTokens`, which is there to tell a theme from a state class. Nothing but
   // a theme is written against the system's colour scheme, so one token is enough.
@@ -367,7 +572,311 @@ export function discoverAxes(collected: Collected, minTokens = AXIS_MIN_TOKENS):
       current: () => SCHEME_VARIANTS[currentScheme()],
     });
   }
-  return dedupeNames(axes);
+  return { axes: dedupeNames(axes), dismissed };
+}
+
+/** A set of conditions that disagree about some tokens, before anything has been made of it. */
+interface Candidate extends Axis {
+  /** Conditions every rule declaring the tokens has: `.btn` in `.btn[data-variant=danger]`. */
+  context: Set<string>;
+}
+
+/** Pairs of variants, by `raw`, that can be in force at once and so are not alternatives. */
+type Overlaps = Map<string, Set<string>>;
+const NO_OVERLAPS: Overlaps = new Map();
+
+/**
+ * Which variants one element carries together.
+ *
+ * `<html class="dark compact">` settles that `.dark` and `.compact` are two axes, however
+ * many tokens they share, and `<button class="btn btn-primary">` that `.btn` is not an
+ * alternative to `.btn-primary`. A selector that asks for both of one element says so too.
+ *
+ * Two spellings of one variant are the exception. `class="dark" data-theme="dark"` is what
+ * a page looks like when its libraries disagree about how to say it.
+ */
+function findOverlaps(
+  candidates: Axis[],
+  collected: Collected,
+  conditionsOf: (rule: CollectedRule) => Conditions,
+  declaredBy: (rule: CollectedRule, token: string) => string[],
+): Overlaps {
+  const overlaps: Overlaps = new Map();
+  const variants = new Map<string, Variant>();
+  const tokens = new Set<string>();
+  for (const candidate of candidates) {
+    for (const v of candidate.variants) if (v.kind !== 'base') variants.set(v.raw, v);
+    for (const token of candidate.tokens) tokens.add(token);
+  }
+
+  /** What each condition gives each token. */
+  const given = new Map<string, Map<string, Set<string>>>([...variants.keys()].map((raw) => [raw, new Map()]));
+  const rules = new Set<CollectedRule>();
+  for (const token of tokens) {
+    for (const rule of collected.declarationsByToken.get(token) ?? []) {
+      rules.add(rule);
+      for (const raw of conditionsOf(rule).on.keys()) {
+        const values = given.get(raw);
+        if (!values) continue;
+        let set = values.get(token);
+        if (!set) values.set(token, (set = new Set()));
+        for (const value of declaredBy(rule, token)) set.add(value);
+      }
+    }
+  }
+  const synonyms = (a: Variant, b: Variant): boolean => {
+    if ((a.value ?? a.name) === (b.value ?? b.name)) return true;
+    const [forA, forB] = [given.get(a.raw)!, given.get(b.raw)!];
+    if (!forA.size || forA.size !== forB.size) return false;
+    for (const [token, values] of forA) {
+      const others = forB.get(token);
+      if (others?.size !== values.size || [...values].some((value) => !others.has(value))) return false;
+    }
+    return true;
+  };
+  const judged = new Set<string>();
+  const direct: [Variant, Variant][] = [];
+  const mark = (a: string, b: string) => {
+    for (const [from, to] of [[a, b], [b, a]] as const) {
+      const known = overlaps.get(from);
+      if (known) known.add(to);
+      else overlaps.set(from, new Set([to]));
+    }
+  };
+  const together = (a: string, b: string) => {
+    if (a === b || judged.has(`${a} ${b}`) || !variants.has(a) || !variants.has(b)) return;
+    judged.add(`${a} ${b}`).add(`${b} ${a}`);
+    const pair: [Variant, Variant] = [variants.get(a)!, variants.get(b)!];
+    if (synonyms(...pair)) return;
+    mark(a, b);
+    direct.push(pair);
+  };
+
+  for (const rule of rules) for (const [a, b] of conditionsOf(rule).together) together(a, b);
+
+  const carried = new Map<Element, string[]>();
+  for (const { raw } of variants.values()) {
+    for (const el of carriers(raw, collected)) {
+      const others = carried.get(el);
+      if (!others) carried.set(el, [raw]);
+      else {
+        for (const other of others) together(raw, other);
+        others.push(raw);
+      }
+    }
+  }
+
+  // The page shows one value of each axis at a time. If `.light` is worn with `.compact`,
+  // then `.dark` could be too, and so could `.cosy`.
+  const worn = new Map([...overlaps].map(([raw, others]) => [raw, new Set(others)]));
+  const stems = new Map<string, [Variant, number][]>();
+  const alternatives = (v: Variant, beside: Variant): Variant[] => {
+    if (v.kind === 'attr') return [...variants.values()].filter((o) => o.kind === 'attr' && o.name === v.name);
+    let kin = stems.get(v.raw);
+    if (!kin) {
+      kin = [...variants.values()]
+        .filter((o) => o.kind === 'class' && o !== v)
+        .map((o): [Variant, number] => [o, sharedStem([v.name, o.name]).length]);
+      stems.set(v.raw, kin);
+    }
+    const common = beside.kind === 'class' ? sharedStem([v.name, beside.name]).length : 0;
+    const alike = kin.filter(([, stem]) => stem >= 3 && stem > common);
+    const mode = MODE_NAME.test(v.name) && !MODE_NAME.test(beside.name);
+    // Classes that share a stem and are worn together anyway, as modifiers are, are not
+    // the values of one thing.
+    const loose = alike.some(([o]) => worn.get(v.raw)?.has(o.raw));
+    return [
+      v,
+      ...kin
+        .filter(([o, stem]) => (mode && MODE_NAME.test(o.name)) || (!loose && stem >= 3 && stem > common))
+        .map(([o]) => o),
+    ];
+  };
+  for (const [a, b] of direct) {
+    if (a.kind === 'attr' && b.kind === 'attr' && a.name === b.name) continue;
+    const beside = alternatives(b, a);
+    for (const x of alternatives(a, b)) {
+      const known = overlaps.get(x.raw);
+      for (const y of beside) if (x !== y && !known?.has(y.raw) && !synonyms(x, y)) mark(x.raw, y.raw);
+    }
+  }
+  return overlaps;
+}
+
+/** The elements that meet a condition now. None where there is no page, as in a unit test. */
+function carriers(raw: string, { root }: Collected): Iterable<Element> {
+  try {
+    return root?.querySelectorAll(raw) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** Whether a class is written as a kind of `block`: `btn-primary` and `btn--primary` are, of `btn`. */
+const isKindOf = (name: string, block: string) => name.startsWith(block) && /^[-_]/.test(name.slice(block.length));
+
+/** The part of a class name before its first separator: `dropdown` for `dropdown-item`. */
+const firstWord = (name: string) => name.split(/[-_]/)[0]!;
+
+/** A rule that reads tokens, with the ones it reads. */
+type Reader = [rule: CollectedRule, tokens: Set<string>];
+
+/** Every rule that reads a token. Worked out as far as it is asked for, since a theme's are soon found. */
+function readersIn(rules: CollectedRule[]): () => Iterable<Reader> {
+  const known: Reader[] = [];
+  let next = 0;
+  let style: CSSStyleDeclaration | null = null;
+  let tokens = new Set<string>();
+  const advance = () => {
+    const rule = rules[next++]!;
+    // The selectors of a list share one block.
+    if (rule.style !== style) {
+      style = rule.style;
+      tokens = new Set();
+      // A shorthand with a `var()` in it lists its longhands as empty, and only the text of
+      // the whole block says what was written.
+      const values = rule.declarations.map((d) => d.value);
+      const text = values.includes('') ? (style.cssText ?? '') : values.join(';');
+      if (text.includes('var(')) for (const [, name] of text.matchAll(VAR_REFERENCE)) tokens.add(name!);
+    }
+    if (tokens.size) known.push([rule, tokens]);
+  };
+  return function* () {
+    for (let i = 0; ; i++) {
+      while (i >= known.length && next < rules.length) advance();
+      if (i >= known.length) return;
+      yield known[i]!;
+    }
+  };
+}
+
+/**
+ * Whether these are the variants of a component and not of the page.
+ *
+ * `.btn { --btn-bg: …; background: var(--btn-bg) }` with a `.btn-primary` that sets
+ * `--btn-bg` again has exactly the shape of a theme: classes that disagree about a handful
+ * of tokens. Every such button would then be told it is locked to being a button. What
+ * gives it away is who reads the tokens. A theme sets them for whatever is inside it, and a
+ * component sets them for itself.
+ */
+function isComponent(
+  { variants, tokens, context }: Candidate,
+  collected: Collected,
+  readers: () => Iterable<Reader>,
+  overlaps: Overlaps,
+  conditionsOf: (rule: CollectedRule) => Conditions,
+): boolean {
+  const named = variants.filter((v) => v.kind !== 'base');
+  const raws = new Set(named.map((v) => v.raw));
+  const classes = named.filter((v) => v.kind === 'class').map((v) => v.name);
+  // The plain `.btn` among them, where the rest are either kinds of it or worn with it.
+  const plain = named.find(
+    (v) =>
+      v.kind === 'class' &&
+      classes.some((c) => isKindOf(c, v.name)) &&
+      named.every((o) => o === v || (o.kind === 'class' && isKindOf(o.name, v.name)) || overlaps.get(v.raw)?.has(o.raw)),
+  );
+
+  // On `<html>` or `<body>`, it is the page's.
+  const { root } = collected;
+  const page = root && 'body' in root ? [root.documentElement, root.body] : [];
+  const telling = plain ? [plain] : named;
+  if (page.some((el) => el && telling.some((v) => matchesVariant(el, v)))) return false;
+
+  /** The class these are all kinds of, or an element of it as BEM writes one. */
+  const isBlock = (name: string) => {
+    const block = name.split('__')[0]!;
+    return classes.length > 0 && classes.every((c) => c === block || isKindOf(c, block));
+  };
+
+  let read = false;
+  /** Set when a reader could belong to a theme as well as to a component. */
+  let unsure = false;
+  const parts = new Set<string>();
+  for (const [rule, names] of readers()) {
+    if (![...names].some((name) => tokens.has(name))) continue;
+    read = true;
+    const { on, subject } = conditionsOf(rule);
+    if ([...subject.values()].some((v) => raws.has(v.raw) || (v.kind === 'class' && isBlock(v.name)))) continue;
+    // `.table > * > *` is still the table's own business.
+    if (plain && [...on.values()].some((v) => v.kind === 'class' && (v === plain || v.name === plain.name || isKindOf(v.name, plain.name)))) {
+      if (![...subject.values()].some((v) => v.kind === 'class' && isKindOf(v.name, plain.name))) continue;
+      parts.add(firstWord(plain.name));
+    } else if ([...subject.keys()].some((raw) => context.has(raw))) {
+      unsure = true;
+    } else {
+      // `.page-link` is a part of `.pagination`, going by it being the only thing that
+      // reads what `.pagination` sets. What a theme sets is read by all sorts.
+      const part = plain && [...subject.values()].find((v) => v.kind === 'class');
+      if (!part) return false;
+      parts.add(firstWord(part.name));
+    }
+    if (parts.size > 1) return false;
+  }
+  if (!read) return false; // Nothing we can read reads them, which proves nothing.
+
+  // `.acme-button` could equally be what `.acme` and `.acme-dark` are there to theme, and
+  // `.acme` have a background of its own. A theme is round most of the page.
+  if (unsure || parts.size) {
+    const all = root?.querySelectorAll('body *').length ?? 0;
+    const worn = telling.flatMap(({ raw }) => [...carriers(raw, collected)]);
+    if (unsure && !worn.length) return false;
+    if (worn.some((el) => el.firstElementChild && (el.getElementsByTagName('*').length + 1) * 2 > all)) return false;
+  }
+
+  // Styles written on the elements themselves are in no rule.
+  for (const el of carriers('[style*="var("]', collected)) {
+    if (named.some((v) => matchesVariant(el, v)) || [...el.classList].some(isBlock)) continue;
+    if ([...(el.getAttribute('style') ?? '').matchAll(VAR_REFERENCE)].some(([, name]) => tokens.has(name!))) return false;
+  }
+  return true;
+}
+
+/**
+ * Split a candidate whose variants are not alternatives into ones whose variants are.
+ *
+ * Tokens that `.dark` and `.compact` both set say nothing about which of the two a class
+ * they share the tokens with belongs beside, so what the others are written like and what
+ * else they are declared with decides that.
+ */
+function separate(candidate: Candidate, all: Axis[], overlaps: Overlaps): Axis[] {
+  const { variants, tokens } = candidate;
+  const clash = (a: Variant, b: Variant) => overlaps.get(a.raw)?.has(b.raw) ?? false;
+  // `.theme { … } .theme-dark { … }` on `class="theme theme-dark"`: the first is what there
+  // is without the second. Where `:root` already says that, `.theme` is one more variant.
+  const rooted = variants.some((v) => v.kind === 'base');
+  const isPlain = (v: Variant) =>
+    !rooted && v.kind === 'class' && variants.some((o) => o.kind === 'class' && isKindOf(o.name, v.name) && clash(v, o));
+  const named = variants.filter((v) => v.kind !== 'base' && !isPlain(v));
+  const hasBase = named.length < variants.length;
+  const clashing = named.filter((v) => named.some((o) => clash(v, o)));
+  if (!clashing.length && !variants.some(isPlain)) return [candidate];
+
+  const affinity = (a: Variant, b: Variant): number => {
+    if (a.kind === 'attr' && b.kind === 'attr' && a.name === b.name) return 4;
+    if (a.kind === 'class' && b.kind === 'class' && sharedStem([a.name, b.name]).length >= 3) return 3;
+    const has = (axis: Axis, v: Variant) => axis.variants.some((o) => o.raw === v.raw);
+    if (all.some((axis) => axis !== candidate && has(axis, a) && has(axis, b))) return 2;
+    return MODE_NAME.test(a.value ?? a.name) === MODE_NAME.test(b.value ?? b.name) ? 1 : 0;
+  };
+  const groups: Variant[][] = [];
+  for (const v of new Set([...clashing, ...named])) {
+    let best: Variant[] | null = null;
+    let score = -1;
+    for (const group of groups) {
+      if (group.some((o) => clash(v, o))) continue;
+      const here = Math.max(...group.map((o) => affinity(v, o)));
+      if (here > score) [best, score] = [group, here];
+    }
+    if (best) best.push(v);
+    else groups.push([v]);
+  }
+  return groups.map((group) => ({
+    name: axisLabel(group),
+    // Without this one there is still what the others set, or nothing at all.
+    variants: hasBase || group.length === 1 ? [{ ...BASE_VARIANT }, ...group] : group,
+    tokens: new Set(tokens),
+  }));
 }
 
 const MODE_NAME = /(?:^|[^a-z])(?:light|dark|day|night)(?:[^a-z]|$)/i;
@@ -454,13 +963,15 @@ function somethingFollows({ scheme, root }: Collected): boolean {
  * `.salt-density-mobile, .salt-density-touch` together, so the same conceptual
  * axis is discovered twice with different variant sets. Fold them back together.
  */
-function mergeOverlapping(axes: Axis[]): Axis[] {
+function mergeOverlapping(axes: Axis[], overlaps: Overlaps): Axis[] {
   const merged: Axis[] = [];
 
   for (const axis of axes) {
     const host = merged.find((candidate) => {
       const shared = axis.variants.filter((v) => candidate.variants.some((c) => c.raw === v.raw));
       if (!shared.length) return false;
+      // However many tokens they share, two that hold at once are not one axis.
+      if (axis.variants.some((v) => candidate.variants.some((c) => overlaps.get(v.raw)?.has(c.raw)))) return false;
       const subset = shared.length === Math.min(axis.variants.length, candidate.variants.length);
       const kin = family(axis) !== null && family(axis) === family(candidate);
       return subset || shared.length >= 2 || kin;
@@ -1461,8 +1972,7 @@ export class TokenResolver {
     if (isSchemeAxis(axis)) return this.flipScheme(variant.name as Scheme);
     const owner = this.axisOwner(el, axis);
     if (!owner) return false;
-    for (const other of axis.variants) clearVariant(owner, other);
-    applyVariant(owner, variant);
+    wearVariant(owner, axis, variant);
     this.invalidate();
     return true;
   }

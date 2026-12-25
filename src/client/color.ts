@@ -31,6 +31,71 @@ function linearSrgbToOklab(r: number, g: number, b: number): [number, number, nu
   ];
 }
 
+type Triple = [number, number, number];
+
+/** Rows of a 3x3 matrix. */
+type Matrix = readonly [Triple, Triple, Triple];
+
+const times = (m: Matrix, [x, y, z]: Triple): Triple =>
+  m.map((row) => row[0] * x + row[1] * y + row[2] * z) as Triple;
+
+/** The matrices below are the ones CSS Color 4 gives. XYZ is relative to D65 unless it says so. */
+const XYZ_TO_LINEAR_SRGB: Matrix = [
+  [12831 / 3959, -329 / 214, -1974 / 3959],
+  [-851781 / 878810, 1648619 / 878810, 36519 / 878810],
+  [705 / 12673, -2585 / 12673, 705 / 667],
+];
+/** Bradford adaptation: `lab()`, `lch()` and ProPhoto have a warmer white than a screen does. */
+const D50_TO_D65: Matrix = [
+  [0.955473421488075, -0.02309845494876471, 0.06325924320057072],
+  [-0.0283697093338637, 1.0099953980813041, 0.021041441191917323],
+  [0.012314014864481998, -0.020507649298898964, 1.330365926242124],
+];
+const LINEAR_REC2020_TO_XYZ: Matrix = [
+  [63426534 / 99577255, 20160776 / 139408157, 47086771 / 278816314],
+  [26158966 / 99577255, 472592308 / 697040785, 8267143 / 139408157],
+  [0, 19567812 / 697040785, 295819943 / 278816314],
+];
+const LINEAR_A98_TO_XYZ: Matrix = [
+  [573536 / 994567, 263643 / 1420810, 187206 / 994567],
+  [591459 / 1989134, 6239551 / 9945670, 374412 / 4972835],
+  [53769 / 1989134, 351524 / 4972835, 4929758 / 4972835],
+];
+const LINEAR_PROPHOTO_TO_XYZ_D50: Matrix = [
+  [0.7977666449006423, 0.13518129740053308, 0.0313477341283922],
+  [0.2880748288194013, 0.711835234241873, 0.00008993693872564],
+  [0, 0, 0.8251046025104602],
+];
+
+/** Apply a transfer function to the size of a channel and keep its sign, as wide gamuts need. */
+const signed = (fn: (n: number) => number) => (n: number) => Math.sign(n) * fn(Math.abs(n));
+
+const a98ToLinear = signed((n) => Math.pow(n, 563 / 256));
+const prophotoToLinear = signed((n) => (n <= 16 / 512 ? n / 16 : Math.pow(n, 1.8)));
+/** What Chromium does, which is the older of the two curves the specification has given. */
+const REC2020 = { alpha: 1.09929682680944, beta: 0.018053968510807 };
+const rec2020ToLinear = signed((n) =>
+  n < REC2020.beta * 4.5 ? n / 4.5 : Math.pow((n + REC2020.alpha - 1) / REC2020.alpha, 1 / 0.45),
+);
+
+const fromXyz = (xyz: Triple, alpha: number): Lab => {
+  const [L, a, b] = linearSrgbToOklab(...times(XYZ_TO_LINEAR_SRGB, xyz));
+  return { L, a, b, alpha };
+};
+const fromXyzD50 = (xyz: Triple, alpha: number) => fromXyz(times(D50_TO_D65, xyz), alpha);
+
+/** CIE Lab, which is relative to D50. */
+function fromCieLab(lightness: number, a: number, b: number, alpha: number): Lab {
+  const L = Math.min(100, Math.max(0, lightness));
+  const fy = (L + 16) / 116;
+  const fx = a / 500 + fy;
+  const fz = fy - b / 200;
+  const kappa = 24389 / 27;
+  const inverse = (f: number) => (f ** 3 > 216 / 24389 ? f ** 3 : (116 * f - 16) / kappa);
+  const white: Triple = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585];
+  return fromXyzD50([inverse(fx) * white[0], (L > 8 ? fy ** 3 : L / kappa) * white[1], inverse(fz) * white[2]], alpha);
+}
+
 /** display-p3 primaries → linear sRGB. */
 function p3ToLinearSrgb(r: number, g: number, b: number): [number, number, number] {
   return [
@@ -119,7 +184,17 @@ function parse(input: string): Lab | null {
     }
     case 'oklab': {
       const [L, A, B] = positional;
-      return { L: num(L, 1), a: num(A), b: num(B), alpha };
+      return { L: num(L, 1), a: num(A, 0.4), b: num(B, 0.4), alpha };
+    }
+    case 'lab': {
+      const [L, A, B] = positional;
+      return fromCieLab(num(L, 100), num(A, 125), num(B, 125), alpha);
+    }
+    case 'lch': {
+      const [L, C, H] = positional;
+      const hue = (num(H) * Math.PI) / 180;
+      const c = Math.max(0, num(C, 150));
+      return fromCieLab(num(L, 100), c * Math.cos(hue), c * Math.sin(hue), alpha);
     }
     case 'oklch': {
       const [L, C, H] = positional;
@@ -135,10 +210,25 @@ function parse(input: string): Lab | null {
         const [L, A, B] = linearSrgbToOklab(r ?? 0, g ?? 0, b ?? 0);
         return { L, a: A, b: B, alpha };
       }
-      if (space === 'display-p3') {
-        const [lr, lg, lb] = p3ToLinearSrgb(srgbToLinear(r ?? 0), srgbToLinear(g ?? 0), srgbToLinear(b ?? 0));
+      if (space === 'display-p3' || space === 'display-p3-linear') {
+        const linear = space === 'display-p3' ? signed(srgbToLinear) : (n: number) => n;
+        const [lr, lg, lb] = p3ToLinearSrgb(linear(r ?? 0), linear(g ?? 0), linear(b ?? 0));
         const [L, A, B] = linearSrgbToOklab(lr, lg, lb);
         return { L, a: A, b: B, alpha };
+      }
+      const channels: Triple = [r ?? 0, g ?? 0, b ?? 0];
+      switch (space) {
+        case 'xyz':
+        case 'xyz-d65':
+          return fromXyz(channels, alpha);
+        case 'xyz-d50':
+          return fromXyzD50(channels, alpha);
+        case 'rec2020':
+          return fromXyz(times(LINEAR_REC2020_TO_XYZ, channels.map(rec2020ToLinear) as Triple), alpha);
+        case 'a98-rgb':
+          return fromXyz(times(LINEAR_A98_TO_XYZ, channels.map(a98ToLinear) as Triple), alpha);
+        case 'prophoto-rgb':
+          return fromXyzD50(times(LINEAR_PROPHOTO_TO_XYZ_D50, channels.map(prophotoToLinear) as Triple), alpha);
       }
       return null;
     }

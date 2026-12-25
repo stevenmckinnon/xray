@@ -597,10 +597,10 @@ export const SCHEME_DEPENDENT =
 
 /**
  * Text with a different answer on every element, whatever theme it is in: container
- * units, tree-counting functions, `random()`. There is no "value of this token here" to
- * compare a literal with, so these are never offered as a match.
+ * units, tree-counting functions, `random()`, the text colour. There is no "value of this
+ * token here" to compare a literal with, so these are never offered as a match.
  */
-const PER_ELEMENT = /[\d.]cq(?:w|h|i|b|min|max)\b|\bsibling-(?:index|count)\(|\brandom\(/i;
+const PER_ELEMENT = /[\d.]cq(?:w|h|i|b|min|max)\b|\bsibling-(?:index|count)\(|\brandom\(|\bcurrentcolor\b/i;
 
 /** Units that measure the window. */
 export const VIEWPORT_UNIT = /[\d.][sld]?v(?:w|h|i|b|min|max)\b/i;
@@ -1191,6 +1191,11 @@ export class TokenResolver {
 
     context.index = { tokens, byLength, fluid, colors, signature: context.signature };
     return context.index;
+  }
+
+  /** What a length written on `el` comes to in px, before layout has its say. */
+  lengthAt(el: Element, text: string): number | undefined {
+    return this.resolve([text], el).get(text)?.px;
   }
 
   /** What each token resolves to at `el`, right now. */

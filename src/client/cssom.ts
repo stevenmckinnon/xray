@@ -755,6 +755,10 @@ export interface SpecifiedValue {
  * happens after parsing, so the longhands hold a "pending substitution" and read
  * back as empty. Rather than guess which side got the var, we report the
  * shorthand and stop; a false silence beats a false finding.
+ *
+ * Every property `analyse.ts` checks that a shorthand can set has to be here. One that is
+ * missing does not just go unread: the declaration it lost to is reported as the winner.
+ * (`grid-gap` and its longhands need no entry, since the CSSOM reads them back as `gap`.)
  */
 const SHORTHANDS: Record<string, string[]> = {
   'padding-top': ['padding'],
@@ -781,17 +785,113 @@ const SHORTHANDS: Record<string, string[]> = {
   'border-bottom-left-radius': ['border-radius'],
   'font-size': ['font'],
   'line-height': ['font'],
+  'background-color': ['background'],
+  'outline-color': ['outline'],
+  'text-decoration-color': ['text-decoration'],
+  'caret-color': ['caret'],
   top: ['inset'],
   right: ['inset'],
   bottom: ['inset'],
   left: ['inset'],
 };
 
+for (const axis of ['block', 'inline']) {
+  for (const end of ['start', 'end']) {
+    const side = `${axis}-${end}`;
+    for (const box of ['padding', 'margin', 'inset']) SHORTHANDS[`${box}-${side}`] = [`${box}-${axis}`];
+    for (const part of ['width', 'color']) {
+      SHORTHANDS[`border-${side}-${part}`] = [`border-${axis}-${part}`, `border-${side}`, `border-${axis}`];
+    }
+  }
+}
+
+/** The writing mode and direction of an element, which logical properties are relative to. */
+export const flowOf = (style: CSSStyleDeclaration): string => `${style.writingMode}/${style.direction}`;
+const USUAL_FLOW = 'horizontal-tb/ltr';
+
+/** For each flow, the logical property that means the same as a physical one. */
+const logicalNames = new Map<string, Map<string, string>>();
+
+/**
+ * `padding-left` is `padding-inline-start` in English and `padding-inline-end` in Arabic.
+ *
+ * The two are one property as far as the cascade is concerned: whichever was declared last,
+ * or more specifically, is the one that counts. Reading only the physical name reports
+ * whatever `px-4` was put there to override.
+ */
+function logicalIn(flow: string): Map<string, string> {
+  let names = logicalNames.get(flow);
+  if (names) return names;
+  logicalNames.set(flow, (names = new Map()));
+
+  const [mode, direction] = flow.split('/') as [string, string];
+  const across = mode === 'horizontal-tb';
+  const block = across ? ['top', 'bottom'] : /^(?:vertical|sideways)-rl$/.test(mode) ? ['right', 'left'] : ['left', 'right'];
+  const inline = across ? ['left', 'right'] : ['top', 'bottom'];
+  if ((direction === 'rtl') !== (mode === 'sideways-lr')) inline.reverse();
+
+  const ends = ['start', 'end'];
+  for (const [axis, sides] of [['block', block], ['inline', inline]] as const) {
+    ends.forEach((end, i) => {
+      const side = sides[i]!;
+      names.set(side, `inset-${axis}-${end}`);
+      for (const box of ['padding', 'margin']) names.set(`${box}-${side}`, `${box}-${axis}-${end}`);
+      for (const part of ['width', 'color']) names.set(`border-${side}-${part}`, `border-${axis}-${end}-${part}`);
+    });
+    for (const limit of ['', 'min-', 'max-']) {
+      names.set(`${limit}${(axis === 'inline') === across ? 'width' : 'height'}`, `${limit}${axis}-size`);
+    }
+  }
+  block.forEach((b, i) =>
+    inline.forEach((n, j) => names.set(`border-${across ? `${b}-${n}` : `${n}-${b}`}-radius`, `border-${ends[i]}-${ends[j]}-radius`)),
+  );
+  return names;
+}
+
+/** The physical property a logical one is in ordinary horizontal text, for making a guess with. */
+export function usuallyPhysical(prop: string): string {
+  for (const [physical, logical] of logicalIn(USUAL_FLOW)) if (logical === prop) return physical;
+  return prop;
+}
+
+const FLOWS = ['horizontal-tb', 'vertical-rl', 'vertical-lr', 'sideways-lr'].flatMap((mode) => [`${mode}/ltr`, `${mode}/rtl`]);
+const everyName = new Map<string, string[]>();
+
+/** Everything that can set `prop` on some element or other. */
+function namesFor(prop: string): string[] {
+  let names = everyName.get(prop);
+  if (!names) {
+    const longhands = new Set([prop, ...FLOWS.map((flow) => logicalIn(flow).get(prop) ?? prop)]);
+    everyName.set(prop, (names = [...longhands].flatMap((name) => [name, ...(SHORTHANDS[name] ?? [])])));
+  }
+  return names;
+}
+
+/**
+ * A property of `el` as the DOM defines it.
+ *
+ * A form answers for its controls before it answers for itself: with an
+ * `<input name="style">` inside, `form.style` is that input, and `form.matches` can be one
+ * too. Reading off the prototype is never answered by the page.
+ */
+export function native<K extends keyof Element>(el: Element, name: K): Element[K] {
+  return typeof Element !== 'undefined' && el instanceof Element ? Reflect.get(Element.prototype, name, el) : el[name];
+}
+
+const matches = (el: Element, selector: string): boolean => native(el, 'matches').call(el, selector);
+
+/** The block a `style` attribute declares, for the kinds of element that have one. */
+export function inlineStyle(el: Element): CSSStyleDeclaration | undefined {
+  if (typeof HTMLElement === 'undefined') return (el as HTMLElement).style;
+  const kind = [HTMLElement, SVGElement, globalThis.MathMLElement].find((type) => type && el instanceof type);
+  return kind && Reflect.get(kind.prototype, 'style', el);
+}
+
 /** Is `el` inside a scope: under a `start`, with no `end` on the way up to it? */
 function inScope(el: Element, { start, end }: Scope): boolean {
-  for (let node: Element | null = el; node; node = node.parentElement) {
-    if (node.matches(start)) return true;
-    if (end && node.matches(end)) return false;
+  for (let node: Element | null = el; node; node = native(node, 'parentElement')) {
+    if (matches(node, start)) return true;
+    if (end && matches(node, end)) return false;
   }
   return false;
 }
@@ -804,16 +904,14 @@ function inScope(el: Element, { start, end }: Scope): boolean {
 function candidateRules(el: Element, { buckets }: Collected, extra: string[] = []): Set<CollectedRule> {
   const candidates: CollectedRule[] = [...buckets.unkeyed];
 
-  const byTag = buckets.byTag.get(el.tagName.toLowerCase());
+  const byTag = buckets.byTag.get(native(el, 'tagName').toLowerCase());
   if (byTag) candidates.push(...byTag);
-  // Not `el.id`: a form exposes its controls as properties, so one with an
-  // `<input name="id">` inside answers with that input.
-  const id = el.id && (typeof el.id === 'string' ? el.id : el.getAttribute('id'));
+  const id = native(el, 'id');
   if (id) {
     const byId = buckets.byId.get(id);
     if (byId) candidates.push(...byId);
   }
-  for (const cls of [...el.classList, ...extra]) {
+  for (const cls of [...native(el, 'classList'), ...extra]) {
     const byClass = buckets.byClass.get(cls);
     if (byClass) candidates.push(...byClass);
   }
@@ -826,7 +924,7 @@ export function matchedRules(el: Element, collected: Collected): CollectedRule[]
   const out: CollectedRule[] = [];
   for (const rule of candidateRules(el, collected)) {
     try {
-      if (el.matches(rule.selector) && (rule.scopes ?? []).every((scope) => inScope(el, scope))) out.push(rule);
+      if (matches(el, rule.selector) && (rule.scopes ?? []).every((scope) => inScope(el, scope))) out.push(rule);
     } catch {
       /* a selector this engine cannot evaluate (`::part`, a pseudo-element) */
     }
@@ -837,8 +935,7 @@ export function matchedRules(el: Element, collected: Collected): CollectedRule[]
 
 /** Is `prop` set by this block, by itself or through any shorthand? */
 function setsProperty(style: CSSStyleDeclaration, prop: string): boolean {
-  const names = [prop, ...(SHORTHANDS[prop] ?? []), ...(prop === 'background-color' ? ['background'] : [])];
-  return names.some((name) => style.getPropertyValue(name) !== '');
+  return namesFor(prop).some((name) => style.getPropertyValue(name) !== '');
 }
 
 /**
@@ -893,7 +990,7 @@ export function mayFollowScheme(el: Element, prop: string, spec: SpecifiedValue,
     if (!setsProperty(rule.style, prop) || rule.style.getPropertyValue(prop).trim() === spec.value) return false;
     if (spec.origin === 'inline' && rule.style.getPropertyPriority(prop) !== 'important') return false;
     try {
-      return el.matches(rule.selector);
+      return matches(el, rule.selector);
     } catch {
       return false;
     }
@@ -921,46 +1018,94 @@ const winners = new WeakMap<SpecifiedValue, CollectedRule>();
  */
 export function ownTokens(el: Element, spec: SpecifiedValue): ReadonlySet<string> {
   if (spec.origin === 'inline') {
-    const { style } = el as HTMLElement;
-    return new Set(Array.from(style).filter((prop) => prop.startsWith('--')));
+    return new Set(Array.from(inlineStyle(el) ?? []).filter((prop) => prop.startsWith('--')));
   }
   return winners.get(spec)?.ownTokens ?? new Set();
+}
+
+/** Where each property comes in a block, which decides between two names for the same side. */
+type Positions = Map<string, number>;
+const positionsIn = new WeakMap<Declaration[], Positions>();
+
+function positionsOf(declarations: Declaration[]): Positions {
+  let positions = positionsIn.get(declarations);
+  if (!positions) {
+    positions = new Map();
+    declarations.forEach(({ prop }, i) => prop.startsWith('--') || positions!.set(prop, i));
+    positionsIn.set(declarations, positions);
+  }
+  return positions;
+}
+
+interface Found {
+  /** Null when the block sets the property and will not say to what. */
+  value: string | null;
+  important: boolean;
+  viaShorthand: string | null;
+}
+
+/** Read `prop` from a declaration block, by either of its names or through a shorthand. */
+function lookup(style: CSSStyleDeclaration, positions: Positions, prop: string, flow: string): Found | null {
+  let found: Found | null = null;
+  let foundAt = -1;
+  const logical = logicalIn(flow).get(prop);
+  for (const name of logical ? [prop, logical] : [prop]) {
+    const shorthands = SHORTHANDS[name] ?? [];
+    const listed = [name, ...shorthands, 'all'].find((n) => positions.has(n));
+    if (!listed) continue;
+    const at = positions.get(listed)!;
+
+    let value: string | null = style.getPropertyValue(name).trim() || null;
+    let viaShorthand: string | null = null;
+    if (value === null) {
+      // Left empty by a `var()` in a shorthand. If one of that shorthand's other longhands
+      // was then set separately, the shorthand reads back empty as well.
+      viaShorthand = shorthands.find((s) => style.getPropertyValue(s).includes('var(')) ?? null;
+      if (viaShorthand) value = style.getPropertyValue(viaShorthand).trim();
+    }
+    const important = style.getPropertyPriority(viaShorthand ?? name) === 'important';
+    if (!found || Number(important) - Number(found.important) > 0 || (important === found.important && at > foundAt)) {
+      found = { value, important, viaShorthand };
+      foundAt = at;
+    }
+  }
+  return found;
 }
 
 /**
  * Recover the winning *authored* value for a property on an element.
  *
  * Precedence: importance, then origin (inline beats rules), then layer
- * (unlayered beats layered), then specificity, then document order.
+ * (unlayered beats layered, and the reverse under `!important`), then specificity, then
+ * document order. Null when nothing sets it, or when what does cannot be read.
+ *
+ * `flow` is the element's `flowOf`, by which a logical property is known for a physical one.
  */
 export function specifiedValue(
   el: Element,
   prop: string,
   collected: Collected,
   matched?: CollectedRule[],
+  flow = USUAL_FLOW,
 ): SpecifiedValue | null {
   let best: SpecifiedValue | null = null;
   let bestKey: [number, number, number, Specificity, number] | null = null;
 
   const consider = (
-    value: string,
-    important: boolean,
+    { value, important, viaShorthand }: Found,
     origin: 'inline' | 'rule',
     layer: number,
     spec: Specificity,
     ord: number,
-    selector: string | null,
-    sheetHref: string | null,
-    conditional: boolean,
-    viaShorthand: string | null,
     rule: CollectedRule | null,
   ) => {
-    // Higher is better in every slot. Layers invert under !important, which we
-    // ignore here — it is vanishingly rare in token-driven CSS.
+    // Higher is better in every slot. Under `!important` layers run backwards: the first
+    // one wins, and any of them beats a rule in none.
+    const rank = layer === Infinity ? Number.MAX_SAFE_INTEGER : layer;
     const key: [number, number, number, Specificity, number] = [
       important ? 1 : 0,
       origin === 'inline' ? 1 : 0,
-      layer === Infinity ? Number.MAX_SAFE_INTEGER : layer,
+      important ? -rank : rank,
       spec,
       ord,
     ];
@@ -976,48 +1121,32 @@ export function specifiedValue(
                   (compareSpecificity(key[3], bestKey[3]) === 0 && key[4] > bestKey[4])))))))
     ) {
       bestKey = key;
-      best = { value, important, origin, selector, sheetHref, conditional, viaShorthand, ...(rule?.scopes ? { scoped: true } : null) };
-      if (rule) winners.set(best, rule);
+      best =
+        value === null
+          ? null
+          : {
+              value,
+              important,
+              origin,
+              selector: rule?.selector ?? null,
+              sheetHref: rule?.sheetHref ?? null,
+              conditional: rule?.conditional ?? false,
+              viaShorthand,
+              ...(rule?.scopes ? { scoped: true } : null),
+            };
+      if (best && rule) winners.set(best, rule);
     }
   };
 
-  /** Read `prop` from a declaration block, falling back to a containing shorthand. */
-  const lookup = (style: CSSStyleDeclaration): [string, boolean, string | null] | null => {
-    const direct = style.getPropertyValue(prop);
-    if (direct) return [direct.trim(), style.getPropertyPriority(prop) === 'important', null];
-    for (const shorthand of SHORTHANDS[prop] ?? []) {
-      const v = style.getPropertyValue(shorthand);
-      if (v && v.includes('var(')) {
-        return [v.trim(), style.getPropertyPriority(shorthand) === 'important', shorthand];
-      }
-    }
-    return null;
-  };
-
-  const inline = (el as HTMLElement).style;
-  if (inline) {
-    const found = lookup(inline);
-    if (found) {
-      consider(found[0], found[1], 'inline', Infinity, [1, 0, 0], Number.MAX_SAFE_INTEGER, null, null, false, found[2], null);
-    }
+  const inline = inlineStyle(el);
+  if (inline?.length) {
+    const found = lookup(inline, positionsOf(declarationsOf(inline)), prop, flow);
+    if (found) consider(found, 'inline', Infinity, [1, 0, 0], Number.MAX_SAFE_INTEGER, null);
   }
 
   for (const rule of matched ?? matchedRules(el, collected)) {
-    const found = lookup(rule.style);
-    if (!found) continue;
-    consider(
-      found[0],
-      found[1],
-      'rule',
-      rule.layer,
-      rule.specificity,
-      rule.order,
-      rule.selector,
-      rule.sheetHref,
-      rule.conditional,
-      found[2],
-      rule,
-    );
+    const found = lookup(rule.style, positionsOf(rule.declarations), prop, flow);
+    if (found) consider(found, 'rule', rule.layer, rule.specificity, rule.order, rule);
   }
 
   return best;

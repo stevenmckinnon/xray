@@ -436,9 +436,23 @@ describe.skipIf(!chromium)('hostile CSS, in a real browser', () => {
    * Whatever rule xray thinks won, an ordinary length or colour in it has to be what the
    * element computes to. Before nested rules and `:not()` were read properly, about one
    * finding in eleven on this page named a rule that was not in force.
+   *
+   * The second page is the ways a declaration can lose that were once not known about: to a
+   * `var()` in a shorthand, to a logical property, and to `!important` in a layer.
    */
-  it('never names a winning declaration the browser disagrees with', async () => {
-    page = await openPage(browser, buildFixture({ rows: 20 }));
+  const LOSERS = `<style>${TOKENS}
+    .short { background-color: #fff; outline: 1px solid #ddd; text-decoration-color: #ddd } p.short { background: var(--text-primary); outline: 2px solid var(--text-primary); text-decoration: underline var(--text-primary) }
+    .logical { padding: 8px; margin: 8px; border-radius: 4px } p.logical { padding-inline: 16px; margin-block-end: var(--space-200); border-start-start-radius: 2px }
+    .rtl { direction: rtl; padding-inline-start: 16px } .rtl.rtl { padding-right: 8px } .vertical { writing-mode: vertical-rl; padding-block-start: 16px; padding-left: 8px }
+    @layer base, utilities; @layer base { .layered { padding: 16px !important; color: #141414 !important } }
+    @layer utilities { .layered { padding: 4px !important } } p.layered { padding: 8px !important; color: #dddddd !important }
+    </style>` + '<p class="short"></p><p class="logical"></p><p class="rtl"></p><p class="vertical"></p><p class="layered"></p>'.repeat(3);
+
+  it.each([
+    ['an application', buildFixture({ rows: 20 }), 500],
+    ['every way to lose', LOSERS, 25],
+  ])('never names a winning declaration the browser disagrees with: %s', async (_, html, least) => {
+    page = await openPage(browser, html);
     const { checked, wrong } = await page.evaluate(() => {
       const wrong: string[] = [];
       let checked = 0;
@@ -453,6 +467,6 @@ describe.skipIf(!chromium)('hostile CSS, in a real browser', () => {
       return { checked, wrong };
     });
     expect(wrong).toEqual([]);
-    expect(checked).toBeGreaterThan(500);
-  });
+    expect(checked).toBeGreaterThan(least);
+  }, 30_000);
 });

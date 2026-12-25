@@ -256,3 +256,53 @@ describe('short and conventional colour names', () => {
     expect(named('height', '--body-font-size')).toBe(false);
   });
 });
+
+describe('what goes on a surface, and the surface', () => {
+  const named = (prop: string, name: string) => isPlausible(rankScored(prop, [name]));
+
+  it.each([
+    '--md-sys-color-on-surface',
+    '--md-sys-color-on-surface-variant',
+    '--md-sys-color-on-primary-container',
+    '--md-sys-color-inverse-on-surface',
+    '--colorOnSurface',
+    '--on-background',
+    '--surface-foreground',
+    '--container-text',
+    '--background-content',
+    '--surface-ink',
+    '--surface-fg',
+    '--bg-text',
+  ])('%s is for text and not for a background', (name) => {
+    expect(named('background-color', name)).toBe(false);
+  });
+
+  it.each(['--text-background', '--content-bg', '--text-surface', '--content-surface-2', '--textBackground'])(
+    '%s is for a background and not for text',
+    (name) => {
+      expect(named('color', name)).toBe(false);
+      expect(named('background-color', name)).toBe(true);
+    },
+  );
+
+  it.each([
+    ['background-color', '--salt-container-primary-background'],
+    ['background-color', '--salt-content-background'],
+    ['background-color', '--md-sys-color-surface-container-high'],
+    ['background-color', '--on-primary-background'],
+    ['color', '--salt-content-primary-foreground'],
+    ['color', '--md-sys-color-on-surface'],
+    ['color', '--text-on-surface'],
+    ['color', '--text-on-dark-bg'],
+    ['color', '--surface-text'],
+    ['color', '--background-foreground'],
+  ])('%s: %s is still what it says', (prop, name) => {
+    expect(named(prop, name)).toBe(true);
+  });
+
+  it('names the surface where both hold the colour', () => {
+    const names = ['--on-surface', '--surface', '--surface-foreground'];
+    expect(rankTokens('background-color', names)[0]).toBe('--surface');
+    expect(rankTokens('color', names)[0]).not.toBe('--surface');
+  });
+});

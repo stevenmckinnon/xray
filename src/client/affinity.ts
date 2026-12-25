@@ -23,10 +23,24 @@ interface Affinity {
   avoid?: string[];
   /** Matched against `segmented`, and only when `strong` finds nothing. See `rankScored`. */
   short?: RegExp;
+  /** A veto like `avoid`, on whole words and the order they come in. Matched against `segmented`. */
+  never?: RegExp;
 }
 
 /** What a design system puts text or a background on: `--md-sys-color-on-primary`. */
 const ROLES = 'surface|background|bg|primary|secondary|tertiary|error|accent|brand|success|warning|danger|info';
+
+/**
+ * Names of what goes on a surface, though a surface is in the name.
+ *
+ * `--on-surface` is, and so is `--surface-foreground`, where the last word says what the
+ * token is and the ones before it say where. `--content-background` is a background.
+ */
+const GOES_ON_TOP = new RegExp(
+  `-on-(${ROLES})(?=-)(?!.*-(bg|background)-)|-(foreground|fg|text|content|ink)(?=-)(?!.*-(background|bg|surface|fill|container)-)`,
+);
+/** The same the other way about: `--text-background` is not a colour for text. */
+const GOES_UNDERNEATH = /^(?!.*-on-).*-(background|bg|surface)(?=-)(?!.*-(foreground|fg|text|content|ink)-)/;
 
 const AFFINITY: Affinity[] = [
   {
@@ -85,6 +99,7 @@ const AFFINITY: Affinity[] = [
     props: /^(background-color)$/,
     strong: ['background', 'container', 'surface', 'fill'],
     weak: ['color', 'palette'],
+    never: GOES_ON_TOP,
     // The second half is whole names. `--card` is a background, `--card-shadow` is not.
     short: /(?<!-on)-bg-|^-(color-)?(card|popover|sidebar|panel(-solid)?)-$/,
   },
@@ -92,6 +107,7 @@ const AFFINITY: Affinity[] = [
     props: /^(color|-webkit-text-fill-color)$/,
     strong: ['foreground', 'content', 'text'],
     weak: ['color', 'palette'],
+    never: GOES_UNDERNEATH,
     short: new RegExp(
       `-fg-|-(body|heading|title|link)-(hover-)?color-(?!bg-)|-on-(${ROLES})(?=-)(?!.*-(bg|background|border|outline|stroke)-)`,
     ),
@@ -147,9 +163,15 @@ function normalise(name: string): string {
  * where `--subgrid` has a "bg" in it.
  */
 function segmented(name: string): string {
-  const words = name.replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase();
-  return `-${words}-`.replace(/[^a-z]+/g, '-');
+  let words = segments.get(name);
+  if (words === undefined) {
+    if (segments.size >= MAX_FLATTENED) segments.clear();
+    words = `-${name.replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase()}-`.replace(/[^a-z]+/g, '-');
+    segments.set(name, words);
+  }
+  return words;
 }
+const segments = new Map<string, string>();
 
 /** What `localeCompare` does, without looking the locale up again for each pair. */
 const alphabetical = new Intl.Collator().compare;
@@ -186,6 +208,7 @@ export function rankScored(prop: string, names: string[]): Ranked[] {
       for (const word of entry.weak) if (flat.includes(word)) score += 1;
       // A veto outweighs any number of positive hits.
       for (const word of entry.avoid ?? []) if (flat.includes(word)) score -= STRONG * 2;
+      if (entry.never?.test(segmented(name))) score = Math.min(score, 0) - STRONG * 2;
     }
     const affinity = score;
     // For colours, prefer the semantic layer over the raw palette. For lengths,
@@ -197,7 +220,8 @@ export function rankScored(prop: string, names: string[]): Ranked[] {
   });
   if (entry?.short && !isPlausible(scored)) {
     for (const candidate of scored) {
-      if (!entry.short.test(segmented(candidate.name))) continue;
+      const words = segmented(candidate.name);
+      if (!entry.short.test(words) || entry.never?.test(words)) continue;
       candidate.score += STRONG;
       candidate.affinity += STRONG;
     }

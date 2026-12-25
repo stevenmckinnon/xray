@@ -10,7 +10,7 @@
 
 import { isPlausible, rankScored, type Ranked } from './affinity.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
-import { matchedRules, mayFollowAxis, mayFollowScheme, ownTokens, specifiedValue, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
+import { flowOf, inlineStyle, matchedRules, mayFollowAxis, mayFollowScheme, native, ownTokens, specifiedValue, usuallyPhysical, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
 import { activeVariant, isSchemeAxis, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type TokenIndex, type TokenResolver } from './tokens.js';
 
 import type { FindingKind, Severity } from '../shared/types.js';
@@ -175,6 +175,79 @@ function resolveRefs(el: Element, value: string): References {
   return follow(value);
 }
 
+const COLOR_FUNCTION = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi;
+
+/** `value` with the alpha taken out of each colour in it, so what is left is the colour. */
+function withoutAlpha(value: string): string {
+  let out = '';
+  let from = 0;
+  for (const { index, 0: name } of value.matchAll(COLOR_FUNCTION)) {
+    if (index < from) continue;
+    const open = index + name.length - 1;
+    const end = closing(value, open);
+    let cut = end;
+    let commas = 0;
+    for (let i = open + 1; i < end; i++) {
+      if (value[i] === '(') i = closing(value, i);
+      else if (value[i] === '/' || (value[i] === ',' && ++commas === 3)) {
+        cut = i;
+        break;
+      }
+    }
+    out += value.slice(from, cut);
+    from = end;
+  }
+  return out + value.slice(from);
+}
+
+/** An expression with nothing in it but lengths that are the same wherever they are used. */
+const ABSOLUTE_CALC = /^calc\((?!.*(?:%|\d(?!px|rem|em|pt)[a-z]))/i;
+
+/**
+ * What a value holding a `var()` comes to when no token had a say in it, or null.
+ *
+ * Tailwind 3 writes `bg-white` as `{ --tw-bg-opacity: 1; background-color: rgb(255 255 255 /
+ * var(--tw-bg-opacity)) }`. There is a custom property in that and nothing has been
+ * tokenised. The same goes for any colour with only its alpha in a variable, and for a
+ * variable that a block sets for its own use.
+ *
+ * "Its own use" means no other rule sets it. `.btn { --btn-bg: #fff; background:
+ * var(--btn-bg) }` is something to override, and a theme that does would make a report of
+ * `#fff` as hardcoded wrong. Tailwind's own multipliers are the exception: `--tw-space-y-reverse`
+ * is set by every utility that uses it.
+ */
+function hardcodedIn(
+  el: Element,
+  spec: SpecifiedValue,
+  computed: CSSStyleDeclaration,
+  computedValue: string,
+  collected: Collected,
+): string | null {
+  let text = withoutAlpha(spec.value);
+  const refs = new Set(tokenRefs(text));
+  const own = ownTokens(el, spec);
+  for (const ref of refs) if (!own.has(ref)) return null;
+  // One that is missing takes the whole declaration with it, wherever in the value it is.
+  if (resolveRefs(el, spec.value).dropped.length) return null;
+
+  for (const ref of refs) {
+    const now = computed.getPropertyValue(ref).trim();
+    if (!(ref.startsWith('--tw-') && /^-?[\d.]+$/.test(now))) {
+      const elsewhere = collected.declarationsByToken.get(ref) ?? [];
+      if (spec.origin === 'inline' ? elsewhere.length : elsewhere.some((rule) => rule.ownTokens !== own)) return null;
+      const block = spec.origin === 'inline' ? inlineStyle(el) : elsewhere[0]?.style;
+      // Set to something else here, by a sheet we cannot read, or built from a token.
+      if (!now || block?.getPropertyValue(ref).trim() !== now) return null;
+    }
+    for (let at = -1; (at = text.search(new RegExp(`var\\(\\s*${ref.replace(/[^-\w]/g, '\\$&')}(?![-\\w])`))) !== -1; ) {
+      text = text.slice(0, at) + now + text.slice(closing(text, at + 3) + 1);
+    }
+  }
+  if (text.includes('var(')) return null;
+  if (SCHEME_DEPENDENT.test(text) || /currentcolor/i.test(text) || SINGLE_LENGTH.test(text)) return text;
+  return computedValue.endsWith('px') && !ABSOLUTE_CALC.test(text) ? text : computedValue;
+}
+
 /** Where the bracket opening at `text[open]` closes, or the end of the text. */
 function closing(text: string, open: number): number {
   let depth = 0;
@@ -243,7 +316,7 @@ export function analyseElement(
   if (!computed.display) {
     return {
       tag: describe(el),
-      source: el.getAttribute('data-xray-src'),
+      source: native(el, 'getAttribute').call(el, 'data-xray-src'),
       signature: '',
       findings: [],
       counts: { high: 0, medium: 0, low: 0, ok: 0 },
@@ -254,30 +327,37 @@ export function analyseElement(
   // nothing at all, has no question to ask of the index, and in a sweep that is most of them.
   let index: TokenIndex | null = options.signature === false ? null : resolver.index(el);
   const matched = matchedRules(el, collected);
+  const flow = flowOf(computed);
   let certain: CollectedRule[] | null = null;
   const findings: Finding[] = [];
 
   for (const prop of ALL_PROPS) {
     const computedValue = computed.getPropertyValue(prop).trim();
-    let spec = specifiedValue(el, prop, collected, matched);
-    if (spec && (spec.conditional || spec.scoped) && isRefuted(el, prop, spec.value, computedValue)) {
+    let spec = specifiedValue(el, prop, collected, matched, flow);
+    if (spec && isRefuted(el, prop, spec, computed, computedValue)) {
+      if (!spec.conditional && !spec.scoped) continue; // something won that we cannot see
       // We guessed that the rule applies and the browser says it does not, so answer from
       // the rules we did not have to guess about.
       certain ??= matched.filter((rule) => !rule.conditional && !rule.scopes);
-      spec = specifiedValue(el, prop, collected, certain);
+      spec = specifiedValue(el, prop, collected, certain, flow);
+      if (spec && isRefuted(el, prop, spec, computed, computedValue)) continue;
     }
     if (!spec) continue; // the author never set it; browser default, not our business
 
     const isColor = IS_COLOR_PROP.has(prop);
 
-    if (spec.value.includes('var(')) {
+    let text = spec.value;
+    if (text.includes('var(')) text = hardcodedIn(el, spec, computed, computedValue, collected) ?? text;
+    if (text.includes('var(')) {
       // A var() inside a shorthand cannot be attributed to one longhand, so
       // report it against the shorthand and let identical rows collapse.
       findings.push(tokenizedFinding(el, spec.viaShorthand ?? prop, computedValue, spec));
       continue;
     }
 
-    if (SKIP_VALUES.has(spec.value.toLowerCase())) continue;
+    if (SKIP_VALUES.has(text.toLowerCase())) continue;
+    // The width of a border that is not drawn, which is 0 whatever was asked for.
+    if (/^border-.*-width$/.test(prop) && /^(?:none|hidden)$/.test(computed.getPropertyValue(prop.replace(/width$/, 'style')))) continue;
 
     if (!index) {
       if (options.deferProbes && !resolver.hasIndex(el)) throw new ProbeNeeded(() => resolver.index(el));
@@ -285,8 +365,8 @@ export function analyseElement(
     }
     const scope: Scope = { el, index, resolver, collected, deferProbes: options.deferProbes === true, own: ownTokens(el, spec), prop, spec };
     const finding = isColor
-      ? analyseColor(prop, computedValue, spec, scope, options)
-      : analyseLength(prop, computedValue, spec, scope, options);
+      ? analyseColor(prop, computedValue, spec, text, scope, options)
+      : analyseLength(prop, computedValue, spec, text, scope, options);
     if (finding) findings.push(finding);
   }
 
@@ -313,7 +393,7 @@ export function analyseElement(
 
   return {
     tag: describe(el),
-    source: el.getAttribute('data-xray-src'),
+    source: native(el, 'getAttribute').call(el, 'data-xray-src'),
     signature: index?.signature ?? '',
     findings: grouped,
     counts,
@@ -324,25 +404,54 @@ export function analyseElement(
 /** Properties whose computed length can differ from the winning declaration's own. */
 const LAID_OUT = /^(?:width|height|top|right|bottom|left|border-.*-width|margin-.*)$/;
 
+/** A value that is one `var()` and nothing else. */
+const ONE_VAR = /^var\(\s*(--[^\s,)]+)\s*(?:,[^]*)?\)$/;
+
 /**
  * Does what the browser computed rule out this declaration having won?
  *
- * Asked only of rules that may not apply at all, because the answer is only trustworthy in
- * one direction: a mismatch says the rule lost, and a match says nothing.
+ * Asked of every winner, because there is always something the model of the cascade does
+ * not know about: a sheet it may not read, a rule whose condition it cannot evaluate.
+ * The answer is only trustworthy in one direction. A mismatch says the declaration lost,
+ * and a match says nothing.
  */
-function isRefuted(el: Element, prop: string, value: string, computedValue: string): boolean {
+function isRefuted(el: Element, prop: string, spec: SpecifiedValue, computed: CSSStyleDeclaration, computedValue: string): boolean {
+  let { value } = spec;
   if (value.includes('var(')) {
-    // Whether a token exists is only a finding if the declaration using it is in force.
-    const { defaulted, dropped } = resolveRefs(el, value);
-    return defaulted.length + dropped.length > 0;
+    if (spec.conditional || spec.scoped) {
+      // Whether a token exists is only a finding if the declaration using it is in force.
+      const { defaulted, dropped } = resolveRefs(el, value);
+      if (defaulted.length + dropped.length > 0) return true;
+    }
+    // The token's own text, which costs a read where resolving it would cost a probe. It
+    // settles every colour, and every length written in units that mean the same anywhere.
+    const token = ONE_VAR.exec(value)?.[1];
+    value = token ? computed.getPropertyValue(token).trim() : '';
   }
+  if (!value || !disagrees(prop, value, computed, computedValue)) return false;
+  // On its way from one value to another, or held somewhere by an animation, a property has
+  // a value no declaration gave it.
+  return !native(el, 'getAnimations').call(el).some((animation) => {
+    if (animation instanceof CSSTransition) return animation.transitionProperty === prop;
+    const frames = (animation.effect as KeyframeEffect | null)?.getKeyframes?.() ?? [];
+    const name = prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+    return frames.some((frame) => name in frame);
+  });
+}
+
+function disagrees(prop: string, value: string, computed: CSSStyleDeclaration, computedValue: string): boolean {
   if (IS_COLOR_PROP.has(prop)) {
     const authored = parseColor(value);
-    const actual = parseColor(computedValue);
+    const actual = authored && parseColor(computedValue);
     return !!authored && !!actual && colorDistance(authored, actual) > 0.01;
   }
-  if (LAID_OUT.test(prop) || !/^-?[\d.]+px$/.test(value) || !computedValue.endsWith('px')) return false;
-  return Math.abs(parseFloat(value) - parseFloat(computedValue)) > 0.01;
+  if (LAID_OUT.test(prop) || !computedValue.endsWith('px')) return false;
+  const [, number, unit] = /^([-+]?[\d.]+)(px|rem|em)$/.exec(value) ?? [];
+  // An `em` in `font-size` is the parent's, which there is no need to go and find.
+  if (!number || (unit === 'em' && prop === 'font-size')) return false;
+  const scale = unit === 'px' ? 1 : parseFloat((unit === 'em' ? computed : getComputedStyle(document.documentElement)).fontSize);
+  // Layout works in 64ths of a pixel, and what it hands back has been rounded to one.
+  return Math.abs(parseFloat(number) * scale - parseFloat(computedValue)) > 0.02;
 }
 
 /** The tokens in `refs` that are not in scope at `el`. */
@@ -438,13 +547,13 @@ function groupSides(findings: Finding[]): Finding[] {
 const rank = (s: Severity) => (s === 'high' ? 3 : s === 'medium' ? 2 : s === 'low' ? 1 : 0);
 
 function describe(el: Element): string {
-  const id = el.id && typeof el.id === 'string' ? `#${el.id}` : '';
-  const cls = [...el.classList]
+  const id = native(el, 'id') && `#${native(el, 'id')}`;
+  const cls = [...native(el, 'classList')]
     .filter((c) => !c.startsWith('xray-'))
     .slice(0, 3)
     .map((c) => `.${c}`)
     .join('');
-  return `${el.tagName.toLowerCase()}${id}${cls}`;
+  return `${native(el, 'tagName').toLowerCase()}${id}${cls}`;
 }
 
 function tokenizedFinding(
@@ -512,8 +621,10 @@ function literals(collected: Collected) {
   const seen = new Set<string>();
   const out: { prop: string; px: number | null; lab: Lab | null }[] = [];
   for (const rule of collected.rules) {
-    for (const { prop, value } of rule.declarations) {
+    for (const { prop: written, value } of rule.declarations) {
       if (out.length >= MAX_LITERALS) break;
+      if (written.startsWith('--')) continue;
+      const prop = usuallyPhysical(written);
       const key = `${prop}:${value}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -556,7 +667,7 @@ function colorMatches(
   lab: Lab,
   index: TokenIndex,
   own: ReadonlySet<string> = NONE,
-): { ranked: Ranked[]; nearest: { name: string; value: string; delta: number } | null } {
+): { ranked: Ranked[]; nearest: { name: string; value: string; delta: number; meant: boolean } | null } {
   let closest = Infinity;
   let tied: string[] = [];
   const matches: string[] = [];
@@ -570,8 +681,9 @@ function colorMatches(
     } else if (delta === closest) tied.push(candidate.name);
   }
   if (matches.length || !tied.length) return { ranked: rankScored(prop, matches), nearest: null };
-  const name = rankScored(prop, tied)[0]!.name;
-  return { ranked: [], nearest: { name, value: index.tokens.get(name)?.value ?? '', delta: closest } };
+  const near = rankScored(prop, tied);
+  const { name } = near[0]!;
+  return { ranked: [], nearest: { name, value: index.tokens.get(name)?.value ?? '', delta: closest, meant: isPlausible(near) } };
 }
 
 /**
@@ -627,7 +739,7 @@ function variantBreakdown(
           // A token the theme never declares for this variant is not evidence of
           // breakage — say "not set" rather than counting it as a wrong value.
           unset: value === '',
-          wrong: value !== '' && value !== literal && !sameValue(rendered?.get(variant.raw)?.get(prop), value),
+          wrong: value !== '' && !sameValue(literal, value) && !sameValue(rendered?.get(variant.raw)?.get(prop), value),
           active: variant.raw === active?.raw,
         };
       });
@@ -652,15 +764,19 @@ function analyseLength(
   prop: string,
   computedValue: string,
   spec: SpecifiedValue,
+  text: string,
   scope: Scope,
   options: AnalyseOptions,
 ): Finding | null {
-  const { index, own } = scope;
-  const literal = spec.value.trim();
+  const { el, index, resolver, own } = scope;
+  const literal = text.trim();
   if (!SINGLE_LENGTH.test(literal)) return null; // calc(), percentages, multi-value: out of scope
 
   // Prefer the browser's own resolution so rem/em land in the same space as tokens.
-  let px = literal.endsWith('px') ? parseFloat(literal) : parseFloat(computedValue);
+  // Not what layout made of it: `width: 20rem` squeezed to 240px is still 320px written down.
+  let px = literal.endsWith('px')
+    ? parseFloat(literal)
+    : ((LAID_OUT.test(prop) ? resolver.lengthAt(el, literal) : undefined) ?? parseFloat(computedValue));
   if (!Number.isFinite(px)) px = parseFloat(literal);
   if (!Number.isFinite(px) || px === 0) return null;
 
@@ -739,7 +855,9 @@ function analyseLength(
   // Held to the same standard as an exact match: small lengths are all within a pixel of
   // each other, so without it `letter-spacing: 0.2em` was "almost certainly meant to be"
   // whichever border radius happened to be about 3px.
-  if (nearest && meant && nearest.delta <= options.lengthTolerance) {
+  //
+  // And a pixel is not "a hair" beside a token that is itself a fraction of one.
+  if (nearest && meant && nearest.delta <= Math.min(options.lengthTolerance, Math.abs(parseFloat(nearest.value)) / 2)) {
     return {
       prop,
       computed: computedValue,
@@ -770,15 +888,16 @@ function analyseColor(
   prop: string,
   computedValue: string,
   spec: SpecifiedValue,
+  text: string,
   scope: Scope,
   options: AnalyseOptions,
 ): Finding | null {
   const { index } = scope;
   // `light-dark()`, `currentcolor` and the system colours already follow something. The
   // value they happen to have now is not one the author hardcoded.
-  if (SCHEME_DEPENDENT.test(spec.value) || /currentcolor/i.test(spec.value)) return null;
+  if (SCHEME_DEPENDENT.test(text) || /currentcolor/i.test(text)) return null;
 
-  const lab = parseColor(spec.value) ?? parseColor(computedValue);
+  const lab = parseColor(text) ?? parseColor(computedValue);
   if (!lab || lab.alpha === 0) return null;
 
   const { ranked: candidates, nearest } = colorMatches(prop, lab, index, scope.own);
@@ -794,7 +913,7 @@ function analyseColor(
       tokens: candidates.slice(0, 3).map((c) => c.name),
       nearest: null,
       variants: null,
-      message: `${spec.value} is exactly ${candidates[0]!.name}, though no token here is named for this property.`,
+      message: `${text} is exactly ${candidates[0]!.name}, though no token here is named for this property.`,
     };
   }
 
@@ -812,7 +931,7 @@ function analyseColor(
         nearest: null,
         variants,
         message:
-          `${spec.value} is ${exact[0]} at ${correctIn} only. ` +
+          `${text} is ${exact[0]} at ${correctIn} only. ` +
           `That token changes with ${variants.axis}: hardcoding it breaks ${variants.wrongIn.join(', ')}.`,
       };
     }
@@ -825,11 +944,13 @@ function analyseColor(
       tokens: exact,
       nearest: null,
       variants: null,
-      message: `${spec.value} is exactly ${exact[0]}.`,
+      message: `${text} is exactly ${exact[0]}.`,
     };
   }
 
-  if (nearest && nearest.delta <= options.colorTolerance) {
+  // Held to the same standard as an exact match. Every page has a dozen near-whites, and
+  // being next to `--chart-grid-line` says nothing about what a background was meant to be.
+  if (nearest?.meant && nearest.delta <= options.colorTolerance) {
     return {
       prop,
       computed: computedValue,
@@ -837,9 +958,9 @@ function analyseColor(
       kind: 'off-scale',
       severity: 'medium',
       tokens: [],
-      nearest: { ...nearest, unit: 'ΔE' },
+      nearest: { name: nearest.name, value: nearest.value, delta: nearest.delta, unit: 'ΔE' },
       variants: null,
-      message: `${spec.value} is perceptually ${nearest.delta.toFixed(3)} from ${nearest.name} (${nearest.value}): near enough that nobody will see the difference, far enough to dodge every theme.`,
+      message: `${text} is perceptually ${nearest.delta.toFixed(3)} from ${nearest.name} (${nearest.value}): near enough that nobody will see the difference, far enough to dodge every theme.`,
     };
   }
 
@@ -850,8 +971,8 @@ function analyseColor(
     kind: 'untokenized',
     severity: 'low',
     tokens: [],
-    nearest: nearest ? { ...nearest, unit: 'ΔE' } : null,
+    nearest: nearest && { name: nearest.name, value: nearest.value, delta: nearest.delta, unit: 'ΔE' },
     variants: null,
-    message: `${spec.value} matches no colour token${nearest ? `; nearest is ${nearest.name} at ΔE ${nearest.delta.toFixed(3)}` : ''}.`,
+    message: `${text} matches no colour token${nearest ? `; nearest is ${nearest.name} at ΔE ${nearest.delta.toFixed(3)}` : ''}.`,
   };
 }

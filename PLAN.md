@@ -70,11 +70,11 @@ Status: pending, running, review, done, blocked.
 | T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | done |
 | T7 | Docs for 0.5.0: README, contributing notes, site docs, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**`, `site/content/**`, `src/index.ts`, `src/next/**`, `src/cli/**` (strings only) | T1 to T6 | done |
 | T12 | Polish found in review: token names, tooling hosts on hover, phone toolbar | `src/client/affinity.ts`, `src/client/index.ts`, `src/client/ui/**`, their tests | T5, T6 | done |
-| T13 | Fixes before release, found by T7 and T12 | `src/cli/**`, engine tie-break, `release.yml`, site code blocks and sample data | T7, T12 | running |
-| T14 | Engine fixes from the review (three workers: variant swap, axis discovery, cascade and values) | `src/client/{tokens,cssom,analyse,color,affinity,scheme,record}.ts`, their tests | review | running |
-| T15 | Overlay and integration fixes from the review (three workers: integrations, overlay host, overlay events) | `src/index.ts`, `src/plugin/**`, `src/next/**`, `src/client/{index,overlay,placement}.ts`, `src/client/ui/**`, their tests | review | running |
-| T16 | CLI, packaging and site fixes from the review (two workers) | `src/cli/**`, `src/shared/recording.ts`, `package.json`, `playground/package.json`, `site/src/**` | review | running |
-| T17 | Final docs and changeset pass after the fix round | `README.md`, `site/content/**`, `.changeset/**` | T14, T15, T16 | pending |
+| T13 | Fixes before release, found by T7 and T12 | `src/cli/**`, engine tie-break, `release.yml`, site code blocks and sample data | T7, T12 | done |
+| T14 | Engine fixes from the review (three workers: variant swap, axis discovery, cascade and values) | `src/client/{tokens,cssom,analyse,color,affinity,scheme,record}.ts`, their tests | review | merged; one follow-up running (scroll restore on pages with size containers) |
+| T15 | Overlay and integration fixes from the review (three workers: integrations, overlay host, overlay events) | `src/index.ts`, `src/plugin/**`, `src/next/**`, `src/client/{index,overlay,placement}.ts`, `src/client/ui/**`, their tests | review | merged; one follow-up running (a flaky test and a repeated announcement) |
+| T16 | CLI, packaging and site fixes from the review (two workers) | `src/cli/**`, `src/shared/recording.ts`, `package.json`, `playground/package.json`, `site/src/**` | review | done, plus one worker on the Next 15.0 to 15.2 config key |
+| T17 | Final docs and changeset pass after the fix round | `README.md`, `site/content/**`, `.changeset/**` | T14, T15, T16 | running |
 | T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | running |
 | T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
 | T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
@@ -312,6 +312,13 @@ size, sweep speed, the Salt sample) are re-measured.
 | 25 Dec | Review by three independent reviewers, by area, run while the last fixes were in flight. | 13,000 changed lines is too much for one reviewer to cover with reproductions. It paid off: six blockers, two of them regressions from this job. |
 | 25 Dec | A value the page sets by its own rule for the other variant is never locked, even when it differs from the token. Supersedes the stricter reading from earlier today. | `bg-white dark:bg-zinc-900` is an author handling dark with a colour of their choosing. xray cannot know it is wrong, so it must not say so at high severity. It is drift, and the message says what the page sets there. |
 | 25 Dec | Fix the review's pre-existing defects too, not only the regressions. | Several make the product silently do nothing on headline setups (Next 16 Turbopack with `oklch()` tokens, `html.dark` themes, a Vite `base`), and one blanks React Three Fiber apps. Shipping 0.5.0 as production grade with those known would not meet the definition of done. |
+| 25 Dec | The overlay's host hangs off `<html>` and draws in the top layer; while a modal, popover or fullscreen element is open it moves inside it. | A host on `<body>` is moved by the page's transforms, lost when the page replaces `<body>`, and inert under a modal. The cost, documented: inside a dialog the host is its last child. |
+| 25 Dec | xray ignores events the page makes itself (`isTrusted` false) and blocks real ones from `window` capture. `__xray.pin(el)` becomes public API. | A scripted `button.click()` must still work while xray is open. The site's demo used synthetic clicks to pin, so it needed a real method. |
+| 25 Dec | An HTTP status of 400 or above exits 2, with `--allow-http-errors` to opt out. | A 500 page that passes CI with a list of fixed findings is the worst kind of green. This changes behaviour for anyone sweeping an error page on purpose, so the changeset says so. |
+| 25 Dec | A sweep cut short exits 0 with a warning when nothing new was seen, and refuses to write a baseline. | Failing would break existing CI on every page over the cap; staying silent reported false fixes. |
+| 25 Dec | Vite 8 joins the peer range, and the playground runs on it while the root stays on 7. | The first command in the README failed in a new Vite app. Two majors are now exercised by the guard and the tests. |
+| 25 Dec | Where seeing another variant could move a scrolled page (size containers), xray restores the scroll position in the same task rather than holding back. Holding back stays only where a restore cannot be exact. | Measured: holding back turned locked findings into low drift on scrolled pages with an `html.dark` theme and a container query, which is an ordinary setup. One scroll event at an unchanged position is the lesser cost. |
+| 25 Dec | Source maps are not shipped. | They pointed at `src/`, which is not in the tarball. The client is unminified, so traces stay readable. |
 
 ## Outstanding
 

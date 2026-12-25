@@ -1,7 +1,7 @@
 # xray: production readiness plan
 
 Conductor plan for taking xray from a working 0.4.2 to a production grade 0.5.0.
-Kept current as work lands. Last updated: 25 Dec 2026.
+Finished 25 Dec 2026: 0.5.0 is on npm and the site runs on it.
 
 ## Goal
 
@@ -77,9 +77,9 @@ Status: pending, running, review, done, blocked.
 | T17 | Final docs and changeset pass after the fix round | `README.md`, `site/content/**`, `.changeset/**` | T14, T15, T16 | done |
 | T18 | Fixes from the confirmation review of the fix round (E4: component variants read by a child are not a theme, library hooks are not missing tokens; E5: exact matches with neutrally named tokens, Tailwind v3 channel tokens, rounded values; overlay: theme chips on a page in its light state, phone toolbar against the visible viewport, totals never claim a clean page from a partial scan) | `src/client/**`, tests | T14 to T17 | The reviewer's reproductions give the right verdicts in both directions; guard holds; site has zero findings outside specimens; full suite green | done |
 | T19 | Fixes from the reviewer's second pass: deliberate dark sections (an always-dark footer or code block) are not locked in either theme; `data-xray-ignore` and an `ignore` option for values that are deliberate; the toolbar settles on the site's home page; docs follow; the reviewer says release | `src/client/{analyse,affinity}.ts` (E5); options, `record.ts`, CLI, one panel line (E4); `src/client/overlay.ts`, `ui/*`, `site/src` (U3); docs (T17) | T18 | done |
-| T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | pull request #30; three review passes done, merge on green CI |
-| T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
-| T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
+| T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | done: pull request #30 merged after three review passes; #31 fixed a test that stopped the release job; release pull request #32 merged; 0.5.0 published 25 Dec 2026 |
+| T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | done: the release job bumped the site to ^0.5.0 and Vercel deployed it to production |
+| T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | done, with one limit: see Outstanding |
 
 ### T1 Overlay v2
 
@@ -338,6 +338,7 @@ size, sweep speed, the Salt sample) are re-measured.
 | 25 Dec | The surface rule applies only to opaque surfaces. White text on a picture stays drift. | The reviewer's third look: dark text on a see-through tint was locked in 0.4.2 and had become low, with a message that was false. A hero image with white text is deliberate far more often than not, and xray cannot see the picture. |
 | 25 Dec | Fix the escaped `#` class miss before release although 0.4.2 has it too. | `bg-[#ffffff]` is probably the commonest way a Tailwind app hardcodes a colour, and the panel said "Nothing to fix". Upgrading users will see new findings; the changeset says so. |
 | 25 Dec | Release after the third review pass without a fourth. | The reviewer's verdict was: fix the escaped class and the tint, rerun the counts, then release. I reran their pages and my own on the final build; counts hold and both fixes are covered by tests. |
+| 25 Dec | Fix the tarball test in its own pull request (#31) instead of pinning npm in the release job. | The release job installs the newest npm for trusted publishing, now npm 12, which prints `npm pack --json` as an object where npm 10 and 11 print a list. The test from #30 read the list form, so the job failed before publishing. Reading both shapes keeps the job on the newest npm, which publishing needs. |
 
 ## Outstanding
 
@@ -361,3 +362,8 @@ size, sweep speed, the Salt sample) are re-measured.
 - Readability is only checked between a hardcoded colour that is a token somewhere and a token. A light SVG `fill` that vanishes on a light page is low, a box in a colour that is no token with token text on it is not judged, and placeholders are not looked at.
 - The surface rule does not consider `filter` or `mask`.
 - The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.
+- Production was checked from outside a browser. This session's network cannot reach xray-styles.vercel.app, so the live home page was read through Vercel, and the site was rebuilt here from `main` with the published 0.5.0 and run through the same checks as before. Nobody has clicked through the live site.
+- CI and the release job run different npm versions (the one with Node 22, and the newest). A test that shells out to npm can pass in one and fail in the other, as #31 showed.
+- The first `inspect()` after a refresh takes about 60 ms on the bench page, up from 30 to 46 ms two rounds before release. Not looked into.
+- `PanelView.tsx` in the docs draws the panel by hand and does not show the match or wrong labels. `site/src/data/report.json` is from an earlier build.
+- The workers ran on Opus, because Opus 5.5 was not available to this session. Some bench figures are the workers' own measurements.

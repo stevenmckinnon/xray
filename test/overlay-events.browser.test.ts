@@ -664,7 +664,7 @@ describe.skipIf(!chromium)('the page and xray sharing input, in a real browser',
         [data-density='high'] { --space-1: 4px; --space-2: 8px; --space-3: 12px; }
         [data-density='medium'] { --space-1: 8px; --space-2: 16px; --space-3: 24px; }
         :root { --also: 8px; --too: 8px; }
-        .bad { padding: 8px; margin: 0; color: rgb(120, 40, 160); background-color: var(--bg); }
+        .bad { padding: 8px; margin: 0; color: rgb(10, 10, 10); background-color: var(--bg); }
       </style><section class="dark" data-density="medium"><p class="bad" data-xray-src="src/components/ui/Card.tsx:12:5">bad</p><p class="bad" data-xray-src="src/A.tsx:1:1">bad</p></section>`;
 
     it.each([[320, 568], [390, 844], [768, 1024]])('are at least 44px both ways on a %i by %i screen', async (width, height) => {
@@ -693,5 +693,30 @@ describe.skipIf(!chromium)('the page and xray sharing input, in a real browser',
       await page.locator('.entry').first().tap();
       expect(await small()).toEqual([]); // with the way back to the list, where that is offered
     }, 20_000);
+
+    /** `count` hardcoded values that are each a token of the theme, on a page that shows `theme`. */
+    const locked = (count: number, theme: string) => {
+      const props = ['color', 'background-color', 'border-top-color', 'outline-color', 'text-decoration-color'].slice(0, count);
+      const names = ['--foreground', '--background', '--border', '--outline', '--primary'];
+      const tokens = (l: number) => names.map((name, i) => `${name}: 210 90% ${l + i * 7}%;`).join(' ');
+      return `<style>:root { ${tokens(15)} --surface: 210 90% 22%; } .dark { ${tokens(60)} --surface: 210 90% 67%; }
+        .bad { margin: 0; border-top-style: solid; ${props.map((prop, i) => `${prop}: hsl(210 90% ${15 + i * 7}%);`).join(' ')} }
+        ${names.map((name, i) => `.u${i} { color: hsl(var(${name})); }`).join(' ')} .us { color: hsl(var(--surface)); }
+      </style><section class="${theme}"><p class="bad" data-xray-src="src/A.tsx:1:1">bad</p></section>`;
+    };
+    it.each([1, 2, 5].flatMap((count) => [['', count], ['dark', count]] as [string, number][]))(
+      'are at least 44px both ways, seen from "%s", with %i locked findings',
+      async (theme, count) => {
+        await open(locked(count, theme), PHONE);
+        await page.locator('.bad').tap();
+        expect(await page.locator('.finding[data-severity="high"]').count()).toBe(count);
+        expect(await page.locator('.finding[data-severity="high"] .variants').count()).toBe(count);
+        expect(await page.locator('.token .copy').first().getAttribute('aria-label')).toMatch(/^Copy hsl\(var\(/);
+        expect(await small()).toEqual([]);
+        for (const more of await page.locator('.more[aria-expanded="false"]').all()) await more.tap();
+        expect(await small()).toEqual([]);
+      },
+      20_000,
+    );
   });
 });

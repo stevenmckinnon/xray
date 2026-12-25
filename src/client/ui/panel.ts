@@ -137,11 +137,18 @@ function header(view: PanelView, actions: PanelActions): HTMLElement {
   );
 }
 
+/** Whether an axis has a name of its own, and is not only called after its variants: `dark`, or `dark|sepia`. */
+const isNamed = ({ name, variants }: AxisView): boolean =>
+  !name.split('|').every((part) => variants.some((v) => v.label === part || v.raw === `.${part}`));
+
+const listed = (words: string[]) => [words.slice(0, -1).join(', '), words.at(-1)].filter(Boolean).join(' and ');
+
 function renderAxis(axis: AxisView, actions: PanelActions): HTMLElement {
+  const named = isNamed(axis);
   return h(
     'div',
-    { class: 'axis', role: 'group', 'aria-label': `Switch ${axis.name}` },
-    h('span', { class: 'label' }, axis.name),
+    { class: 'axis', role: 'group', 'aria-label': `Switch ${named ? axis.name : `between ${listed(axis.variants.map((v) => v.label))}`}` },
+    named && h('span', { class: 'label' }, axis.name),
     ...axis.variants.map((v) =>
       button(
         { key: `axis:${axis.name}:${v.raw}`, class: 'chip', 'aria-pressed': String(v.active) },
@@ -202,7 +209,7 @@ function renderFinding(f: Finding, view: PanelView, actions: PanelActions): HTML
         ),
       ),
     ...(count ? disclosure(`others:${id}`, 'more', summary, otherList, view, actions) : []),
-    f.variants && renderVariants(f.variants),
+    f.variants && renderVariants(f.variants, f.computed),
     origin && h('div', { class: 'where' }, origin),
   );
 }
@@ -236,19 +243,29 @@ function candidate(name: string, code: string, id: string, actions: PanelActions
   );
 }
 
-function renderVariants(variants: NonNullable<Finding['variants']>): HTMLElement {
+/**
+ * What the token is in each variant, and whether the hardcoded value is right there.
+ *
+ * The one in force can be either, so being current and being wrong are marked apart, and
+ * in words, because red on its own says neither to everybody. One that is not wrong only
+ * because the page has a rule of its own for it is no match, and gets no mark.
+ */
+function renderVariants(variants: NonNullable<Finding['variants']>, computed: string): HTMLElement {
   const colours = variants.values.some((v) => isColour(v.value));
   return h(
     'dl',
     { class: colours ? 'variants colours' : 'variants', 'aria-label': `Token value by ${variants.axis}` },
-    ...variants.values.map((v) =>
-      h(
+    ...variants.values.map((v) => {
+      const verdict = v.wrong ? 'wrong' : !v.unset && v.value === computed && 'match';
+      const mark = verdict && h('span', { class: 'verdict' }, ` ${verdict}`);
+      return h(
         'div',
-        { class: [v.active && 'active', v.wrong && 'wrong', v.unset && 'unset'].filter(Boolean).join(' ') },
-        h('dt', {}, v.label),
-        h('dd', {}, isColour(v.value) && swatchOf(v.value), v.unset ? 'not set' : roundColors(v.value)),
-      ),
-    ),
+        { class: [v.active && 'active', verdict, v.unset && 'unset'].filter(Boolean).join(' ') },
+        // Beside whichever of the two is short: a density's value, and a theme's name.
+        h('dt', v.active ? { 'aria-current': 'true' } : {}, h('span', {}, v.label), colours && mark),
+        h('dd', {}, h('span', {}, isColour(v.value) && swatchOf(v.value), v.unset ? 'not set' : roundColors(v.value)), !colours && mark),
+      );
+    }),
   );
 }
 

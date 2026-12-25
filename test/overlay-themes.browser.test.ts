@@ -183,4 +183,58 @@ describe.skipIf(!chromium)('switching a theme that nothing on the page carries y
     await page.evaluate(() => window.__xray!.stop());
     expect(await page.evaluate(() => document.documentElement.className)).toBe('modal-open');
   });
+
+  describe('what a row is called', () => {
+    /** What each row shows before its chips, if anything, and what it is to a screen reader. */
+    const rows = () =>
+      page.evaluate(() =>
+        [...document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelectorAll('.axis')].map((axis) => [
+          axis.querySelector('.label')?.textContent ?? null,
+          axis.getAttribute('aria-label'),
+        ] as [string | null, string]),
+      );
+
+    it.each<[string, string, [string | null, string][], string?]>([
+      ['a class', `:root ${LIGHT} .dark ${DARK}`, [[null, 'Switch between base and dark']]],
+      ['a class with a longer name than its chip', `.theme ${LIGHT} .theme-dark ${DARK}`, [[null, 'Switch between base and dark']], ' class="theme theme-dark"'],
+      ['classes with nothing in common', `:root ${LIGHT} .dark ${DARK} .sepia ${DARK.replace('17, 17', '27, 17')}`, [[null, 'Switch between base, dark and sepia']]],
+      ['classes that share a stem', `.density-high ${TIGHT} .density-low ${ROOMY}`, [['density', 'Switch density']], ' class="density-low"'],
+      ['an attribute with one value', `:root ${LIGHT} [data-theme=dark] ${DARK}`, [[null, 'Switch between base and dark']]],
+      ['an attribute with two', `[data-theme=light] ${LIGHT} [data-theme=dark] ${DARK}`, [['theme', 'Switch theme']], ' data-theme="light"'],
+      ["Bootstrap's", `:root, [data-bs-theme=light] ${LIGHT} [data-bs-theme=dark] ${DARK}`, [['bs-theme', 'Switch bs-theme']]],
+      ['two of them', `:root ${LIGHT} .dark ${DARK} [data-density=roomy] ${ROOMY} [data-density=tight] ${TIGHT}`, [[null, 'Switch between base and dark'], ['density', 'Switch density']], ' data-density="tight"'],
+      ['two classes', `:root ${LIGHT} .dark ${DARK} :root ${ROOMY} .compact ${TIGHT}`, [[null, 'Switch between base and dark'], [null, 'Switch between base and compact']]],
+    ])('%s', async (_, css, expected, html) => {
+      await open(page$(css, undefined, html));
+      expect((await rows()).sort()).toEqual([...expected].sort());
+    });
+
+    it('a configured one goes by its name', async () => {
+      page = await openPage(browser, page$(`:root ${LIGHT} .dark ${DARK}`));
+      await page.evaluate(() => {
+        window.__xray!.stop();
+        window.__xrayClient.start({ hotkeys: [], axes: [[':root', '.dark']] });
+        window.__xray!.start();
+      });
+      await pin('#x');
+      expect(await rows()).toEqual([['axis1', 'Switch axis1']]);
+    });
+  });
+
+  it('marks which variant is in force and which are wrong, separately and in words', async () => {
+    await open(page$(`:root ${LIGHT} .dark ${DARK} [data-density=high] ${TIGHT} [data-density=low] ${ROOMY} #x { background: ${WHITE}; gap: 8px; }`, undefined, ' data-density="low"'));
+    const tiles = (prop: string) =>
+      page.locator('.finding', { has: page.locator('.prop', { hasText: prop }) }).locator('.variants > div').evaluateAll((all) =>
+        all.map((tile) => {
+          const { color } = getComputedStyle(tile.querySelector('.verdict')!);
+          return [tile.querySelector('dt span')!.textContent, tile.querySelector('.verdict')!.textContent!.trim(), !!tile.querySelector('[aria-current]'), color];
+        }),
+      );
+    const [red, green] = ['rgb(252, 165, 165)', 'rgb(134, 239, 172)'];
+    expect(await tiles('background-color')).toEqual([['base', 'match', true, green], ['dark', 'wrong', false, red]]);
+    await press('dark', (await chips()).findIndex((row) => row.includes('dark')));
+    await page.locator('.variants [aria-current]', { hasText: 'dark' }).waitFor();
+    expect(await tiles('background-color')).toEqual([['base', 'match', false, green], ['dark', 'wrong', true, red]]);
+    expect(await tiles('gap')).toEqual([['high', 'wrong', false, red], ['low', 'match', true, green]]);
+  });
 });

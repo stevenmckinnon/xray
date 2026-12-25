@@ -164,7 +164,8 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
           expect(panel.y).toBeGreaterThanOrEqual(0);
         }
       }
-    }, 20_000);
+      // Twenty presses, each a few frames and a dozen round trips to the browser.
+    }, 60_000);
   });
 
   describe('panel', () => {

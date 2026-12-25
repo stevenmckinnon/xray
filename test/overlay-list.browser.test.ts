@@ -626,15 +626,19 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
     it('looks again at a page that changed under it, and calls it clean only once it has seen it whole', async () => {
       const clean = remade(60_000, '.hard { color: var(--fg); } p { margin: 0; }');
       await open({}, { start: false, html: clean });
-      await begin();
-      // Something changes in the course of every scan, however quick.
+      // Something changes in the course of every scan, however quick, the first one included.
       await page.evaluate(() => {
         const w = window as never as { tick(): void; busy: boolean };
         w.busy = true;
-        const root = document.querySelector('[data-xray="overlay"]')!.shadowRoot!;
-        const totals = root.querySelector('.totals')!;
-        new MutationObserver(() => w.busy && /%/.test(totals.textContent!) && w.tick()).observe(totals, { childList: true, subtree: true });
+        const added = new MutationObserver(() => {
+          const totals = document.querySelector('[data-xray="overlay"]')?.shadowRoot?.querySelector('.totals');
+          if (!totals) return;
+          added.disconnect();
+          new MutationObserver(() => w.busy && /%/.test(totals.textContent!) && w.tick()).observe(totals, { childList: true, subtree: true });
+        });
+        added.observe(document.documentElement, { childList: true, subtree: true });
       });
+      await begin();
       // As often as any page may ask for, and then it says that it does not know.
       // The longest it waits between two of them is two seconds.
       for (let before = -1, now = 0; before !== now; before = now, now = await started()) await page.waitForTimeout(2500);

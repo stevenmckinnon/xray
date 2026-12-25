@@ -221,6 +221,79 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
     });
   });
 
+  describe('a class that a variant is written with', () => {
+    const box = (name: string, style = '') => `<p>x</p><div class="${name}"><p id="t" style="${style}">x</p></div>`;
+    // Enough of a palette for a class with no wording to go by to be taken for a theme.
+    const palette = (a: string, b: string, c: string) => `--background: ${a}; --card: ${a}; --foreground: ${b}; --ring: ${b}; --border: ${c}; --muted: ${c};`;
+    const FIRST = palette('#fff', '#111', '#ccc');
+    const SECOND = palette('#111', '#eee', '#333');
+    const THIRD = palette('#123', '#def', '#456');
+    const WHITE = 'background-color: #fff';
+    /** Press a chip, and say what classes the page, the body and the container have then. */
+    const flip = (label: string) =>
+      page.evaluate((label) => {
+        const xray = window.__xray!;
+        xray.start();
+        xray.pin(document.querySelector('#t')!);
+        const root = document.querySelector('[data-xray="overlay"]')!.shadowRoot!;
+        [...root.querySelectorAll<HTMLElement>('.panel .chip')].find((c) => c.textContent === label)!.click();
+        return [document.documentElement.className, document.body.className, document.querySelector('#t')!.parentElement!.className];
+      }, label);
+
+    it.each<[string, string, string, Record<string, string[]>, string[] | null, string?]>([
+      ['a density of a card', `:root { ${FIRST} } .card.compact { ${SECOND} }`, box('card', WHITE), { compact: ['base', 'compact'] }, ['compact']],
+      ['the density written first', `:root { ${FIRST} } .compact.card { ${SECOND} }`, box('card', WHITE), { compact: ['base', 'compact'] }, ['compact']],
+      ['a theme of the app', `:root { ${FIRST} } .app.dark { ${SECOND} }`, box('app', WHITE), { dark: ['base', 'dark'] }, ['dark']],
+      ['a theme of the app, on what is inside it', `:root { ${FIRST} } .app.dark p { ${SECOND} }`, box('app', WHITE), { dark: ['base', 'dark'] }, ['dark']],
+      ['a theme on the body', `:root { ${FIRST} } body.app.dark { ${SECOND} }`, `<script>document.body.className = 'app'</script>${box('', WHITE)}`, { dark: ['base', 'dark'] }, ['dark']],
+      ['a theme with no wording to go by', `:root { ${FIRST} } .app.ocean { ${SECOND} color-scheme: dark }`, box('app', WHITE), { ocean: ['base', 'ocean'] }, ['ocean']],
+      ['an attribute', `:root { ${FIRST} } .app[data-look=dark] { ${SECOND} }`, box('app', WHITE), { dark: ['base', 'dark'] }, ['dark']],
+      ['two densities of a card', `:root { ${FIRST} } .card.compact { ${SECOND} } .card.cosy { ${THIRD} }`, box('card', WHITE), { 'compact|cosy': ['base', 'compact', 'cosy'] }, ['compact', 'cosy']],
+      ['a card with a dark of its own', `:root { ${FIRST} } .dark { ${SECOND} } .card.dark { ${THIRD} }`, box('card', WHITE), { dark: ['base', 'dark'] }, ['dark']],
+      ['a theme with a density of its own, all inside one container', `.lib { ${FIRST} } .lib.ocean { ${SECOND} } .lib.compact { ${THIRD} } .lib.ocean.compact { ${SECOND.replace('#111', '#222')} }`,
+        '<div class="lib"><p id="t">x</p></div>', { ocean: ['base', 'ocean'], compact: ['base', 'compact'] }, null],
+      ['two themes that each have a dark', `:root { ${FIRST} } .blue.dark { ${SECOND} } .blue.light { ${FIRST} } .red.dark { ${THIRD} } .red.light { ${palette('#fee', '#100', '#dcc')} }`,
+        box(''), { 'blue|red': ['base', 'blue', 'red'], 'dark|light': ['base', 'dark', 'light'] }, null, 'class="blue dark"'],
+    ])('is not a variant itself: %s', async (_, css, body, expected, wrongIn, attrs) => {
+      await open(css, body, attrs);
+      expect(await axes()).toEqual(expected);
+      if (wrongIn) expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', variants: { active: 'base', wrongIn } });
+    });
+
+    it('says nothing of what the variant cannot reach', async () => {
+      await open(`:root { ${FIRST} } .card.compact { ${SECOND} }`, `<div class="card">x</div><p id="t" style="${WHITE}">x</p>`);
+      expect(await find('background-color')).toMatchObject({ kind: 'literal', severity: 'low' });
+    });
+
+    it.each([
+      ['.card.compact', 'card', 'compact', ['', '', 'card compact']],
+      ['.app.dark', 'app', 'dark', ['', '', 'app dark']],
+    ])('stays on when the variant is chosen: %s', async (selector, name, label, expected) => {
+      await open(`:root { ${FIRST} } ${selector} { ${SECOND} }`, box(name));
+      expect(await flip(label)).toEqual(expected);
+      expect(await flip('base')).toEqual(['', '', name]);
+    });
+
+    it('stays on when the variant is there to begin with', async () => {
+      await open(`:root { ${FIRST} } .card.compact { ${SECOND} }`, box('card compact'));
+      expect(await flip('base')).toEqual(['', '', 'card']);
+      expect(await flip('compact')).toEqual(['', '', 'card compact']);
+    });
+  });
+
+  it("keeps a component's dark kind out of the theme's variants, as with Bootstrap's carousel", async () => {
+    const carousel = (bg: string) => `--bs-carousel-indicator-active-bg: ${bg}; --bs-carousel-caption-color: ${bg}; --bs-carousel-control-icon-filter: ${bg};`;
+    await open(
+      `:root, [data-bs-theme=light] { ${LIGHT} } [data-bs-theme=dark] { ${DARK} }
+       .carousel-dark { ${carousel('#000')} } :root, [data-bs-theme=light] { ${carousel('#fff')} } [data-bs-theme=dark] { ${carousel('#000')} }
+       .carousel-caption { color: var(--bs-carousel-caption-color) } ${CARD}`,
+      '<div class="carousel"><p class="carousel-caption" id="t" style="background-color: #fff">x</p></div>',
+    );
+    expect(await axes()).toEqual({ 'bs-theme': ['base', 'dark', 'light'] });
+    expect(await dismissed()).toEqual([expect.objectContaining({ name: 'carousel-dark', why: expect.stringContaining('`carousel` component') })]);
+    expect(await find('background-color')).toMatchObject({ variants: { axis: 'bs-theme', wrongIn: ['dark'] } });
+  });
+
   describe('a theme and a density that set some of the same tokens', () => {
     const dark = `.dark { ${DARK} }`;
     const compact = `.compact { --background: #fafafa; --foreground: #222; --border: #ddd; ${TIGHT} }`;

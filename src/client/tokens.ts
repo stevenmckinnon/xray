@@ -515,6 +515,19 @@ export function surveyAxes(
     return found.get(token) ?? [];
   };
 
+  let alone: Set<string> | null = null;
+  /** Whether a condition gives some token a value by itself, with nothing else asked for. */
+  const standsAlone = (raw: string): boolean => {
+    if (!alone) {
+      alone = new Set();
+      for (const rules of collected.declarationsByToken.values()) {
+        if (rules.length < 2) continue;
+        for (const { on } of rules.map(conditionsOf)) if (on.size === 1) alone.add([...on.keys()][0]!);
+      }
+    }
+    return alone.has(raw);
+  };
+
   for (const [token, rules] of collected.declarationsByToken) {
     if (rules.length < 2) continue;
 
@@ -533,10 +546,14 @@ export function surveyAxes(
     }
     const distinguishing = new Map<string, Variant>();
     let hasBase = false;
+    // So is the `.card` of `.card.compact`, beside a `:root` that has neither.
+    const beside = companionsIn(conditionSets, shared, standsAlone);
+    const context = new Set(shared);
+    for (const raw of beside) if (conditionSets.every(({ on }) => on.size === shared.size || on.has(raw))) context.add(raw);
     for (const { on, off } of conditionSets) {
       let distinguishingHere = 0;
       for (const [raw, variant] of on) {
-        if (shared.has(raw)) continue;
+        if (shared.has(raw) || beside.has(raw)) continue;
         distinguishing.set(raw, variant);
         distinguishingHere++;
       }
@@ -555,13 +572,13 @@ export function surveyAxes(
     let axis = byClassSet.get(key);
     if (axis) {
       axis.tokens.add(token);
-      for (const raw of axis.context) if (!shared.has(raw)) axis.context.delete(raw);
+      for (const raw of axis.context) if (!context.has(raw)) axis.context.delete(raw);
     } else {
       axis = {
         name: axisLabel(variants.filter((v) => v.kind !== 'base')),
         variants: shortenLabels(variants),
         tokens: new Set([token]),
-        context: shared,
+        context,
       };
       byClassSet.set(key, axis);
     }
@@ -612,8 +629,49 @@ export function surveyAxes(
 
 /** A set of conditions that disagree about some tokens, before anything has been made of it. */
 interface Candidate extends Axis {
-  /** Conditions every rule declaring the tokens has: `.btn` in `.btn[data-variant=danger]`. */
+  /** Conditions every rule for a variant has: `.btn` in `.btn[data-variant=danger]`. */
   context: Set<string>;
+}
+
+/**
+ * Conditions that are only there to say which element a variant goes on: the `.card` of
+ * `.card.compact`, where the page has no `.card` or `.compact` that sets the token alone.
+ *
+ * Taken for a variant, `.card` would be offered as an alternative to `.compact`, and choosing
+ * either would take off the other, which is no state that the stylesheet has a rule for.
+ */
+function companionsIn(sets: Conditions[], shared: Set<string>, elsewhere: (raw: string) => boolean): Set<string> {
+  const out = new Set<string>();
+  /** Whether a rule for this token asks for nothing else, apart from what they all ask for. */
+  const isOnly = (only: string) => sets.some(({ on }) => on.has(only) && [...on.keys()].every((raw) => raw === only || shared.has(raw)));
+  const standsAlone = (raw: string) => isOnly(raw) || elsewhere(raw);
+  // Once each: a theme can be hundreds of rules under one `.app.dark`.
+  const found = new Map<string, [Variant, Variant]>();
+  for (const { on, together } of sets) {
+    for (const [a, b] of together) {
+      if (!shared.has(a) && !shared.has(b) && on.has(a) && on.has(b)) found.set(`${a} ${b}`, [on.get(a)!, on.get(b)!]);
+    }
+  }
+  const pairs = [...found.values()];
+  /** `.blue.dark` and `.red.dark` make `.blue` one of a set, unless there is a `.dark` with neither. */
+  const varies = (a: Variant, b: Variant): boolean =>
+    pairs.some((pair) => pair.some((v) => v.raw === b.raw) && pair.every((v) => v.raw !== a.raw)) && !isOnly(b.raw);
+
+  for (const [first, second] of pairs) {
+    const worded = [first, second].filter(themeWording);
+    if (worded.length === 2) continue;
+    if (worded.length === 1) {
+      const other = worded[0] === first ? second : first;
+      if (!standsAlone(other.raw) && !varies(other, worded[0]!)) out.add(other.raw);
+    } else if (!standsAlone(first.raw) && !standsAlone(second.raw)) {
+      // Nothing in the names to go by, so by which has others like it, or else by the order
+      // they are written in.
+      const [a, b] = [varies(first, second), varies(second, first)];
+      if (a !== b) out.add((a ? second : first).raw);
+      else if (!a) out.add(first.raw);
+    }
+  }
+  return out;
 }
 
 /** Pairs of variants, by `raw`, that can be in force at once and so are not alternatives. */

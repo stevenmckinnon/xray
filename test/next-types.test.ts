@@ -6,7 +6,7 @@
  */
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -37,6 +37,10 @@ const errors = (fixture: string, { paths = {}, skipLibCheck = false }: ts.Compil
       })
   );
 };
+
+// Type checking holds the thread throughout. Without a gap between the three, a busy machine
+// takes over a minute to come back to Vitest, which then ends the run with an error of its own.
+beforeEach(() => new Promise<void>((done) => setTimeout(done, 20)));
 
 it('takes and returns Next’s own config types', { timeout: 60_000 }, () => {
   expect(errors('with-next.ts', { paths: { next: [at('../playground-next/node_modules/next')] }, skipLibCheck: true })).toEqual([]);

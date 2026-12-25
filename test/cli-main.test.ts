@@ -8,11 +8,15 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
 let scratch: string;
+
+// Each run is a new process, and one that loads Playwright is half a second of work with a
+// processor to itself. Sharing one with thirty others, it is many times that.
+vi.setConfig({ testTimeout: 60_000 });
 
 beforeAll(() => {
   scratch = mkdtempSync(join(tmpdir(), 'xray-cli-'));

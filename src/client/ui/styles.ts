@@ -164,14 +164,17 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 .others .copy[data-done='yes'] span:last-child { color: var(--token); }
 .others .copy[data-done='no'] span:last-child { color: var(--bad); }
 
-.variants { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 4px; margin: 8px 0 0; }
+.variants { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 4px; margin: 8px 0 0; }
 .variants.colours { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .variants div { padding: 4px 7px; border-radius: 5px; background: var(--raised); min-width: 0; }
+.variants dt, .variants dd { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; }
 .variants dt { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .variants dd { margin: 0; font: 12px/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; }
 .variants .active { box-shadow: inset 0 0 0 1px var(--accent); }
 .variants .active dt { color: var(--accent); }
-.variants .wrong dd { color: var(--bad); }
+.variants .verdict { font: 12px/1.5 var(--sans); }
+.variants .wrong .verdict { color: var(--bad); }
+.variants .match .verdict { color: var(--token); }
 .variants .unset dd { color: var(--muted); font-family: var(--sans); }
 .where { margin-top: 6px; color: var(--quiet); font: 12px/1.45 var(--mono); overflow-wrap: anywhere; }
 
@@ -291,7 +294,8 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
   .facts { margin-top: 0; min-height: 30px; }
   .src { margin: 0 -10px; }
   .more { margin-left: -10px; }
-  .token + .more { margin-top: 11px; }
+  /* Clear of the 11px that Copy hangs below its line, whatever comes next. */
+  .token + * { margin-top: 11px; }
   .settle { margin-left: 0; }
   .chip { text-align: center; }
   .copy { margin-block: -11px; margin-right: -10px; }

@@ -66,6 +66,23 @@ Failing: 1 new finding. Fix it, or re-record with --update-baseline.
 Findings that have gone are listed under `Fixed`. Findings that are now on more elements are
 listed under `Spread to more elements`. Neither fails the run.
 
+## Baseline or ignore
+
+Use the baseline for what you mean to fix one day. It lets old findings through and fails on
+new ones. Use [`data-xray-ignore` or the `ignore` option](/docs/reference#ignore) for what is
+right as it is. A baseline cannot say that, so the next QR code would fail the build again.
+
+When anything is ignored, the run says how much:
+
+```
+2 elements ignored (data-xray-ignore)
+```
+
+A finding that has gone from a file with something ignored in it is listed as "No longer
+counted, because ignored or fixed", and not under `Fixed`, because xray cannot tell which.
+After you ignore something that is in the baseline, run with `--update-baseline` to drop its old
+findings.
+
 ## Pages larger than the cap
 
 A sweep stops at `--max-elements`, which is 2000 by default. When a page has more, the run
@@ -195,7 +212,8 @@ stdout carries JSON and nothing else. With a baseline, it is the comparison:
 `failed` is true exactly when the exit code is `1`. `client` is
 [whose client did the sweep](#which-client-it-uses). `truncated` is true when the page is
 larger than `--max-elements`, and `removed` is then empty. `--full` adds the whole sweep as
-`recording`. Without a baseline, or with `--update-baseline`, stdout is the recording
+`recording`. When something is ignored, `ignored` says what, and `fixedOrIgnored` lists the
+findings that went with it. Without a baseline, or with `--update-baseline`, stdout is the recording
 itself, the same JSON that `--out` writes.
 
 ## Options
@@ -213,7 +231,7 @@ itself, the same JSON that `--out` writes.
 | `--allow-http-errors` | Sweep the page even if it answers with HTTP 400 or above |
 | `--full` | List every finding, and print the whole report as well as the comparison |
 | `--format <format>` | `text`, `json` or `github`. Default `text` |
-| `--debug` | Say which client did the sweep, and print the full underlying error when a run fails. `XRAY_DEBUG=1` does the same |
+| `--debug` | Say which client did the sweep, list the elements it ignored, and print the full underlying error when a run fails. `XRAY_DEBUG=1` does the same |
 | `-v`, `--version` | Print the version |
 | `-h`, `--help` | Print the options |
 

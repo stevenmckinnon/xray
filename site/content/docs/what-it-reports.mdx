@@ -11,7 +11,7 @@ another theme, another density or another mode. The verdicts are ordered by the 
 | **Locked** | high | The literal equals a token that _varies_ across a theme, mode or density axis. Right in one variant, wrong in the others it lists. |
 | **Missing token** | high, medium or low | A `var()` names a custom property that is not in scope at this element. High when the declaration is dropped, medium when a fallback value renders, low when it is [a setting a package leaves to you](#settings-a-package-leaves-to-you). |
 | **Off-scale** | medium | Close to a token named for this property, but not equal to it: within a pixel, or within ΔE 0.02 for a colour. For a token under 2px the limit is half its value. |
-| **Drift** | low | Equals a token, and xray cannot say it is wrong in any variant. It will not follow the token when the token changes. |
+| **Drift** | low | Equals a token, and nothing shows that it breaks. This includes a colour that is a token only outside your [base theme](#colours-are-judged-against-your-base-theme), such as a code block that is always dark. |
 | **Untokenised** | low | Matches no token named for this property. It may be what you meant. |
 | **Tokenised** | ok | The value comes from a token. |
 
@@ -35,21 +35,42 @@ A literal that happens to equal a *constant* token is untidy. A literal that equ
 a token which *varies* is a bug you cannot see, because you are looking at the one
 variant where it happens to be correct.
 
-It does not matter which variant the page is showing. A light colour left on a dark page is
-locked too, and the message says which token it is in light and what that token is here:
-"rgb(245, 245, 245) is --muted at base. This is dark, where --muted is rgb(38, 38, 38): the
-hardcoded value is wrong here."
+### Colours are judged against your base theme
 
-If the colour is also a different token in the variant you are viewing, xray cannot tell which
-one was meant. It reports drift and mentions the other token, unless the colour makes text
-impossible to read.
+Your base theme is the values your tokens have with no theme class or attribute, usually those
+in `:root`. A colour is locked when it equals a token there and that token changes in another
+theme. It gets the same verdict whichever theme you are looking at. A white card left on a dark
+page is locked too: "rgb(255, 255, 255) is --background at base. This is dark, where
+--background is rgb(10, 10, 10): the hardcoded value is wrong here."
 
-White, black, near-white and near-black text is held back in the same way, because it is right
-in every theme on some buttons. If it is a token only in another variant, the message says so.
-It is locked if it cannot be read, or if it is on a background hardcoded to the same theme.
+A colour that is a token only in another theme is drift. A code block that is always dark is
+written in the colours of the dark theme, and that is not a mistake. The message names the
+theme: "rgb(10, 10, 10) is --background at dark, not at base. If it should follow the theme,
+use the token."
+
+Text, borders and outlines on a hardcoded background are locked only when that background is,
+because the two stay together in every theme. A see-through colour, a gradient or a picture
+counts as a hardcoded background. If your own CSS changes the background with the theme, the
+text is judged by itself.
+
+A colour from another theme is still locked when it is seen with a token and leaves text that
+cannot be read. A box with `background: #262626` and text from `var(--foreground)` is unreadable in
+light: "At base the text on it is --foreground, rgb(10, 10, 10), and cannot be read."
+
+If every theme has a name, as with `[data-theme=light]` and `[data-theme=dark]`, there is no
+base theme. A colour that equals a token in one of them is then usually locked, whichever it is.
 
 This is for colours. A length that is a token only in another variant stays untokenised, and
 the message says where it matches.
+
+### Values that are locked on purpose
+
+A QR code has to stay white, and white is also your background token in the light theme, so
+xray reports it. Put `data-xray-ignore="QR code must stay white"` on the element, or name it in
+the [`ignore` option](/docs/reference#ignore), and it and everything inside it are no longer
+counted. You can still inspect it, and the panel says that it is ignored and why.
+
+### Values your own CSS changes
 
 If your own CSS sets the value for the other variant, xray calls it drift and never locked.
 You handled that variant on purpose, so nothing is broken there, even if the value you chose

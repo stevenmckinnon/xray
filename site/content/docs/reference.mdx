@@ -13,6 +13,7 @@ xray({
   colorTolerance: 0.02, // OKLab distance for the same
   axisMinTokens: 3, // tokens a selector must move to count as an axis
   // axes: [['[data-mode=light]', '[data-mode=dark]']], // see below
+  ignore: [], // CSS selectors for elements whose values are deliberate
 });
 ```
 
@@ -59,6 +60,32 @@ If your theme is in there, set `axisMinTokens: 2`.
 
 The `scheme` axis is not held to this. One token is enough.
 
+### ignore
+
+CSS selectors for elements to leave out, with everything inside them. Use it for values that are
+[locked on purpose](/docs/what-it-reports#values-that-are-locked-on-purpose).
+
+```ts
+xray({ ignore: ['.qr', '.document-preview'] });
+```
+
+Selectors are matched in the document and not inside shadow trees, though a match on a host
+covers its shadow tree. One that does not parse is named in a console warning and skipped.
+`xray record` uses this option only when the page [loads its own
+client](/docs/ci#which-client-it-uses).
+
+The `data-xray-ignore` attribute does the same from the markup, and always works in `xray
+record`. Its value, if it has one, is the reason:
+
+```html
+<div class="qr" data-xray-ignore="QR code must stay white">
+```
+
+- On a shadow host, or on anything around one, it covers the shadow tree.
+- xray reads it live. Add or remove it, then scan again to change the totals.
+- `data-xray-ignore="false"` ignores nothing.
+- Nothing of xray runs in a production build, so the attribute does nothing there.
+
 ## Console API
 
 `window.__xray` exists as soon as the client has loaded, whether the overlay is open or
@@ -95,7 +122,12 @@ const report = __xray.inspect(document.querySelector('.card'));
 report.counts; // findings at each severity: { high: 1, medium: 0, low: 1, ok: 1 }
 report.findings; // each with prop, kind, severity, tokens, message
 report.warnings; // what limits how far to trust it
+report.ignored; // null, or why the element is not counted
 ```
+
+`ignored` is `{ by, selector, reason, on }`. `by` is `'data-xray-ignore'` or `'ignore option'`.
+`on` names the element that is marked, which may be one that this element is inside. The
+findings are still in the report.
 
 A finding can also carry these, which are `null` when there is nothing to say:
 
@@ -146,6 +178,7 @@ abort it, or if `refresh()`, `stop()` or a change of theme overtakes the sweep.
 | `unreadableStylesheets` | Cross-origin sheets the browser would not let xray read |
 | `unmodelledScheme` | Sheets that change with the system colour scheme in a way xray cannot follow, and why |
 | `shadowRoots` | Shadow roots read so far. Zero until something inside one is inspected or swept |
+| `ignored` | What is [left out as deliberate](#ignore). `elements` is how many are marked, not counting what is inside them. `by` lists the attribute or selector, the reason, the source, an example and a count |
 
 ## Source links
 
@@ -186,10 +219,13 @@ reported against the line where you used the component.
 - Hardcoded percentages and `calc()` expressions are skipped.
 - A token whose value is `currentColor` is never offered as a match.
 - Tokens that hold bare colour channels are only recognised from the document's own readable stylesheets. One that is wrapped in `hsl()` only in a shadow root, a cross-origin stylesheet or a `style` attribute is not.
-- A theme with a name xray cannot recognise, on an element below `<body>`, has to be listed in [`axes`](#axes).
+- A theme with a name xray cannot recognise, on an element below `<body>`, has to be listed in [`axes`](#axes). If it is written with two such classes, as in `.ocean.app`, xray can take the wrong one for the theme. `axes` settles that too.
 - `.light` and `.dark` used as a component's modifiers, with token names that do not mention the component, can still look like a theme.
+- xray cannot tell a white card somebody forgot from a QR code that has to stay white. Both equal your background token, so both are locked. The same goes for a dark tooltip that happens to equal your primary colour. Mark the deliberate ones with [`data-xray-ignore`](#ignore).
+- A component hardcoded to dark values, in an app whose [base theme](/docs/what-it-reports#colours-are-judged-against-your-base-theme) is light, is drift and not locked, unless it leaves text that cannot be read.
+{/* SLOT: the scheme axis and the base theme. One bullet goes here once that work lands. */}
 - A length is not judged from the other variants. One that is a token only at another density is untokenised, and the message says where it matches.
-- Off-scale compares with the tokens of the variant the page is in, so its count can differ between themes.
+- Off-scale compares with the tokens of the variant the page is in, so its count can differ between themes. A colour that is only close to a token outside the base theme is not off-scale.
 - If a fixed token holds the same colour as one that changes, such as Tailwind 4's `--color-neutral-100` beside `--muted`, a hardcoded value is drift and the message names both.
 - A setting that a package leaves to you is only recognised with Vite in development, or from a jsDelivr, unpkg or cdnjs link. In a bundled stylesheet it is a missing token, at high.
 - Shorthands carrying a `var()`, such as `padding: 0 var(--x)`, cannot be split by the CSSOM, so they are reported against the shorthand and not a side.

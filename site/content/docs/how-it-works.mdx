@@ -48,6 +48,9 @@ a selector for a theme or density when one of these is true:
 - It sets `color-scheme` along with the tokens.
 - It resets most of the palette, or is around most of the page.
 
+In `.card.compact`, `compact` is the variant. `card` only says where it applies, and xray does
+not switch it.
+
 When xray cannot tell, it does not make an axis. `diagnose().dismissedAxes` lists what was left
 out and why. If your theme has a name xray cannot recognise, such as `.ocean` on a section,
 [name it in `axes`](/docs/reference#axes).

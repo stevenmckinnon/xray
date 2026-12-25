@@ -91,9 +91,17 @@ to the element. On a page in its default state `base` is selected, and choosing 
 its class or attribute on the element your CSS is written for, usually `<html>`. Exiting xray
 puts it back. See [flipping axes](/docs/how-it-works#flipping-axes).
 
-**The variant table** on a locked finding shows what the token is worth in each variant.
+A row of chips has a name only where the name adds something, such as `density`. A single
+`.dark` class reads as `base` and `dark`.
+
+**The variants** under a locked finding show what the token is in each one, and whether the
+hardcoded value is a match or wrong there. The outlined one is the variant you are looking at.
 
 **Tokenised values** are folded into one line at the end.
+
+**An ignored element** can still be inspected. The panel says what marks it: "Ignored:
+data-xray-ignore on div#qr.qr (QR code must stay white). Not counted in totals or in xray
+record." See [`ignore`](/docs/reference#ignore).
 
 ## The page totals
 

@@ -1,6 +1,6 @@
 # xray
 
-xray is an overlay for your dev server that maps an element's **computed** styles back to your design tokens. It flags the hardcoded values that are only right in the theme or density you are looking at.
+xray is an overlay for your dev server that maps an element's **computed** styles back to your design tokens. It flags the hardcoded values that are only right in one theme or density.
 
 **[Live demo](https://xray-styles.vercel.app)** · **[Documentation](https://xray-styles.vercel.app/docs)** · **[Changelog](CHANGELOG.md)**
 
@@ -71,13 +71,14 @@ background-color   rgb(255, 255, 255)                         Locked
   rgb(255, 255, 255) is --salt-container-primary-background at light
   only. That token changes with mode: hardcoding it breaks dark.
   --salt-container-primary-background                           Copy
-  dark rgb(36, 37, 38) · light rgb(255, 255, 255)
+  dark wrong rgb(36, 37, 38) · light match rgb(255, 255, 255)
 
 height             28px                                       Locked
   28px is --salt-size-base at medium only. This element is locked to
   one density: it renders wrong at high, low, mobile, touch.
   --salt-size-base                                              Copy
-  high 20px · low 36px · medium 28px · mobile 44px · touch 44px
+  high 20px wrong · low 36px wrong · medium 28px match
+  mobile 44px wrong · touch 44px wrong
 
 border-width       1px                                         Drift
   1px is exactly --salt-size-divider-strokeWidth. Same value today,
@@ -94,11 +95,13 @@ A linter that reads source can tell you `28px` is not a `var()`. It cannot tell 
 | **Locked** | `LOCKED` | `variant-locked` | high | Equals a token in one theme, mode or density, and is wrong in the others listed. |
 | **Missing token** | `UNRESOLVED` | `unresolved` | high, medium or low | A `var()` names a token that is not in scope here. High when the declaration is dropped, medium when a fallback value renders, low when it is a setting a package leaves to you. |
 | **Off-scale** | `OFF-SCALE` | `off-scale` | medium | Close to a token named for this property, but not equal to it: within 1px (or half the token's value, if that is less), or within ΔE 0.02 for a colour. |
-| **Drift** | `DRIFT` | `literal` | low | Equals a token, and xray cannot say it is wrong in any variant. It will not follow the token when the token changes. |
+| **Drift** | `DRIFT` | `literal` | low | Equals a token, and nothing shows that it breaks. This includes a colour that is a token only outside your base theme, such as a code block that is always dark. |
 | **Untokenised** | `UNTOKENISED` | `untokenized` | low | Matches no token named for this property. This may be what you meant. |
 | **Tokenised** | not listed | `tokenized` | ok | The value comes from a token. |
 
 Only values someone wrote are reported. Browser defaults are not. Matching sides collapse, so four equal corners are one `border-radius` row.
+
+Hardcoded colours are judged against your base theme: the values your tokens have with no theme class or attribute, usually those in `:root`. They get the same verdict whichever theme you are looking at.
 
 [More on the verdicts](https://xray-styles.vercel.app/docs/what-it-reports)
 
@@ -143,6 +146,7 @@ xray({
   lengthTolerance: 1, // px within which a length is off-scale
   colorTolerance: 0.02, // the same for colours, as OKLab distance
   axisMinTokens: 3, // tokens a selector must change to count as an axis
+  ignore: [], // CSS selectors for elements whose values are deliberate
   // axes: [['[data-mode=light]', '[data-mode=dark]']], // only if discovery misses one
 });
 ```
@@ -150,6 +154,18 @@ xray({
 In Next.js, pass them as props to `<Xray />`, except `source`, which goes in the second argument to `withXray`.
 
 `mod` is Cmd on a Mac and Ctrl elsewhere. `'shift shift'` means tap Shift twice. The dev server prints the binding, and a binding it cannot parse is an error at startup.
+
+## When a value is deliberate
+
+Some values must not follow the theme: the white behind a QR code, a document preview, a "Sign in with Google" button. xray cannot tell those from a card somebody forgot to tokenise, so tell it:
+
+```html
+<div class="qr" data-xray-ignore="QR code must stay white">
+```
+
+The element and everything inside it are left out of the totals, the findings list and `xray record`. The value is optional, and is there to say why. If you would rather not touch the markup, pass selectors: `xray({ ignore: ['.qr'] })` in Vite, or `<Xray ignore={['.qr']} />` in Next.js.
+
+Nothing is hidden silently. The panel says when an element is ignored and by what, `__xray.diagnose().ignored` lists them, and `xray record` prints how many there were.
 
 ## In CI
 
@@ -236,6 +252,7 @@ __xray.refresh(); // read the stylesheets again
 
 - **Vite and Next.js only.** Anywhere else, load `dist/client.js` yourself and call `__xrayClient.start()`.
 - **Lengths and colours only.** Shadows, gradients, transitions and font stacks are not checked. Neither are hardcoded `calc()` expressions and percentages.
+- **Deliberate values** look the same as forgotten ones. A QR code that has to stay white equals your background token, so it is locked until you [mark it](#when-a-value-is-deliberate).
 - **Cross-origin stylesheets** cannot be read, so values they set are not checked. The panel warns you when a page has one.
 - **Closed shadow roots and iframes** cannot be entered. Pressing a frame pins the `<iframe>` itself.
 - **Container query conditions** are not evaluated. A finding that depends on one carries a warning.

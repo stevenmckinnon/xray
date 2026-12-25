@@ -348,6 +348,8 @@ size, sweep speed, the Salt sample) are re-measured.
 - A theme with a name xray cannot recognise, on an element below `<body>`, needs the `axes` option. `.light` and `.dark` as a component's modifiers, with generic token names, can still look like a theme.
 - Channel tokens are only recognised from the document's readable stylesheets, not from shadow roots, cross-origin sheets or `style` attributes.
 - Where an app also emits a fixed palette token of the same value (Tailwind 4's `--color-neutral-100` beside `--muted`), a hardcoded value is drift naming both.
+- Deliberate colours cannot be told from forgotten ones, so they need `data-xray-ignore`. A component hardcoded to dark values in a light-first app is drift, not locked, unless it leaves text unreadable.
+- `.ocean.app`, with no theme word and the theme written first, picks the wrong class. `axes` fixes it.
 - Lengths are not judged from the other variant, and off-scale depends on the variant the page is in.
 - A setting a package leaves unset is only recognised under Vite in development or from a CDN link. In a bundled stylesheet it is high.
 - The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.

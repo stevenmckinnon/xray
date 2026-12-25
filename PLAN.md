@@ -68,9 +68,10 @@ Status: pending, running, review, done, blocked.
 | T11 | Site design, layout and copy rethink | `site/**` | T4 | done |
 | T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | done |
 | T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | done |
-| T7 | Docs for 0.5.0: README, contributing notes, site docs, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**`, `site/content/**`, `src/index.ts`, `src/next/**`, `src/cli/**` (strings only) | T1 to T6 | running |
-| T12 | Polish found in review: token names, tooling hosts on hover, phone toolbar | `src/client/affinity.ts`, `src/client/index.ts`, `src/client/ui/**`, their tests | T5, T6 | running |
-| T8 | Independent review of the whole diff, then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | pending |
+| T7 | Docs for 0.5.0: README, contributing notes, site docs, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**`, `site/content/**`, `src/index.ts`, `src/next/**`, `src/cli/**` (strings only) | T1 to T6 | done |
+| T12 | Polish found in review: token names, tooling hosts on hover, phone toolbar | `src/client/affinity.ts`, `src/client/index.ts`, `src/client/ui/**`, their tests | T5, T6 | done |
+| T13 | Fixes before release, found by T7 and T12 | `src/cli/**`, engine tie-break, `release.yml`, site code blocks and sample data | T7, T12 | running |
+| T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | running |
 | T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
 | T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
 
@@ -208,6 +209,16 @@ Acceptance criteria:
 3. `package.json` homepage points at the site; a minor changeset describes the
    release; `CONTRIBUTING.md` matches the checks that exist.
 4. No em-dashes in shipping copy, including strings the package prints.
+
+### T13 Fixes before release
+
+1. `xray record` uses the page's own client and options when the app loads one,
+   even if it arrives late (Next with webpack), so a baseline is the same every run.
+2. A sweep cut short by the element cap says so and never reports findings as fixed.
+3. When two tokens are equally near a value, the one named is the same every run.
+4. The release workflow runs the browser tests before publishing.
+5. Site: blank lines in code blocks keep their height; the docs index sample is
+   recaptured; small stale copy fixed.
 
 ### T12 Polish found in review
 

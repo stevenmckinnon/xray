@@ -12,11 +12,12 @@
  * you anything new, so a handful of each is enough.
  */
 
-import type { Recording, RecordedFinding } from '../shared/recording.js';
+import type { Recording, RecordedFinding, RecordedIgnore } from '../shared/recording.js';
 import { RECORDING_VERSION } from '../shared/recording.js';
 import { atLeast, severityRank, type Severity } from '../shared/types.js';
 import { analyseElement, ProbeNeeded, RenderNeeded, type ElementReport, type Finding } from './analyse.js';
 import type { Collected } from './cssom.js';
+import { nameOf, type Cause, type Ignores } from './ignore.js';
 import { activeVariant, bare, isTooling, parentOf, type RenderWant, type TokenResolver } from './tokens.js';
 
 export interface RecordOptions {
@@ -78,15 +79,29 @@ const MAX_RENDERS = 3;
  * Anything xray injected is skipped along with its subtree — probe hosts are
  * transient, but the overlay is not, and inspecting our own panel produces
  * findings about our own hardcoded styling. So are the hosts dev servers add.
+ *
+ * What the page says to ignore goes to `skipped`, outermost element only, and nothing inside
+ * it is looked at.
  */
-function* walk(root: Element, out: Element[], cap: number): Generator<Step, boolean> {
+function* walk(root: Element, out: Element[], cap: number, ignores?: Ignores, skipped: Skipped[] = []): Generator<Step, boolean> {
+  const above = ignores?.covering(root);
+  if (above) {
+    skipped.push(above);
+    return false;
+  }
   const queue: Element[] = [root];
   // Indexed rather than `shift`ed, which moves the whole queue along every time.
   for (let i = 0; i < queue.length; i++) {
     const el = queue[i]!;
     if (isTooling(el)) continue;
     const node = bare(el);
-    if (!SKIP_TAGS.has(node.tagName)) {
+    const rendered = !SKIP_TAGS.has(node.tagName);
+    const cause = ignores?.on(el);
+    if (cause) {
+      if (rendered) skipped.push({ el, cause });
+      continue;
+    }
+    if (rendered) {
       if (out.length >= cap) return true;
       out.push(el);
     }
@@ -98,6 +113,52 @@ function* walk(root: Element, out: Element[], cap: number): Generator<Step, bool
   return false;
 }
 
+/** An element the page says to ignore, and where it says so. */
+interface Skipped {
+  el: Element;
+  cause: Cause;
+}
+
+/** What a recording says of the elements it left out. Reads attributes and measures nothing. */
+function* summarise(skipped: Skipped[]): Generator<Step, NonNullable<Recording['ignored']>> {
+  const by = new Map<string, RecordedIgnore>();
+  const files = new Set<string | null>();
+  for (const { el, cause } of skipped) {
+    const { file, line, key } = attribute(el);
+    const id = [cause.by, cause.selector, cause.reason, key].join('|');
+    const hit = by.get(id);
+    if (hit) hit.elements++;
+    else by.set(id, { ...cause, file, line, example: nameOf(el), elements: 1 });
+
+    // Each with the file of whatever it is inside, for one that has none of its own.
+    const inside: [Element, string | null][] = [[el, file]];
+    for (let i = 0; i < inside.length; i++) {
+      const [child, around] = inside[i]!;
+      const node = bare(child);
+      const from = placeIn(node.getAttribute('data-xray-src'))?.file ?? around;
+      files.add(from);
+      for (const next of [...node.children, ...(node.shadowRoot?.children ?? [])]) inside.push([next, from]);
+      if (i % WALK_CHUNK === WALK_CHUNK - 1) yield GATHERING;
+    }
+  }
+  return {
+    elements: skipped.length,
+    by: [...by.values()],
+    files: [...files].sort((a, b) => (a ?? '').localeCompare(b ?? '')),
+  };
+}
+
+/** What the page says to ignore, now, without a sweep. */
+export function ignoredIn(root: Element, ignores: Ignores): Pick<NonNullable<Recording['ignored']>, 'elements' | 'by'> {
+  const skipped: Skipped[] = [];
+  for (const _ of walk(root, [], Infinity, ignores, skipped)) continue;
+  const steps = summarise(skipped);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return { elements: value.elements, by: value.by };
+  }
+}
+
 interface Attribution {
   file: string | null;
   line: number | null;
@@ -105,6 +166,22 @@ interface Attribution {
   exact: boolean;
   /** The grouping key: source location, or a shape fingerprint when there is none. */
   key: string;
+}
+
+/** Where a `data-xray-src` points. */
+function placeIn(src: string | null): Pick<Attribution, 'file' | 'line' | 'column'> | null {
+  if (!src) return null;
+  // `file:line:col`, but a Windows path can carry a drive colon, so split
+  // from the right.
+  const parts = src.split(':');
+  const column = Number(parts.pop());
+  const line = Number(parts.pop());
+  const file = parts.join(':');
+  return {
+    file: file || src,
+    line: Number.isFinite(line) ? line : null,
+    column: Number.isFinite(column) ? column : null,
+  };
 }
 
 /**
@@ -125,21 +202,8 @@ function attribute(el: Element): Attribution {
   // parent element, and its stamped ancestor is on the other side of the host.
   for (let node: Element | null = el; node; node = parentOf(node)) {
     const src = bare(node).getAttribute('data-xray-src');
-    if (src) {
-      // `file:line:col`, but a Windows path can carry a drive colon, so split
-      // from the right.
-      const parts = src.split(':');
-      const column = Number(parts.pop());
-      const line = Number(parts.pop());
-      const file = parts.join(':');
-      return {
-        file: file || src,
-        line: Number.isFinite(line) ? line : null,
-        column: Number.isFinite(column) ? column : null,
-        exact,
-        key: src,
-      };
-    }
+    const place = placeIn(src);
+    if (place) return { ...place, exact, key: src! };
     exact = false;
   }
   const { tagName, classList } = bare(el);
@@ -183,6 +247,8 @@ export interface RecordDeps {
   resolver: TokenResolver;
   collectedFor: (el: Element) => Collected;
   analyseOptions: { lengthTolerance: number; colorTolerance: number };
+  /** What to leave out. Nothing, without it. */
+  ignores?: Ignores;
 }
 
 export function recordPage(deps: RecordDeps, options: RecordOptions = {}): Recording {
@@ -279,7 +345,9 @@ function* sweep(deps: RecordDeps, options: RecordOptions, sliceMs: number): Gene
   const minSeverity = options.minSeverity ?? 'low';
 
   const elements: Element[] = [];
-  const truncated = yield* walk(root, elements, maxElements);
+  const skipped: Skipped[] = [];
+  const truncated = yield* walk(root, elements, maxElements, deps.ignores, skipped);
+  const ignored = skipped.length ? yield* summarise(skipped) : null;
 
   // Group first, analyse second. Counting what shares a source location is a
   // string compare; analysing is a cascade walk, and the whole point of sampling
@@ -437,5 +505,6 @@ function* sweep(deps: RecordDeps, options: RecordOptions, sliceMs: number): Gene
     findings,
     totals,
     warnings: [...warnings],
+    ...(ignored ? { ignored } : {}),
   };
 }

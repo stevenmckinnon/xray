@@ -182,6 +182,7 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 .settled { border-top: 1px solid var(--line); }
 .note { margin: 0; padding: 12px; color: var(--muted); }
 .warn { padding: 7px 12px; border-bottom: 1px solid var(--line); background: #201a0c; color: #fed7aa; font-size: 12px; }
+.ignored { padding: 7px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .error { padding: 12px; }
 .error p { margin: 0 0 6px; }
 .error code { font: 12px/1.5 var(--mono); color: var(--bad); overflow-wrap: anywhere; }

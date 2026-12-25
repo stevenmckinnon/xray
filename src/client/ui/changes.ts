@@ -1,5 +1,6 @@
 /** What a batch of page mutations could mean for findings already worked out. */
 
+import { IGNORE_ATTRIBUTE } from '../ignore.js';
 import { bare, type Axis } from '../tokens.js';
 
 export interface Change {
@@ -77,6 +78,8 @@ export function classify(records: MutationRecord[], axes: Axis[]): Change {
         else change.content = true;
       } else if (name === 'style') {
         if (settledStyle(was) !== settledStyle(now)) change.content = true;
+      } else if (name === IGNORE_ATTRIBUTE) {
+        change.content = true;
       } else {
         change.theme = true;
       }

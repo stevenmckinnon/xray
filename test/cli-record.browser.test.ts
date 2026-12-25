@@ -36,11 +36,17 @@ const page = (head: string, body: string) =>
 const CARD = '<p class="card">a</p>';
 const STAMPED = '<p class="card" data-xray-src="src/Card.tsx:3:5">a</p>';
 
+const QR = '<div class="card qr" data-xray-src="src/Qr.tsx:3:5">q<b style="color: #ffffff">r</b></div>';
+const withIgnore = arrives(0).replace('axisMinTokens: 2', "ignore: ['.qr', '..bad']");
+
 const PAGES: Record<string, string> = {
   '/plain': page('', CARD),
   '/late': page(arrives(300), CARD),
   '/late-stamped': page(arrives(1800), STAMPED),
   '/never-stamped': page('', STAMPED),
+  '/qr': page('', CARD + QR),
+  '/qr-attribute': page('', CARD + QR.replace('<div', '<div data-xray-ignore="must stay white"')),
+  '/qr-option': page(withIgnore, CARD + QR),
   '/three': page('', `${CARD}<p class="card two">b</p><i style="color: #ffffff">c</i>`),
 };
 
@@ -162,5 +168,32 @@ describe.skipIf(!chromium)('xray record, in a real browser', () => {
       expect(readFileSync(baseline, 'utf8')).toBe(before);
       expect(existsSync(fresh)).toBe(false);
     }, 60_000);
+  });
+
+  describe('elements the page says to ignore', () => {
+    it.each([
+      ['/qr-attribute', 'data-xray-ignore', 'must stay white'],
+      ['/qr-option', 'ignore option', '.qr'],
+    ])('are left out, counted and never called fixed: %s', async (path, by, why) => {
+      const baseline = join(scratch, `ignore-${by.replaceAll(' ', '-')}.json`);
+      expect((await xray('/qr', '--baseline', baseline, '--update-baseline')).status).toBe(0);
+
+      const recording = await record(path);
+      expect(recording.findings.map((f) => f.file)).toEqual([null, null]);
+      expect(recording.ignored).toMatchObject({ elements: 1, by: [{ by, file: 'src/Qr.tsx', line: 3, example: 'div.card.qr' }] });
+
+      const text = await xray(path, '--baseline', baseline, '--debug');
+      expect(text.status).toBe(0);
+      expect(text.stdout).toContain(`1 element ignored (${by})`);
+      expect(text.stdout).toContain('ignored or fixed');
+      expect(text.stdout).not.toContain('Fixed');
+      expect(text.stderr).toContain(`debug: ignored div.card.qr at src/Qr.tsx:3: ${by} (${why})`);
+
+      // The other way about: a new one does not fail CI, and without the ignore it does.
+      const clean = join(scratch, `clean-${by.replaceAll(' ', '-')}.json`);
+      expect((await xray('/plain', '--baseline', clean, '--update-baseline')).status).toBe(0);
+      expect((await xray(path, '--baseline', clean, '--fail-on', 'low')).status).toBe(0);
+      expect((await xray('/qr', '--baseline', clean, '--fail-on', 'low')).status).toBe(1);
+    }, 90_000);
   });
 });

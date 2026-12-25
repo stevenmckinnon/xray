@@ -78,7 +78,7 @@ const PAGE = `<!doctype html><html><head><style>
   .fine { color: var(--fg); }
 </style><link rel="stylesheet" href="http://elsewhere.test/far.css"></head><body>
   <p class="locked" data-xray-src="src/A.tsx:1:2">a</p><p class="drift">b</p><p class="off">c</p><p class="loose">d</p>
-  <p class="missing">e</p><p class="short">f</p><p class="fine">g</p><p style="padding: 8px" class="promo">h</p>
+  <p class="missing" data-xray-ignore="on purpose">e</p><p class="short">f</p><p class="fine">g</p><p style="padding: 8px" class="promo">h</p>
 </body></html>`;
 
 describe('the types of the console API', () => {
@@ -126,6 +126,7 @@ describe.skipIf(!chromium)('what the console API returns, in a real browser', ()
     expect(results.diagnose.dismissedAxes.length).toBeGreaterThan(0);
     expect(results.diagnose.unreadableStylesheets.length).toBeGreaterThan(0);
     expect(results.record.findings.some((f) => f.nearest)).toBe(true);
+    expect(results.record.ignored?.by.length).toBeGreaterThan(0);
     expect(results.nothing).toEqual([null, null, null, null, null, null, null].map(() => undefined));
     expect(results.active).toBe(false);
 

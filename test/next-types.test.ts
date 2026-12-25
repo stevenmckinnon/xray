@@ -23,6 +23,7 @@ const errors = (fixture: string, { paths = {}, skipLibCheck = false }: ts.Compil
       '@stevenmckinnon/xray': [at('../dist/index.d.ts')],
       '@stevenmckinnon/xray/client': [at('../dist/client.d.ts')],
       '@stevenmckinnon/xray/next': [at('../dist/next/index.d.ts')],
+      '@stevenmckinnon/xray/next/client': [at('../dist/next/client.d.ts')],
       ...paths,
     },
   });
@@ -52,4 +53,8 @@ it('has types that resolve without Next installed', { timeout: 60_000 }, () => {
 
 it('knows window.__xray once the client’s types are imported', { timeout: 60_000 }, () => {
   expect(errors('console-api.ts')).toEqual([]);
+});
+
+it('knows the props of <Xray />', { timeout: 60_000 }, () => {
+  expect(errors('next-client.ts')).toEqual([]);
 });

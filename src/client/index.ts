@@ -13,18 +13,20 @@ import {
   shouldPreventDefault,
   type Chord,
 } from '../shared/hotkey.js';
-import type { XrayApi } from '../shared/api.js';
+import type { XrayApi, XrayDiagnostics } from '../shared/api.js';
 import { AXIS_MIN_TOKENS, type ClientConfig, type RuntimeConfig } from '../shared/types.js';
 import { formatRecording, type FormatOptions, type Recording } from '../shared/recording.js';
-import { analyseElement, type ElementReport } from './analyse.js';
+import { analyseElement } from './analyse.js';
 import { collectRules, native, type Collected } from './cssom.js';
+import { IGNORE_ATTRIBUTE, Ignores } from './ignore.js';
 import { createOverlay, type OverlayHost } from './overlay.js';
-import { recordPage, recordPageAsync, type RecordAsyncOptions, type RecordDeps, type RecordOptions } from './record.js';
+import { ignoredIn, recordPage, recordPageAsync, type RecordAsyncOptions, type RecordDeps, type RecordOptions } from './record.js';
 import { classify } from './ui/changes.js';
 import { blur, isContentEditable } from './ui/dom.js';
 import { groupFindings } from './ui/findings.js';
 import type { Scan, ScanResult } from './ui/list.js';
 import { stepFrom, type Step } from './ui/navigate.js';
+import type { PanelView } from './ui/panel.js';
 import { Shields } from './ui/shields.js';
 import { isProblem, tally, type Tally } from './ui/verdicts.js';
 import {
@@ -70,14 +72,18 @@ export interface Diagnostics {
   /** Stylesheets that follow the system colour scheme in a way xray could not model, and why. */
   unmodelledScheme: { sheet: string; why: string }[];
   shadowRoots: number;
+  /** What `data-xray-ignore` and the `ignore` option leave out of the page now. */
+  ignored: XrayDiagnostics['ignored'];
 }
+
+type ElementReport = PanelView['report'];
 
 /** A report, and what had to be true of the page for it to still hold. */
 interface CachedReport {
   report: ElementReport;
   /** Axes and classes up the tree. A change here moves token values. */
   theme: string;
-  /** Inline styles and pointer or focus state. A change here moves only this element. */
+  /** Inline styles, whether it is ignored, and pointer or focus state. A change here moves only this element. */
   state: string;
 }
 
@@ -168,7 +174,11 @@ class Xray implements XrayApi {
   private reportedError = false;
   active = false;
 
-  constructor(private options: RuntimeConfig) {}
+  private readonly ignores: Ignores;
+
+  constructor(private options: RuntimeConfig) {
+    this.ignores = new Ignores(options.ignore);
+  }
 
   // ---------------------------------------------------------------- stylesheets
 
@@ -295,7 +305,7 @@ class Xray implements XrayApi {
   private watch(): void {
     if (!this.observer) return;
     const axes = (this.resolver?.axes ?? []).flatMap((axis) => axis.variants);
-    const attributeFilter = [...new Set(['class', 'style', ...axes.filter((v) => v.kind === 'attr').map((v) => v.name)])];
+    const attributeFilter = [...new Set(['class', 'style', IGNORE_ATTRIBUTE, ...axes.filter((v) => v.kind === 'attr').map((v) => v.name)])];
     for (const root of new Set<Node>([document, ...this.roots.keys()])) {
       this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter });
     }
@@ -378,10 +388,11 @@ class Xray implements XrayApi {
   /** Analyse an element without the overlay — usable straight from the console. */
   inspect(el: Element): ElementReport {
     if (!this.resolver) this.refresh();
-    return analyseElement(el, this.collectedFor(el), this.resolver!, {
+    const report = analyseElement(el, this.collectedFor(el), this.resolver!, {
       lengthTolerance: this.options.lengthTolerance,
       colorTolerance: this.options.colorTolerance,
     });
+    return { ...report, ignored: this.ignores.describe(el) };
   }
 
   /**
@@ -433,6 +444,7 @@ class Xray implements XrayApi {
         lengthTolerance: this.options.lengthTolerance,
         colorTolerance: this.options.colorTolerance,
       },
+      ignores: this.ignores,
     };
   }
 
@@ -466,6 +478,7 @@ class Xray implements XrayApi {
       unreadableStylesheets: collected.skippedSheets,
       unmodelledScheme: this.resolver?.unmodelledScheme ?? [],
       shadowRoots: this.roots.size - (this.roots.has(document) ? 1 : 0),
+      ignored: document.body ? ignoredIn(document.body, this.ignores) : { elements: 0, by: [] },
     };
   }
 
@@ -990,7 +1003,9 @@ function describeError(error: unknown): string {
 
 function stateOf(el: Element): string {
   const styles: string[] = [];
-  for (let node: Element | null = el; node; node = parentOf(node)) styles.push(bare(node).getAttribute('style') ?? '');
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    styles.push(bare(node).getAttribute('style') ?? '', String(bare(node).getAttribute(IGNORE_ATTRIBUTE)));
+  }
   return `${bare(el).matches(':hover')}|${bare(el).matches(':focus')}|${styles.join('\n')}`;
 }
 
@@ -1061,6 +1076,7 @@ function resolve(options: ClientConfig): RuntimeConfig {
     lengthTolerance: options.lengthTolerance ?? 1,
     colorTolerance: options.colorTolerance ?? 0.02,
     axisMinTokens: options.axisMinTokens ?? AXIS_MIN_TOKENS,
+    ignore: options.ignore ?? [],
   };
 }
 

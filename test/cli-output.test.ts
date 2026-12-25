@@ -296,3 +296,36 @@ describe('render', () => {
     }
   });
 });
+
+describe('ignored elements', () => {
+  const by = { by: 'data-xray-ignore', selector: null, reason: null, file: 'src/App.tsx', line: 1, example: 'div.qr', elements: 1 } as const;
+  const quiet: Recording = { ...recording([]), ignored: { elements: 1, by: [by], files: ['src/App.tsx'] } };
+  const line = '1 element ignored (data-xray-ignore)';
+  const against = (overrides: Partial<RecordCommand>) =>
+    render(command({ baseline: 'b.json', ...overrides }), quiet, recording([finding()]));
+
+  it('are one line of text, compared with a baseline or not', () => {
+    expect(render(command(), quiet, null).stdout.split(line)).toHaveLength(2);
+    for (const full of [false, true]) {
+      const { stdout, code } = against({ full });
+      expect(stdout.split(line)).toHaveLength(2);
+      expect(stdout).toContain('ignored or fixed (1)');
+      expect(stdout).not.toContain('Fixed');
+      expect(code).toBe(0);
+    }
+  });
+
+  it('are in the JSON of a sweep and of a comparison', () => {
+    expect(JSON.parse(render(command({ format: 'json' }), quiet, null).stdout).ignored).toEqual(quiet.ignored);
+    const diff = JSON.parse(against({ format: 'json' }).stdout) as JsonDiff;
+    expect(diff.ignored).toEqual(quiet.ignored);
+    expect(diff.removed).toEqual([]);
+    expect(diff.fixedOrIgnored).toHaveLength(1);
+  });
+
+  it('are in the summary beside GitHub annotations', () => {
+    const { stdout, stderr } = against({ format: 'github' });
+    expect(stdout + stderr).toContain(line);
+    expect(stdout + stderr).toContain('0 fixed, 1 ignored or fixed,');
+  });
+});

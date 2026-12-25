@@ -52,6 +52,21 @@ export interface RecordedFinding {
   example: string;
 }
 
+/** Elements left out of a sweep for the same reason, from the same place. */
+export interface RecordedIgnore {
+  /** How they were marked: with the attribute, or by a selector in the options. */
+  by: 'data-xray-ignore' | 'ignore option';
+  /** The selector, for the option. */
+  selector: string | null;
+  /** What the attribute says, if anything. */
+  reason: string | null;
+  file: string | null;
+  line: number | null;
+  /** The first of them, e.g. `div.qr`. */
+  example: string;
+  elements: number;
+}
+
 export interface Recording {
   version: number;
   url: string;
@@ -77,6 +92,17 @@ export interface Recording {
    * missing from recordings made in the browser and from those written by 0.4.
    */
   client?: 'page' | 'injected';
+  /** What was left out as deliberate. Missing when nothing was. */
+  ignored?: {
+    /** Elements marked, each with everything inside it, which is not counted separately. */
+    elements: number;
+    by: RecordedIgnore[];
+    /**
+     * Source files that something left out came from, and null for anything with no source.
+     * A comparison needs them to know what it cannot call fixed.
+     */
+    files: (string | null)[];
+  };
 }
 
 /**
@@ -146,6 +172,11 @@ export interface RecordingDiff {
   added: RecordedFinding[];
   /** Always empty when `truncated`: a finding that was not reached has not been fixed. */
   removed: RecordedFinding[];
+  /**
+   * Gone too, but from a file that something ignored came from, so either fixed or no longer
+   * counted. An ignored element is not measured, and nothing can say which. Missing when empty.
+   */
+  fixedOrIgnored?: RecordedFinding[];
   /** Same finding, now on more elements: the bug spread rather than appeared. */
   spread: { finding: RecordedFinding; was: number; now: number }[];
   unchanged: number;
@@ -200,7 +231,11 @@ export function diffRecordings(baseline: Recording, current: Recording): Recordi
   }
 
   const { truncated } = current.scanned;
-  const removed = truncated ? [] : [...before].filter(([id]) => !after.has(id)).map(([, f]) => f);
+  const gone = truncated ? [] : [...before].filter(([id]) => !after.has(id));
+  const files = new Set(current.ignored?.files);
+  // `before` holds one finding per identity, and a file is part of the identity.
+  const removed = gone.filter(([, f]) => !files.has(f.file)).map(([, f]) => f);
+  const fixedOrIgnored = gone.filter(([, f]) => files.has(f.file)).map(([, f]) => f);
 
   const bySeverity = (a: RecordedFinding, b: RecordedFinding) =>
     severityRank(a.severity) - severityRank(b.severity) ||
@@ -209,7 +244,8 @@ export function diffRecordings(baseline: Recording, current: Recording): Recordi
 
   added.sort(bySeverity);
   removed.sort(bySeverity);
-  return { truncated, added, removed, spread, unchanged };
+  fixedOrIgnored.sort(bySeverity);
+  return { truncated, added, removed, ...(fixedOrIgnored.length ? { fixedOrIgnored } : {}), spread, unchanged };
 }
 
 /**
@@ -326,6 +362,13 @@ function byFile(findings: RecordedFinding[]): [string, RecordedFinding[]][] {
   });
 }
 
+/** One line on what was left out as deliberate. Null when nothing was. */
+export function ignoredNote({ ignored }: Recording): string | null {
+  if (!ignored?.elements) return null;
+  const by = (['data-xray-ignore', 'ignore option'] as const).filter((way) => ignored.by.some((group) => group.by === way));
+  return `${plural(ignored.elements, 'element')} ignored (${by.join(', ')})`;
+}
+
 export interface FormatOptions {
   /** Findings per file before collapsing the rest into a count. Default 10. */
   perFile?: number;
@@ -393,6 +436,8 @@ export function formatRecording(recording: Recording, options: FormatOptions = {
   if (scanned.truncated) {
     out.push(paint('yellow', 'sweep hit the element cap; raise --max-elements for the whole page'));
   }
+  const ignored = ignoredNote(recording);
+  if (ignored) out.push(ignored);
   for (const axis of recording.axes) {
     const variants = axis.variants.map((v) => (v === axis.active ? `${v}·` : v)).join(' ');
     // `mixed` is not one of the variants, so nothing gets marked. Say it instead:
@@ -459,7 +504,7 @@ export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {
     if (!diff.added.length && !diff.spread.length) {
       out.push('', `Nothing new in the part that was swept (${plural(diff.unchanged, 'finding')} already in the baseline).`);
     }
-  } else if (!diff.added.length && !diff.removed.length && !diff.spread.length) {
+  } else if (!diff.added.length && !diff.removed.length && !diff.fixedOrIgnored?.length && !diff.spread.length) {
     return paint('green', `No change against the baseline (${plural(diff.unchanged, 'finding')}).`);
   }
 
@@ -485,6 +530,14 @@ export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {
     if (out.length) out.push('');
     out.push(paint('green', `Fixed (${diff.removed.length}):`));
     for (const finding of diff.removed) {
+      out.push(`  - ${location(finding)}  ${finding.prop}: ${displayValue(finding)}`);
+    }
+  }
+
+  if (diff.fixedOrIgnored?.length) {
+    if (out.length) out.push('');
+    out.push(paint('bold', `No longer counted, because ignored or fixed (${diff.fixedOrIgnored.length}):`));
+    for (const finding of diff.fixedOrIgnored) {
       out.push(`  - ${location(finding)}  ${finding.prop}: ${displayValue(finding)}`);
     }
   }

@@ -14,6 +14,8 @@ export const wrongIn: string[] | undefined = report?.findings[0]?.variants?.wron
 export const wrote: string | undefined = report?.findings[0]?.specified?.value;
 export const why: string[] | undefined = window.__xray?.diagnose().dismissedAxes.map((axis) => `${axis.name}: ${axis.why}`);
 export const text: string | undefined = window.__xray?.report({ perFile: 3, maxElements: 100 });
+export const ignored: string | null | undefined = report?.ignored?.reason;
+export const left: number | undefined = window.__xray?.diagnose().ignored.elements;
 
 // @ts-expect-error
 window.__xray?.pin('button');

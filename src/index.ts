@@ -42,6 +42,7 @@ function resolveOptions(options: XrayOptions): ResolvedOptions {
     lengthTolerance: options.lengthTolerance ?? 1,
     colorTolerance: options.colorTolerance ?? 0.02,
     axisMinTokens: options.axisMinTokens ?? AXIS_MIN_TOKENS,
+    ignore: options.ignore ?? [],
   };
 }
 
@@ -101,6 +102,7 @@ export default function xray(options: XrayOptions = {}): Plugin {
         colorTolerance: resolved.colorTolerance,
         axisMinTokens: resolved.axisMinTokens,
         axes: resolved.axes,
+        ignore: resolved.ignore,
       };
       // The MutationObserver in the client catches sheets added at runtime, but
       // an HMR CSS update rewrites an existing <style> in place and mutates

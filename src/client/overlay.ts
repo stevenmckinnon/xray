@@ -1,6 +1,6 @@
 /** The overlay: an outline, a panel for one element, a list for the page and a toolbar, all in one shadow root. */
 
-import type { ElementReport, Finding } from './analyse.js';
+import type { Finding } from './analyse.js';
 import { fitPanel, placeList, placeSheet, type Side, type Size, type Slot } from './placement.js';
 import { activeVariant, bare, BASE_VARIANT, isSchemeAxis, matchesVariant, parentOf, wearVariant, type Axis, type TokenResolver, type Variant } from './tokens.js';
 import { copyText } from './ui/clipboard.js';
@@ -10,7 +10,7 @@ import type { PageEntry } from './ui/findings.js';
 import { renderList, renderTotals, type Scan } from './ui/list.js';
 import { mountHost } from './ui/mount.js';
 import { stepFrom, type Step } from './ui/navigate.js';
-import { renderError, renderPanel, type AxisView, type PanelActions } from './ui/panel.js';
+import { renderError, renderPanel, type AxisView, type PanelActions, type PanelView } from './ui/panel.js';
 import { CSS as STYLES } from './ui/styles.js';
 import { spokenCounts, tally } from './ui/verdicts.js';
 
@@ -33,7 +33,7 @@ const CONTAINED = [
 ];
 
 export interface OverlayHost {
-  show(report: ElementReport, el: Element, pinned: boolean): void;
+  show(report: PanelView['report'], el: Element, pinned: boolean): void;
   /** Follow an element that moved, without re-analysing or re-rendering it. */
   reposition(el: Element): void;
   /** Something went wrong analysing this element; say so instead of vanishing. */

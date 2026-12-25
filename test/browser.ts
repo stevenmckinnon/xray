@@ -50,7 +50,7 @@ export async function openPage(
   browser: Browser,
   html: string,
   scripts: string[] = [],
-  { colorScheme, files = {} }: { colorScheme?: 'light' | 'dark'; files?: Record<string, string> } = {},
+  { colorScheme, files = {}, ignore }: { colorScheme?: 'light' | 'dark'; files?: Record<string, string>; ignore?: string[] } = {},
 ): Promise<Page> {
   const page = await browser.newPage({ colorScheme });
   // Stylesheets by URL. One on any other host is cross-origin, and so unreadable unless
@@ -69,13 +69,13 @@ export async function openPage(
   });
   await page.goto('http://xray.test/');
   for (const content of [readFileSync(CLIENT, 'utf8'), ...scripts]) await page.addScriptTag({ content });
-  await page.evaluate(() => window.__xrayClient.start({ hotkeys: [] }));
+  await page.evaluate((ignore) => window.__xrayClient.start({ hotkeys: [], ...(ignore ? { ignore } : {}) }), ignore);
   return page;
 }
 
 declare global {
   interface Window {
-    __xrayClient: { start(config: { hotkeys: string[]; axes?: string[][]; axisMinTokens?: number }): unknown };
+    __xrayClient: { start(config: { hotkeys: string[]; axes?: string[][]; axisMinTokens?: number; ignore?: string[] }): unknown };
     __xrayRecord: typeof import('../src/client/record');
   }
 }

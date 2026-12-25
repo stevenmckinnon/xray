@@ -9,6 +9,7 @@
  */
 
 import { analyseElement, ProbeNeeded, type ElementReport, type Finding } from '../analyse.js';
+import type { Ignores } from '../ignore.js';
 import type { RecordDeps } from '../record.js';
 import { bare, isTooling, parentOf } from '../tokens.js';
 import { basename } from './panel.js';
@@ -170,7 +171,7 @@ export async function groupFindings(
     }
   }
 
-  const alike = drafts.size ? await countAlike(new Set([...drafts.values()].flatMap((d) => [...d.shapes])), pause) : new Map();
+  const alike = drafts.size ? await countAlike(new Set([...drafts.values()].flatMap((d) => [...d.shapes])), pause, deps.ignores) : new Map();
   onProgress(1, 1);
 
   // Problems by severity, then the untokenised, which only decide between places without any.
@@ -235,12 +236,12 @@ async function reportOn(
  * A sweep looks at three of each and stops, so its own count would call a list of fifty
  * rows "3 elements".
  */
-async function countAlike(wanted: Set<string>, pause: () => Promise<void>): Promise<Map<string, number>> {
+async function countAlike(wanted: Set<string>, pause: () => Promise<void>, ignores?: Ignores): Promise<Map<string, number>> {
   const counts = new Map<string, number>();
   const roots: Node[] = [document.body];
   for (const root of roots) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, (node) =>
-      isTooling(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      isTooling(node as Element) || ignores?.on(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     );
     let node: Node | null = root instanceof Element ? root : walker.nextNode();
     for (let i = 1; node; i++) {

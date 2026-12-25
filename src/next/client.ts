@@ -53,9 +53,14 @@ export interface XrayProps {
    * tokens. `__xray.diagnose().dismissedAxes` says whether that applies to you.
    */
   axisMinTokens?: number;
+  /**
+   * Elements whose values are deliberate, as CSS selectors. They and everything inside them
+   * are left out of the totals, the findings and `xray record`, as with `data-xray-ignore`.
+   */
+  ignore?: string[];
 }
 
-export function Xray({ hotkey, lengthTolerance, colorTolerance, axes, axisMinTokens }: XrayProps = {}): null {
+export function Xray({ hotkey, lengthTolerance, colorTolerance, axes, axisMinTokens, ignore }: XrayProps = {}): null {
   useEffect(() => {
     // `NODE_ENV` and nothing else, and the import stays inside the block. Both halves
     // are measured — see the table above — and either one alone ships the client.
@@ -69,6 +74,7 @@ export function Xray({ hotkey, lengthTolerance, colorTolerance, axes, axisMinTok
         ...(colorTolerance === undefined ? {} : { colorTolerance }),
         ...(axes === undefined ? {} : { axes }),
         ...(axisMinTokens === undefined ? {} : { axisMinTokens }),
+        ...(ignore === undefined ? {} : { ignore }),
       };
 
       import('../client.mjs')
@@ -88,7 +94,7 @@ export function Xray({ hotkey, lengthTolerance, colorTolerance, axes, axisMinTok
         cancelled = true;
       };
     }
-  }, [hotkey, lengthTolerance, colorTolerance, axes, axisMinTokens]);
+  }, [hotkey, lengthTolerance, colorTolerance, axes, axisMinTokens, ignore]);
 
   return null;
 }

@@ -264,6 +264,12 @@ async function sweepPage(
   // Again, because a page can move to an error page while xray waits for its client.
   http.refuse();
 
+  for (const { by, selector, reason, file, line, example, elements } of recording.ignored?.by ?? []) {
+    const where = file ? ` at ${file}${line === null ? '' : `:${line}`}` : '';
+    const why = selector ?? reason;
+    await debug(`ignored ${example}${where}${elements > 1 ? ` ×${elements}` : ''}: ${by}${why ? ` (${why})` : ''}`);
+  }
+
   recording.client = client;
   if (client === 'injected' && expected) {
     recording.warnings.push(

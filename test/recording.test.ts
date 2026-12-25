@@ -447,3 +447,44 @@ describe('formatting options', () => {
     expect(formatRecording(recording([], { warnings: ['The page threw'] }))).toContain('warning: The page threw');
   });
 });
+
+describe('ignored elements', () => {
+  const ignored: Recording['ignored'] = {
+    elements: 3,
+    by: [
+      { by: 'data-xray-ignore', selector: null, reason: 'must stay white', file: 'src/Qr.tsx', line: 3, example: 'div.qr', elements: 2 },
+      { by: 'ignore option', selector: '.google', reason: null, file: null, line: null, example: 'button.google', elements: 1 },
+    ],
+    files: [null, 'src/Qr.tsx'],
+  };
+  const qr = finding({ file: 'src/Qr.tsx', prop: 'background-color' });
+
+  it('are not called fixed, while a finding from any other file is', () => {
+    const diff = diffRecordings(recording([qr, finding(), finding({ file: null })]), recording([], { ignored }));
+    expect(diff.removed.map((f) => f.file)).toEqual(['src/App.tsx']);
+    expect(diff.fixedOrIgnored?.map((f) => f.file).sort()).toEqual([null, 'src/Qr.tsx'].sort());
+    const text = formatDiff(diff);
+    expect(text).toContain('Fixed (1)');
+    expect(text).toContain('No longer counted, because ignored or fixed (2):');
+    expect(diffFails(diff, 'low')).toBe(false);
+  });
+
+  it('do not hide a new finding in the same file', () => {
+    const diff = diffRecordings(recording([]), recording([qr], { ignored }));
+    expect(diff.added).toHaveLength(1);
+    expect(diffFails(diff, 'high')).toBe(true);
+  });
+
+  it('are one line of the report, naming only the ways in use', () => {
+    expect(formatRecording(recording([], { ignored }))).toContain('3 elements ignored (data-xray-ignore, ignore option)');
+    const one = { ...ignored, elements: 1, by: ignored.by.slice(1) };
+    expect(formatRecording(recording([], { ignored: one }))).toContain('1 element ignored (ignore option)');
+    expect(formatRecording(recording([]))).not.toContain('ignored');
+  });
+
+  it('change nothing about a comparison without any', () => {
+    const diff = diffRecordings(recording([qr]), recording([]));
+    expect(Object.keys(diff)).toEqual(['truncated', 'added', 'removed', 'spread', 'unchanged']);
+    expect(diff.removed).toHaveLength(1);
+  });
+});

@@ -6,7 +6,7 @@
  * `test/console-types.browser.test.ts` checks that nothing there is missing here.
  */
 
-import type { FormatOptions, Recording } from './recording.js';
+import type { FormatOptions, Recording, RecordedIgnore } from './recording.js';
 import type { FindingKind, Severity } from './types.js';
 
 export interface XraySweepOptions {
@@ -70,6 +70,17 @@ export interface XrayFinding {
   usage?: { token: string; code: string }[];
 }
 
+/** Why an element is not counted. */
+export interface ElementIgnore {
+  by: RecordedIgnore['by'];
+  /** The one of the `ignore` option that matched. */
+  selector: string | null;
+  /** What the attribute says, if anything. */
+  reason: string | null;
+  /** The element that has the attribute or matches: this one, or one it is inside. */
+  on: string;
+}
+
 export interface XrayElementReport {
   tag: string;
   /** `data-xray-src` on the element itself. */
@@ -81,6 +92,8 @@ export interface XrayElementReport {
   counts: Record<Severity, number>;
   /** What limits how far to trust this. */
   warnings: string[];
+  /** Set when the element is left out of the totals and of `record()`. Its findings are still here. */
+  ignored: ElementIgnore | null;
 }
 
 export interface XrayDiagnostics {
@@ -94,6 +107,12 @@ export interface XrayDiagnostics {
   unreadableStylesheets: string[];
   unmodelledScheme: { sheet: string; why: string }[];
   shadowRoots: number;
+  /** What `data-xray-ignore` and the `ignore` option leave out of the page now. */
+  ignored: {
+    /** Elements with the attribute or matching a selector. What is inside one is not counted again. */
+    elements: number;
+    by: RecordedIgnore[];
+  };
 }
 
 export interface XrayApi {

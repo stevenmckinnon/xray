@@ -2,6 +2,7 @@
 
 import { roundColors } from '../../shared/round-colors.js';
 import type { FindingKind } from '../../shared/types.js';
+import type { ElementIgnore } from '../../shared/api.js';
 import type { ElementReport, Finding } from '../analyse.js';
 import { button, h } from './dom.js';
 import type { Step } from './navigate.js';
@@ -30,7 +31,7 @@ export interface AxisView {
 }
 
 export interface PanelView {
-  report: ElementReport;
+  report: ElementReport & { ignored: ElementIgnore | null };
   axes: AxisView[];
   pinned: boolean;
   /** Which directions lead anywhere. Only consulted when pinned. */
@@ -56,6 +57,7 @@ export function renderPanel(view: PanelView, actions: PanelActions): Node[] {
   const settled = findings.filter((f) => f.severity === 'ok');
 
   const body = h('div', { class: 'body' });
+  if (report.ignored) body.append(h('div', { class: 'ignored' }, ignoredLine(report.ignored)));
   for (const warning of report.warnings) body.append(h('div', { class: 'warn' }, plain(warning)));
   if (view.axes.length) body.append(h('div', { class: 'axes' }, ...view.axes.map((axis) => renderAxis(axis, actions))));
   for (const finding of listed) body.append(renderFinding(finding, view, actions));
@@ -72,6 +74,11 @@ export function renderPanel(view: PanelView, actions: PanelActions): Node[] {
     body.append(...disclosure('settled', 'more settle', summary, list, view, actions));
   }
   return [header(view, actions), body];
+}
+
+function ignoredLine({ by, selector, reason, on }: ElementIgnore): string {
+  const why = selector ?? reason;
+  return `Ignored: ${by} on ${on}${why ? ` (${why})` : ''}. Not counted in totals or in xray record.`;
 }
 
 export function renderError(message: string, pinned: boolean, actions: PanelActions): Node[] {

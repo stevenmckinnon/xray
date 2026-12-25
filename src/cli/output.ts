@@ -12,6 +12,7 @@ import {
   diffRecordings,
   formatDiff,
   formatRecording,
+  ignoredNote,
   painter,
   plural,
   type RecordedFinding,
@@ -45,6 +46,8 @@ export interface JsonDiff extends RecordingDiff {
   warnings: string[];
   /** As in the recording. */
   client?: Recording['client'];
+  /** As in the recording. */
+  ignored?: Recording['ignored'];
   /** The whole sweep. Present only with `--full`. */
   recording?: Recording;
 }
@@ -112,6 +115,8 @@ export function render(
   const paintWarnings = (list: string[], color: boolean) =>
     list.map((w) => `${painter(color)('yellow', 'warning:')} ${w}`);
   const warnings = (color: boolean) => paintWarnings(recording.warnings, color);
+  // The report says this itself as well.
+  const ignored = ignoredNote(recording);
   // About the comparison and not the sweep, so it stays out of the recording.
   const aboutBaseline = baseline?.scanned?.truncated ? [partialBaselineWarning(command.baseline!)] : [];
 
@@ -125,6 +130,7 @@ export function render(
           failOn: command.failOn,
           failed,
           ...(recording.client ? { client: recording.client } : {}),
+          ...(recording.ignored ? { ignored: recording.ignored } : {}),
           ...diff,
           warnings: [...recording.warnings, ...aboutBaseline],
           ...(command.full ? { recording } : {}),
@@ -141,7 +147,7 @@ export function render(
 
     const human: string[] = [];
     if (command.full) human.push(report(stderrColor), '');
-    else human.push(...warnings(stderrColor));
+    else human.push(...warnings(stderrColor), ...(ignored ? [ignored] : []));
     human.push(...paintWarnings(aboutBaseline, stderrColor));
     if (wrote) {
       human.push(wrote);
@@ -149,6 +155,7 @@ export function render(
       human.push(
         `${plural(diff.added.length, 'new finding')} (${flagged.length} at or above ${command.failOn}), ` +
           (diff.truncated ? '' : `${diff.removed.length} fixed, `) +
+          (diff.fixedOrIgnored ? `${diff.fixedOrIgnored.length} ignored or fixed, ` : '') +
           `${diff.unchanged} unchanged against ${command.baseline}.`,
       );
       if (failed) human.push(failure(diff, paint('red', 'Failing:')));
@@ -179,6 +186,7 @@ export function render(
 
   const out: string[] = [];
   if (command.full) out.push(report(stdoutColor), '');
+  else if (ignored) out.push(ignored, '');
   out.push(formatDiff(diff, { color: stdoutColor }));
   if (failed) out.push('', failure(diff, painter(stdoutColor)('red', 'Failing:')));
   return {

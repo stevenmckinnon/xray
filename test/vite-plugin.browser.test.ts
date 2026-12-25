@@ -111,6 +111,17 @@ describe.skipIf(!chromium)('in a page Vite serves', { timeout: 30_000 }, () => {
     await expect.poll(findings).toMatchObject({ 'font-size': 'low', color: 'high' });
   });
 
+  it('hands `ignore` to the client', async () => {
+    const { default: xray } = await import(PLUGIN);
+    const origin = await serve({ plugins: [xray({ ignore: ['.b'] })] });
+    await visit(origin);
+    const seen = await page!.evaluate(() => {
+      const xray = (window as any).__xray;
+      return { ignored: xray.inspect(document.querySelector('.b')).ignored, findings: xray.record({ minSeverity: 'ok' }).findings };
+    });
+    expect(seen).toEqual({ ignored: { by: 'ignore option', selector: '.b', reason: null, on: 'button.b' }, findings: [] });
+  });
+
   it.each([
     ['/', '/'],
     ['/app/', '/app/'],

@@ -90,6 +90,20 @@ export interface XrayOptions {
    * setting is throwing away.
    */
   axisMinTokens?: number;
+
+  /**
+   * Elements whose values are deliberate, as CSS selectors: `['.qr-code', '[data-brand]']`.
+   *
+   * Everything they match, and everything inside it, is left out of the page totals, the
+   * list of findings and recordings, and so out of `xray record`. Matched in the document,
+   * and not inside shadow trees, though a match on a host covers what is in it. A selector
+   * that does not parse is reported in the console and skipped.
+   *
+   * `data-xray-ignore` on an element does the same from the markup, and its value can say
+   * why: `data-xray-ignore="QR code must stay white"`. `__xray.diagnose().ignored` lists
+   * what was left out by either.
+   */
+  ignore?: string[];
 }
 
 /**
@@ -120,6 +134,7 @@ export interface ResolvedOptions {
   lengthTolerance: number;
   colorTolerance: number;
   axisMinTokens: number;
+  ignore: string[];
 }
 
 /**
@@ -135,6 +150,7 @@ export interface ClientConfig {
   lengthTolerance?: number;
   colorTolerance?: number;
   axisMinTokens?: number;
+  ignore?: string[];
 }
 
 /** ClientConfig after the client has filled in defaults. */
@@ -144,4 +160,5 @@ export interface RuntimeConfig {
   lengthTolerance: number;
   colorTolerance: number;
   axisMinTokens: number;
+  ignore: string[];
 }

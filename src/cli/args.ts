@@ -63,8 +63,9 @@ Options
   --format <format>     text | json | github. Default text
                         json prints only JSON on stdout; github prints GitHub
                         Actions annotations
-  --debug               Say whether the page's own client was used, and print the
-                        full underlying error when a run fails
+  --debug               Say whether the page's own client was used, list the elements
+                        it was told to ignore, and print the full underlying error
+                        when a run fails
   -v, --version         Print the version
   -h, --help            Show this
 

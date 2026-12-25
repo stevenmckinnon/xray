@@ -34,6 +34,7 @@ These run in CI on every pull request, apart from the benchmark. Run them before
 | `XRAY_REQUIRE_BROWSER=1 pnpm test` | Unit tests, and the `*.browser.test.ts` files, which drive Chromium. It builds first |
 | `pnpm --filter xray-playground typecheck` | The Vite playground against the package's own types |
 | `pnpm --filter xray-playground-next typecheck` | The same for the Next.js playground |
+| `pnpm --filter xray-playground build` | That a production build with Vite does not contain the client |
 | `pnpm --filter xray-playground-next build` | That a production build with Turbopack does not contain the client |
 | `pnpm --filter xray-playground-next build:webpack` | The same with webpack, which fails in a different way |
 | `pnpm guard:playground` | What a recording of the Vite playground says. It builds, and starts and stops the dev server itself |

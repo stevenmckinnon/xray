@@ -6,7 +6,7 @@ description: What xray does to your DOM, and what it admits it cannot see.
 The tool has to insert nodes into your page to resolve tokens in context, which could
 corrupt what it is measuring. These rules prevent that:
 
-- **Probes go inside the inspected element, never beside it.** A sibling changes
+- **Probes go inside the inspected element or in `<head>`, never beside it.** A sibling changes
   that element's own `:nth-child`/`:last-child` matching, which would corrupt the
   values being read off it. The cost of that choice is the element's *own* children:
   a probe is an element child, so for as long as one is present, `:last-child`,
@@ -15,8 +15,8 @@ corrupt what it is measuring. These rules prevent that:
 - **Everything injected is out of flow**, so it is not a flex or grid item
   and adds no gap, no track and no reordering.
 - **Everything is undone in a `finally`.** Two things touch more than the inspected
-  element: swapping a theme class on an ancestor, when a token or a style can only be read
-  that way, and exchanging `light` and `dark` in your media conditions, for
+  element: [swapping a theme class or attribute](#seeing-another-variant) on an ancestor,
+  when a token or a style can only be read that way, and exchanging `light` and `dark` in your media conditions, for
   the [`scheme` axis](/docs/how-it-works#the-system-colour-scheme-is-an-axis-too). Both are
   synchronous, so no frame is painted in the wrong variant, and both are undone even if
   something throws.
@@ -25,11 +25,33 @@ corrupt what it is measuring. These rules prevent that:
 The same holds for a full-page [`record()`](/docs/ci) sweep. `recordAsync()` gives the page
 a turn between slices, and nothing of xray's is in the page at that point.
 
+## Seeing another variant
+
+To see another theme, xray sometimes changes the class or attribute on the element that
+carries it, and changes it back in the same task. This happens when:
+
+- Only that element can match the theme, as with `html.dark`.
+- A token is overridden somewhere below it.
+- An element has its own rule for the other theme.
+- xray needs the base theme while another is on.
+
+No frame is painted in the other theme. Your page can still notice:
+
+- CSS animations that depend on the theme restart.
+- Transitions start and are cancelled, so `transitionrun`, `transitionstart` and
+  `transitioncancel` fire. A transition with a negative delay can be visible for a moment.
+- A custom element that observes the attribute gets `attributeChangedCallback` twice.
+- A `MutationObserver` sees the changes.
+
 ## While the overlay is open
 
-xray adds one element to the end of `<body>`, with its panel and toolbar in a shadow root.
-It takes clicks and presses, so your page does not act on them. Exiting removes the element
-and gives the page its input back.
+xray adds one element at the end of `<html>`, after `<body>`, with its panel and toolbar in a
+shadow root. It takes clicks and presses, so your page does not act on them. Exiting removes
+the element and gives the page its input back.
+
+While a modal dialog, a popover or a fullscreen element is open, that element sits inside it
+as its last child. A rule such as `dialog > :last-child` can then stop matching your own last
+element, until you exit xray or close the dialog.
 
 Flipping a theme class from the panel is the exception to all of this. You asked for it, so
 it stays until your app or a reload changes it.
@@ -60,7 +82,7 @@ When a report looks wrong, start here:
 __xray.diagnose();
 // {
 //   active: false,
-//   rules: 7,
+//   rules: 6,
 //   tokensInScope: 6,
 //   enumeratesCustomProperties: true,
 //   axes: [

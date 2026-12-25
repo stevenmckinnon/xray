@@ -69,11 +69,15 @@ export interface XrayOptions {
 
   /**
    * Treat a literal within this many CSS pixels of a token value as "off-scale"
-   * rather than unrelated. Default 1.
+   * rather than unrelated, if the token is named for the property. Never more than
+   * half the token's value. Default 1.
    */
   lengthTolerance?: number;
 
-  /** Max perceptual distance (ΔE-ish, OKLab) for a colour to count as near a token. Default 0.02. */
+  /**
+   * Max perceptual distance (ΔE-ish, OKLab) for a colour to count as near a token named
+   * for the property. Default 0.02.
+   */
   colorTolerance?: number;
 
   /**

@@ -55,10 +55,10 @@ shift twice, and you are inspecting the marketing page with the tool it markets.
 
 Three things are deliberate:
 
-- **`.btn-forked` hardcodes its values.** `height: 36px`, `border-radius: 3px`,
-  `#0f131a`, `#2b3341` and `#e6e9ef` each equal a token at `regular` density in the
-  `blueprint` theme, and none of them follow. xray reports five variant-locked findings on
-  it. Do not "fix" it.
+- **`.btn-forked` hardcodes its values.** `height: 36px`, `padding-inline: 16px`,
+  `border-radius: 3px`, `#0f131a`, `#2b3341` and `#e6e9ef` each equal a token at `regular`
+  density in the `blueprint` theme, and none of them follow. xray reports six variant-locked
+  findings on it. Do not "fix" it.
 - **Each verdict carries a live specimen** with one value chosen to earn that verdict from
   the real engine, at every theme and density. The table in
   `src/components/VerdictSpecimen.tsx` says which, and why two of them pin a variant.
@@ -71,7 +71,7 @@ If you change a token's value, change its hardcoded twin in the same commit and 
 result in the console, at blueprint and regular:
 
 ```js
-__xray.inspect(document.querySelector('.btn-forked')).counts; // high: 5
+__xray.inspect(document.querySelector('.btn-forked')).counts; // high: 6
 ```
 
 **The page has to pass its own tool.** Outside those deliberate elements every length and

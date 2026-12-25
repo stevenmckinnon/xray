@@ -75,17 +75,23 @@ listed as fixed, because a finding it did not reach may still be there.
 `--update-baseline` is refused with exit code `2` and the file is left alone. Raise
 `--max-elements` until the warning goes.
 
+xray 0.4 allowed a baseline recorded from part of a page. Comparing against one still works,
+with a warning, but findings in the rest of the page are listed as new. Record it again.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | No new findings at or above `--fail-on`. Also every completed run without a baseline, and every `--update-baseline` run that wrote the file |
 | `1` | New findings at or above `--fail-on`, which is `high` by default |
-| `2` | The run could not happen: a bad option, an unreachable page, no Playwright or Chromium, a `--wait` that timed out, a baseline that is missing or unreadable, or `--update-baseline` on a page larger than `--max-elements` |
+| `2` | The run could not happen: a bad option, a page that is unreachable, answers with HTTP 400 or above, or stops responding, no Playwright or Chromium, a `--wait` that timed out, a baseline that is missing or damaged, or `--update-baseline` on a page larger than `--max-elements` |
 
 At the default, a new locked value or a `var()` that resolves to nothing fails the build.
 `--fail-on medium` adds off-scale values and missing tokens with a fallback.
 `--fail-on low` adds drift and untokenised values.
+
+A redirect is judged by the page it ends on. To sweep an error page on purpose, such as your
+own 404, pass `--allow-http-errors`. The run then continues with a warning.
 
 ## GitHub Actions
 
@@ -139,7 +145,11 @@ on that line of the pull request. A summary goes to stderr, so it appears in the
 ```
 
 Without a baseline, every finding at or above `--fail-on` gets an annotation, and the run
-still exits `0`. A page larger than `--max-elements` adds one warning annotation.
+still exits `0`. A page larger than `--max-elements` adds one warning annotation, and so does
+a baseline that was recorded from part of a page.
+
+GitHub limits how many annotations it shows, to about 10 errors and 10 warnings per step and
+50 per run. The job log has the full list.
 
 ### json
 
@@ -199,7 +209,8 @@ itself, the same JSON that `--out` writes.
 | `--per-source <n>` | Elements to analyse per source location. Default 3 |
 | `--max-elements <n>` | Cap on elements swept. Default 2000 |
 | `--wait <selector>` | Wait for this selector to be visible before sweeping |
-| `--timeout <ms>` | How long to wait for the page, and then for `--wait`. Default 30000 |
+| `--timeout <ms>` | How long to wait for the page, and then for `--wait`. Default 30000. The sweep itself gets 120000, or this if it is longer |
+| `--allow-http-errors` | Sweep the page even if it answers with HTTP 400 or above |
 | `--full` | List every finding, and print the whole report as well as the comparison |
 | `--format <format>` | `text`, `json` or `github`. Default `text` |
 | `--debug` | Say which client did the sweep, and print the full underlying error when a run fails. `XRAY_DEBUG=1` does the same |
@@ -221,7 +232,8 @@ it and keep a second baseline.
 
 <Callout title="Upgrading from 0.4">
   Baselines from 0.4 still load. Some verdicts are different in 0.5.0, so the first
-  comparison can list findings your code did not cause. Read them, then record the baseline
+  comparison can list findings your code did not cause. A page that answers with an HTTP error
+  is now exit code `2`. Read them, then record the baseline
   again with `--update-baseline`.
 </Callout>
 

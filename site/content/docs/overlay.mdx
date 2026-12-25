@@ -6,8 +6,9 @@ description: The toolbar, pinning, the keyboard, touch, the findings list and Co
 Press `⇧⌘X` (`Ctrl+Shift+X` off Apple) to start. Point at an element and a panel lists
 what xray found on it, worst first.
 
-While xray is active, clicks and taps go to xray and not to your page. Scrolling still
-works.
+While xray is active, clicks and taps go to xray and not to your page. That includes
+double-clicks, right-clicks and middle-clicks. The browser's own right-click menu still
+opens. Scrolling still works, and so do clicks your code makes, such as `button.click()`.
 
 ## The toolbar
 
@@ -21,7 +22,10 @@ A toolbar stays on screen for as long as xray is active. It shows:
 
 Click an element to pin it. The panel stays put, so you can scroll, read and use its
 buttons. Click another element to move the pin. Click the same element, or press `Esc`,
-to release it.
+to release it. Disabled controls can be pinned too.
+
+To pin from the console or from your own code, call
+[`__xray.pin(element)`](/docs/reference#console-api).
 
 ## The keyboard
 
@@ -43,13 +47,31 @@ list.
 xray leaves arrow keys alone while you are typing in a field, and the hotkey does not start
 it from there.
 
+The keys xray uses do not reach your page, so an open dialog stays open while you press `Esc`
+to unpin and exit. The exception is a capture listener that your page put on `window` before
+xray started. It hears the key first.
+
 ## Touch
 
 Tap an element to inspect and pin it. In a window under 480px wide the panel is a sheet
 that scrolls inside itself and keeps off the element you tapped when there is room.
 
+Every control is at least 44 by 44 pixels on a touch screen.
+
 A phone has no hotkey, so run `__xray.start()` from remote dev tools, or call it from a
 button of your own in development.
+
+## Dialogs, popovers and fullscreen
+
+xray works while a modal dialog, a popover or a fullscreen element is open. You can inspect
+what is inside it, and the panel stays on top. xray puts its own element inside the dialog
+to do this, which [your CSS can notice](/docs/safety#while-the-overlay-is-open).
+
+## Iframes
+
+xray cannot see inside an iframe. While it is active, pressing a frame pins the `<iframe>`
+element, and what is in the frame cannot be clicked or scrolled. `Tab` can still move the
+keyboard into a frame. Click the page to bring it back.
 
 ## In the panel
 
@@ -90,5 +112,5 @@ between entries, `Home` and `End` go to the first and last, and `Enter` chooses 
 
 xray scans again when you flip an axis, when the page changes its own theme, and when
 stylesheets change. When the content of the page changes, it marks the totals as out of
-date and shows a Rescan button. It stops scanning on its own if a page keeps changing its
-styles.
+date and shows a Rescan button. If the page keeps changing its styles, xray stops after five
+scans of its own and leaves the next one to the Rescan button.

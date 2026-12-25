@@ -10,7 +10,7 @@ another theme, another density or another mode. The verdicts are ordered by the 
 | --- | --- | --- |
 | **Locked** | high | The literal equals a token that _varies_ across a theme, mode or density axis. Correct in the variant you are viewing, wrong in the others it lists. |
 | **Missing token** | high or medium | A `var()` names a custom property that is not in scope at this element. High when the declaration is dropped, medium when a fallback value renders. |
-| **Off-scale** | medium | Within a pixel, or perceptually within ΔE 0.02, of a token, but not equal to it. |
+| **Off-scale** | medium | Close to a token named for this property, but not equal to it: within a pixel, or within ΔE 0.02 for a colour. For a token under 2px the limit is half its value. |
 | **Drift** | low | Equals a token, and renders correctly in every variant today. It will not follow the token when the token changes. |
 | **Untokenised** | low | Matches no token named for this property. It may be what you meant. |
 | **Tokenised** | ok | The value comes from a token. |
@@ -35,13 +35,19 @@ A literal that happens to equal a *constant* token is untidy. A literal that equ
 a token which *varies* is a bug you cannot see, because you are looking at the one
 variant where it happens to be correct.
 
-If your own CSS already gives the element the right value in the other variant, nothing
-is broken, so xray calls it drift:
+If your own CSS sets the value for the other variant, xray calls it drift and never locked.
+You handled that variant on purpose, so nothing is broken there, even if the value you chose
+is not the token's. Tailwind's `bg-white dark:bg-zinc-900` is the usual case:
 
 ```css
 .card { background-color: #ffffff; }
-.dark .card { background-color: #161616; } /* equals the token's dark value */
+.dark .card { background-color: #18181b; } /* --background is #111111 in dark */
 ```
+
+The message says what your rules do there: "rgb(255, 255, 255) is exactly --background. In
+dark the page's own rules make it rgb(24, 24, 27), not the token."
+
+Only the variants your CSS does not handle are listed as wrong.
 
 ## Missing tokens and fallbacks
 
@@ -75,8 +81,15 @@ Between 1px and 48px there are enough values that nearly every literal equals so
 `padding: 13px` equalling a line height token is arithmetic, not intent.
 
 - A length that only matches tokens with unrelated names is reported as untokenised. The
-  same goes for a near miss: it is off-scale only if the token is named for the property.
+  same goes for a near miss, of a length or a colour: it is off-scale only if the token is
+  named for the property.
 - A colour that only matches tokens with unrelated names is reported as drift, and the
   message says that no token is named for the property.
+- A token named for what sits on a surface, `on-*` or `*-foreground`, does not count as named
+  for a background. A token named for a background does not count as named for text.
+- A Tailwind v3 colour such as `rgb(59 130 246 / var(--tw-bg-opacity))` is hardcoded. The
+  variable in it is the opacity.
+- Widths, heights, insets, margins and border widths are compared as they were declared, not
+  as they were laid out.
 - A rule's own variables are never offered as the token it should have used.
 - A token sized by the viewport, such as `100vh`, never explains a fixed length.

@@ -12,7 +12,7 @@ npm install -D @stevenmckinnon/xray
 
 ## Start in 30 seconds
 
-**Vite** (5, 6 or 7):
+**Vite** (5, 6, 7 or 8):
 
 ```ts
 // vite.config.ts
@@ -32,7 +32,7 @@ export default defineConfig({
 import { withXray } from '@stevenmckinnon/xray/next';
 
 export default withXray({
-  // your config
+  // your config, as an object or a function
 });
 ```
 
@@ -85,7 +85,7 @@ border-width       1px                                         Drift
   --salt-size-divider-strokeWidth                               Copy
 ```
 
-A linter that reads source can tell you `28px` is not a `var()`. It cannot tell you that `28px` is `--salt-size-base`, or that the token has five values across five densities. That needs a resolved cascade, so xray asks the browser.
+A linter that reads source can tell you `28px` is not a `var()`. It cannot tell you that `28px` is `--salt-size-base`, or that the token is 20px, 28px, 36px or 44px depending on the density. That needs a resolved cascade, so xray asks the browser.
 
 ## What the verdicts mean
 
@@ -93,7 +93,7 @@ A linter that reads source can tell you `28px` is not a `var()`. It cannot tell 
 | --- | --- | --- | --- | --- |
 | **Locked** | `LOCKED` | `variant-locked` | high | Equals a token that changes with a theme, mode or density. Right in the variant you are viewing, wrong in the ones listed. |
 | **Missing token** | `UNRESOLVED` | `unresolved` | high or medium | A `var()` names a token that is not in scope here. High when the declaration is dropped, medium when a fallback value renders. |
-| **Off-scale** | `OFF-SCALE` | `off-scale` | medium | Close to a token but not equal to it: within 1px, or within ΔE 0.02 for a colour. |
+| **Off-scale** | `OFF-SCALE` | `off-scale` | medium | Close to a token named for this property, but not equal to it: within 1px (or half the token's value, if that is less), or within ΔE 0.02 for a colour. |
 | **Drift** | `DRIFT` | `literal` | low | Equals a token, and nothing is wrong today. It will not follow the token when the token changes. |
 | **Untokenised** | `UNTOKENISED` | `untokenized` | low | Matches no token named for this property. This may be what you meant. |
 | **Tokenised** | not listed | `tokenized` | ok | The value comes from a token. |
@@ -147,7 +147,7 @@ xray({
 
 In Next.js, pass them as props to `<Xray />`, except `source`, which goes in the second argument to `withXray`.
 
-`mod` is Cmd on a Mac and Ctrl elsewhere. `'shift shift'` means tap Shift twice. The dev server prints the binding when it starts, and a binding it cannot parse is an error at startup.
+`mod` is Cmd on a Mac and Ctrl elsewhere. `'shift shift'` means tap Shift twice. The dev server prints the binding, and a binding it cannot parse is an error at startup.
 
 ## In CI
 
@@ -182,7 +182,7 @@ Failing: 1 new finding. Fix it, or re-record with --update-baseline.
 | --- | --- |
 | `0` | No new findings at or above `--fail-on`, which is `high` by default. Also every run without a baseline |
 | `1` | New findings at or above `--fail-on` |
-| `2` | The run could not happen: a bad option, an unreachable page, no browser, an unreadable baseline, `--update-baseline` on a page larger than `--max-elements` |
+| `2` | The run could not happen: a bad option, a page that is unreachable, stops responding or answers with HTTP 400 or above, no browser, a missing or damaged baseline, `--update-baseline` on a page larger than `--max-elements` |
 
 `--format json` prints JSON for a script. `--format github` prints annotations that GitHub shows on the lines of a pull request. A workflow that uses it:
 
@@ -218,6 +218,8 @@ jobs:
 ```js
 __xray.start(); // open the overlay
 __xray.stop(); // close it
+__xray.pin(document.querySelector('.card')); // pin the overlay to an element
+__xray.unpin(); // let go of it
 __xray.inspect(document.querySelector('.card')); // one element
 __xray.record(); // the whole page, aggregated by source location
 await __xray.recordAsync(); // the same recording, without blocking the page
@@ -233,7 +235,7 @@ __xray.refresh(); // read the stylesheets again
 - **Vite and Next.js only.** Anywhere else, load `dist/client.js` yourself and call `__xrayClient.start()`.
 - **Lengths and colours only.** Shadows, gradients, transitions and font stacks are not checked. Neither are hardcoded `calc()` expressions and percentages.
 - **Cross-origin stylesheets** cannot be read, so values they set are not checked. The panel warns you when a page has one.
-- **Closed shadow roots** cannot be entered.
+- **Closed shadow roots and iframes** cannot be entered. Pressing a frame pins the `<iframe>` itself.
 - **Container query conditions** are not evaluated. A finding that depends on one carries a warning.
 - **The system colour scheme** is not modelled when it is handled by a cross-origin stylesheet, or only inside a shadow root. The panel warns you about both. When a page also has a `.dark` class or similar, that is the axis xray checks.
 - **Switching `scheme` in the panel** changes the page's own CSS. It does not reach `matchMedia()`, `<picture media>`, iframes or images.
@@ -245,7 +247,7 @@ __xray.refresh(); // read the stylesheets again
 
 The Vite plugin only applies to the dev server. `withXray` returns your config untouched outside development, and `<Xray />` loads the client behind a `NODE_ENV` check that both Next bundlers remove from a production build. CI builds [`playground-next/`](playground-next) with Turbopack and webpack and searches the output to confirm it.
 
-In development the client is about 220 kB (59 kB gzipped). It is not minified, so a stack trace through it can be read.
+In development the client is about 290 kB (79 kB gzipped). It is not minified, so a stack trace through it can be read.
 
 ## This repo
 

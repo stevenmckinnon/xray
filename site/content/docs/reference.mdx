@@ -9,7 +9,7 @@ description: Options, the console API, source links, and the honest list of limi
 xray({
   hotkey: 'mod+shift+x', // string, array of strings, or false
   source: true, // stamp data-xray-src on JSX
-  lengthTolerance: 1, // px within which a literal counts as off-scale
+  lengthTolerance: 1, // px within which a literal counts as off-scale, at most half the token
   colorTolerance: 0.02, // OKLab distance for the same
   axisMinTokens: 3, // tokens a selector must move to count as an axis
   // axes: [['[data-mode=light]', '[data-mode=dark]']], // see below
@@ -48,7 +48,8 @@ So it tells you:
 
 ```js
 __xray.diagnose().dismissedAxes;
-// [{ name: 'dark', variants: ['base', 'dark'], tokens: 2 }]
+// [{ name: 'dark', variants: ['base', 'dark'], tokens: 2,
+//    why: 'changes 2 tokens, and axisMinTokens is 3' }]
 ```
 
 If your theme is in there, set `axisMinTokens: 2`.
@@ -66,12 +67,23 @@ not.
 | `stop()` | Close it, and undo a flip of the `scheme` axis |
 | `toggle()` | Whichever of the two applies |
 | `active` | Whether the overlay is open |
+| `pin(element)` | Pin the overlay to an element, as clicking it would. Starts xray if it is off. Does nothing if `element` is not an element on the page |
+| `unpin()` | Let go of the pinned element, and leave xray on |
 | `inspect(element)` | Analyse one element |
 | `record(options)` | Sweep the page, aggregated by source location |
 | `recordAsync(options)` | The same recording, without blocking the page |
 | `report(options)` | `record()` as text |
 | `diagnose()` | What xray can and cannot see |
 | `refresh()` | Read the stylesheets again. Aborts a sweep in progress |
+| `invalidate()` | Say that the stylesheets have changed. While xray is off they are read again when next needed. The Vite plugin calls this after a CSS update |
+
+For the types, import them once. This declares `window.__xray`:
+
+```ts
+import type {} from '@stevenmckinnon/xray/client';
+```
+
+The `./client` export is a script for a `<script>` tag, not a module to import at run time.
 
 ### inspect
 
@@ -130,6 +142,14 @@ The plugin stamps `data-xray-src="file:line:col"` onto DOM-producing JSX element
 development. React dropped `_debugSource` in 19, so xray adds its own attribute. It only
 touches lowercase tags, so component props are never changed.
 
+HTML, SVG and custom elements get a source link. Elements of other renderers, such as React
+Three Fiber's `<mesh>`, are left alone. Some names belong to both, so `<path>`, `<line>`,
+`<text>`, `<audio>`, `<source>` and `<font>` get a link only when they are written directly
+inside another DOM element.
+
+On Vite, paths are relative to the Vite root, and a file outside it starts with `../`. Paths
+use forward slashes on Windows too.
+
 Clicking the source line in the panel opens your editor through the dev server:
 `/__open-in-editor` on Vite and `/__nextjs_launch-editor` on Next.js. If neither is there,
 the path is copied to the clipboard and the panel says so.
@@ -143,19 +163,24 @@ reported against the line where you used the component.
 
 - **Vite and Next.js only.** There is no webpack or Rspack integration. Elsewhere, [load the client yourself](/docs/setup#neither-integration-ships-to-production), without source links.
 - Source links need JSX in a `.jsx` or `.tsx` file. Vue and Svelte templates are not stamped.
+- Next 15.0 to 15.2 do not know the `turbopack` config key. Next prints a warning about it, and there are no source links with Turbopack. webpack is not affected.
+- Vite opens files relative to the folder you started it in, not its `root`. If you run `vite some-folder` from elsewhere, the source line in the panel does not open your editor.
+- In Next.js, `inspect()` in the console can be out of date after a CSS edit if xray is off and you have used it before. Run `__xray.refresh()` first. Starting the overlay always reads the stylesheets again.
+- In a browser without the Popover API, a dialog can cover the overlay, and a `transform` or `filter` on `<html>` can misplace it.
+- A fullscreen `<video>` cannot contain the overlay.
 
 **What it checks**
 
 - Only lengths and colours. Shadows, gradients, transitions and font stacks are not checked.
 - Hardcoded percentages and `calc()` expressions are skipped.
+- A token whose value is `currentColor` is never offered as a match.
 - Shorthands carrying a `var()`, such as `padding: 0 var(--x)`, cannot be split by the CSSOM, so they are reported against the shorthand and not a side.
 
 **What it can read**
 
 - Rules in cross-origin stylesheets are invisible, so values they set are not checked, and a value they override may be reported as if it applied. The panel warns when this applies. Token values are unaffected, because the browser resolves those.
-- Closed shadow roots cannot be entered.
+- Closed shadow roots and iframes cannot be entered.
 - Container query conditions are not evaluated. A rule whose value disagrees with the browser is dropped. A finding that still depends on one carries a warning.
-- `!important` inside `@layer` inverts layer order, and xray does not model that inversion.
 - When several `@scope` blocks style one element, which one is nearer is not taken into account.
 
 **The colour scheme**

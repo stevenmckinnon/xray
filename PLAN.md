@@ -322,6 +322,13 @@ size, sweep speed, the Salt sample) are re-measured.
 
 ## Outstanding
 
-- Wider framework support (SvelteKit, Astro, Nuxt, plain webpack).
+- Wider framework support: Astro, SvelteKit, Nuxt, Remix, and plain webpack or Rspack.
+- Only run in Chromium. Firefox and Safari are not tested, including the overlay's `z-index` fallback for browsers without the Popover API.
+- Vite 5 and 6 are claimed and not run in CI, which covers 7 and 8. Next is only run on 16.3.
+- Next 15.0 to 15.2 do not know the `turbopack` config key, so there are no source links with Turbopack.
+- Source links are stamped relative to the Vite root, while Vite's open-in-editor resolves from the working directory. `vite some-folder` gives links that do not open.
+- Next has no HMR hook like Vite's, so a console `inspect()` can be stale after a CSS edit while xray is off.
+- xray cannot see inside iframes or closed shadow roots.
+- Pinch zoom and real screen readers are not tested.
+- The type of `diagnose().dismissedAxes` lacks the `why` that is returned.
 - The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.
-- `src/plugin/source-transform.ts` stamps paths relative to the Vite root, while open-in-editor resolves from the working directory.

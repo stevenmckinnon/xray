@@ -10,14 +10,14 @@ configure. This page explains how each part works.
 
 The computed value of an unregistered custom property is the substituted token
 stream: `calc(0.5 * 8px)`, not `4px`. So xray has no calc evaluator and no unit resolver.
-It hands the value back to the engine: a probe element declares
-`letter-spacing: var(--token)` and the computed length is read back.
+It hands the value back to the engine: a probe element uses it as its `letter-spacing`
+and `color`, and the computed values are read back.
 
 Anything the engine can resolve, xray can read: nested `var()` chains, `calc()`,
-`rem`, `em`, `oklch()`.
+`rem`, `em`, and colours in `oklch()`, `lab()`, `lch()` and the other CSS colour spaces.
 
-Probes live *inside* the element being inspected, so every token resolves in that
-element's real cascade context.
+The value is read from the element being inspected, and the probe takes that element's font
+and colour scheme, so every token resolves in its real cascade context.
 
 ## Axes are discovered, not configured
 
@@ -28,6 +28,15 @@ the axis.
 - `.salt-theme.salt-density-high` and `.salt-theme.salt-density-medium` give a **density** axis. `.salt-theme` is common to both, so it is context, not axis.
 - `.salt-theme[data-mode=light]` and `[data-mode=dark]` give a **mode** axis, from an attribute and not a class.
 - `:root` and `.dark` give a **dark** axis, where the bare `:root` block is the base variant.
+
+A theme that only `<html>` can match, such as `html.dark` or `:root[data-theme=dark]`, works
+the same way. So does one written as `:root:not(.dark)`. A theme and a density on one page are
+two axes. An attribute selector that matches part of a value, such as `[class*=dark]`, does
+not make a variant.
+
+The variants of a component are not a theme. Bootstrap's `.btn-primary` changes several
+tokens, but only the button reads them, so it is not an axis. `diagnose().dismissedAxes` lists
+it with the reason.
 
 The playground checks this against `@salt-ds/theme` (1,831 tokens, five densities,
 `[data-mode]`) and a shadcn-style `:root`/`.dark` sheet in `oklch()`. Neither needs any
@@ -93,7 +102,8 @@ subtree, so a hardcoded `20px` inside it renders identically at every density. I
 drift, not a lock. Probing at the element sees that, and the axis's token list cannot.
 
 When other rules also style the element in the other variants, xray checks what it renders
-there as well, and only lists the variants that come out wrong.
+there as well, and only lists the variants your CSS does not handle. To do that it can
+[put the page in another variant](/docs/safety#seeing-another-variant) for an instant.
 
 ## The cascade is modelled, not guessed
 
@@ -105,9 +115,13 @@ itself, and sorts by importance, origin, `@layer`, specificity and document orde
 That is how it recovers what was authored.
 
 It understands CSS nesting, `@media`, `@supports`, `@layer`, `@scope`, `@import` and
-escaped class names such as Tailwind's `.p-\[13px\]`. A rule inside `@container` is
-checked against what the browser computed, and set aside when the two disagree. That check
-is not possible for sizes, margins and offsets, because layout changes them.
+escaped class names such as Tailwind's `.p-\[13px\]`. `!important` reverses layer order, as
+it does in the browser. Logical properties such as `padding-inline-start` compete with the
+physical ones.
+
+The declaration that wins is then checked against what the browser computed, and the finding
+is dropped when the two disagree. That check is not possible for sizes, margins, offsets and
+border widths, because layout changes them, or while a property is animating.
 
 Matching is bucketed by the rightmost compound selector, the way a browser does it,
 so hovering an element does not test it against every rule in the document. That
@@ -127,7 +141,8 @@ the rules it parsed.
 
 At medium density `8px` is `--salt-spacing-100`, `--salt-curve-200`,
 `--salt-size-unit` and several others. Candidates are ranked by how well the name fits
-the property, and the panel offers the best one with the rest behind a button. A length
+the property, and the panel offers the best one with the rest behind a button. When two fit
+equally well, the one offered is the same on every run. A length
 whose matches all fail the bar is reported as untokenised.
 
 ## Sweeping a page
@@ -136,9 +151,9 @@ whose matches all fail the bar is reported as untokenised.
 sampled per source location, because the fiftieth row of a list is the same JSX line as
 the first. Token values are cached per theme context.
 
-On the benchmark page of 3,000 elements and 1,500 tokens, a sweep takes about half a
-second, around eight times faster than in 0.4.2. `recordAsync()` does the same work in
-slices of about 10ms. Run `pnpm bench` in the repo to measure it on your machine.
+When elements have to be read in another variant, xray reads many of them in one change of
+the page, not one change for each. `recordAsync()` does the same work in slices of about
+10ms. Run `pnpm bench` in the repo to measure a sweep on your machine.
 
 ## Flipping axes
 

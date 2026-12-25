@@ -27,6 +27,14 @@ const FORM = (names: string[]) => `<main>
 const POPOVER = (names: string[]) => `<div>
   <form class="pop" popover tabindex="0"><label class="one">one</label>${controls(names)}</form></div>`;
 
+/**
+ * When to take a page for hung. Nothing waits this long unless something is wrong, and a
+ * machine with ten times too much to do can take half a minute over what takes one second.
+ */
+const HUNG_MS = 120_000;
+/** How many names go on one form. All on their own is a few hundred runs, which such a machine never finishes. */
+const TOGETHER = 8;
+
 describe.skipIf(!chromium)('a form whose controls are named after its properties', () => {
   let browser: Browser;
   beforeAll(async () => {
@@ -130,7 +138,7 @@ describe.skipIf(!chromium)('a form whose controls are named after its properties
         errorsOf.set(page, []);
         page.on('pageerror', (error) => errorsOf.get(page)!.push(error.message));
         page.on('console', (message) => message.type() === 'error' && errorsOf.get(page)!.push(message.text()));
-        page.setDefaultTimeout(8000);
+        page.setDefaultTimeout(HUNG_MS / 2);
         return page;
       };
       const run = async (page: Page, names: string[]): Promise<string> => {
@@ -140,7 +148,7 @@ describe.skipIf(!chromium)('a form whose controls are named after its properties
         await page.evaluate((body) => (document.body.innerHTML = body), html(names));
         let timer: NodeJS.Timeout;
         // A page that hangs never answers, and what is wanted then is the name.
-        const late = new Promise<string>((resolve) => (timer = setTimeout(() => resolve(`no answer ${errors}`), 20_000)));
+        const late = new Promise<string>((resolve) => (timer = setTimeout(() => resolve(`no answer ${errors}`), HUNG_MS)));
         const done = use(page).then(
           (steps) => JSON.stringify({ steps, errors }),
           (error: Error) => `${error.message.split('\n')[0]} ${errors}`,
@@ -190,22 +198,26 @@ describe.skipIf(!chromium)('a form whose controls are named after its properties
       expect(names.length).toBeGreaterThan(250);
 
       const wrong: string[] = [];
-      const left = [...names];
+      const left = Array.from({ length: Math.ceil(names.length / TOGETHER) }, (_, i) => names.slice(i * TOGETHER, (i + 1) * TOGETHER));
       const work = async () => {
         let page = await fresh();
-        for (let name = left.shift(); name; name = left.shift()) {
-          const answer = await run(page, [name]);
+        for (let group = left.shift(); group; group = left.shift()) {
+          const answer = await run(page, group);
           if (answer === plain) continue;
           // From the first thing that went differently.
           let same = 0;
           while (answer[same] === plain[same]) same++;
-          wrong.push(`${name}: ...${answer.slice(answer.startsWith('{') ? Math.max(0, same - 40) : 0, same + 200)}`);
+          wrong.push(`${group}: ...${answer.slice(answer.startsWith('{') ? Math.max(0, same - 40) : 0, same + 200)}`);
+          // Now, as there is no telling whether the rest will finish in time.
+          console.error(wrong.at(-1));
+          // Then each by itself, for which of them it is.
+          if (group.length > 1) left.unshift(...group.map((name) => [name]));
           void page.close();
           page = await fresh();
         }
         await page.close();
       };
-      await Promise.all(Array.from({ length: 6 }, work));
+      await Promise.all(Array.from({ length: 4 }, work));
       expect(wrong.sort()).toEqual([]);
       expect(await run(page, names)).toBe(plain);
       await page.close();

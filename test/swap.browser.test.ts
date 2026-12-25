@@ -316,6 +316,61 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
         expect(await page.evaluate(() => window.scrollY)).toBe(smooth ? 500 : bottom);
       });
 
+      it('does not leave the panel unsure of what the mouse was moving over when xray was started', async () => {
+        await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
+        await scrolledTo(1e6);
+        const stale = await page.evaluate(async () => {
+          const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+          const el = document.querySelector('#t')!;
+          const { x, y } = el.getBoundingClientRect();
+          const isSure = () => {
+            const panel = document.querySelector('[data-xray]')!.shadowRoot!.querySelector('.panel')!.textContent!;
+            return panel.includes('Locked') && !panel.includes('not checked');
+          };
+          let stale = 0;
+          for (let i = 0; i < 60; i++) {
+            await wait(i % 17); // anywhere in a frame
+            window.__xray!.start();
+            el.dispatchEvent(new MouseEvent('mousemove', { clientX: x + 2, clientY: y + 2, bubbles: true }));
+            const until = performance.now() + 1500;
+            while (!isSure() && performance.now() < until) await wait(20);
+            if (!isSure()) stale++;
+            window.__xray!.stop();
+          }
+          return stale;
+        });
+        expect(stale).toBe(0);
+      }, 120_000);
+
+      it('goes over a pinned element again once the page has stopped scrolling, and says "Pinned" once', async () => {
+        await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
+        await scrolledTo(1e6);
+        await page.evaluate(() => window.__xray!.start());
+        await page.locator('.toolbar[data-scan="done"]').waitFor();
+        const during = await page.evaluate(async () => {
+          const root = document.querySelector('[data-xray]')!.shadowRoot!;
+          const live = root.querySelector('.live')!;
+          const said: string[] = ((window as never as { said: string[] }).said = []);
+          new MutationObserver(() => said.push(live.textContent!)).observe(live, { childList: true, characterData: true, subtree: true });
+          window.scrollTo({ top: 500, behavior: 'smooth' });
+          // Until it is under way, however long that takes.
+          const from = window.scrollY;
+          while (window.scrollY === from) await new Promise((resolve) => requestAnimationFrame(resolve));
+          // Or it would have it all from the scan.
+          window.__xray!.refresh();
+          window.__xray!.pin(document.querySelector('#t')!);
+          return { panel: root.querySelector('.panel')!.textContent, at: window.scrollY };
+        });
+        expect(during.at).toBeGreaterThan(500);
+        expect(during.panel).toContain('was being scrolled');
+        expect(during.panel).not.toContain('Locked');
+        await expect.poll(() => page.locator('.panel').textContent(), { timeout: 5000 }).toContain('Locked');
+        expect(await page.locator('.panel').textContent()).not.toContain('not checked');
+        // Not before it was there, and not by stopping it on the way.
+        expect(await page.evaluate(() => window.scrollY)).toBe(500);
+        expect(await page.evaluate(() => (window as never as { said: string[] }).said)).toEqual([expect.stringMatching(/^Pinned p#t/)]);
+      });
+
       it('does not keep a sweep waiting for a page that draws no frames, or for one that was stopped', async () => {
         await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
         await scrolledTo(1e6);

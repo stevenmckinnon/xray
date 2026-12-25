@@ -90,6 +90,8 @@ const STEP_KEYS: Record<string, Step> = {
 
 /** Long enough for a burst of changes to finish, short enough to feel like the same event. */
 const SETTLE_MS = 120;
+/** How often to ask whether a page that was being scrolled is still yet. */
+const STILL_MS = 50;
 /**
  * How many scans the page may cause before xray waits to be asked.
  *
@@ -147,6 +149,7 @@ class Xray implements XrayApi {
   private reports = new WeakMap<Element, CachedReport>();
   private frame = 0;
   private moveFrame = 0;
+  private againTimer = 0;
   private refreshTimer = 0;
   private refreshCause: Cause = 'page';
   /** Sweeps in flight, ours and any `recordAsync` caller's. */
@@ -339,6 +342,7 @@ class Xray implements XrayApi {
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.moveFrame);
     this.moveFrame = 0;
+    clearTimeout(this.againTimer);
     clearTimeout(this.refreshTimer);
     this.refreshTimer = 0;
     clearTimeout(this.scanTimer);
@@ -648,6 +652,8 @@ class Xray implements XrayApi {
    * The page can switch its own theme or toggle a class at any moment, and nothing
    * tells us. Rather than show an answer that has quietly stopped being true, a hit
    * is only a hit when the context it was computed in still matches.
+   *
+   * One that leaves something out because the page is being scrolled is not kept at all.
    */
   private reportFor(el: Element): ElementReport {
     const hit = this.reports.get(el);
@@ -658,8 +664,24 @@ class Xray implements XrayApi {
       if (hit.theme !== theme) this.resolver?.invalidate();
     }
     const report = this.inspect(el);
+    const passing = this.resolver?.passing;
+    if (passing) {
+      this.reports.delete(el);
+      this.renderAfter(passing);
+      return report;
+    }
     this.reports.set(el, { report, theme: this.themeOf(el), state: stateOf(el) });
     return report;
+  }
+
+  /** Go over whatever is showing again, once the reason for leaving something out is gone. */
+  private renderAfter(stands: () => boolean): void {
+    clearTimeout(this.againTimer);
+    // Asked rather than told, as a scroller that is taken off the page never says it stopped.
+    this.againTimer = setTimeout(() => {
+      if (stands()) this.renderAfter(stands);
+      else if (this.current) this.render(this.current);
+    }, STILL_MS) as unknown as number;
   }
 
   private themeOf(el: Element): string {

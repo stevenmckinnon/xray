@@ -1712,6 +1712,14 @@ export class TokenResolver {
     return out;
   }
 
+  /**
+   * For a report just made that leaves something out for a reason that passes by itself:
+   * whether the reason still stands. Null for any other report.
+   */
+  get passing(): (() => boolean) | null {
+    return this.held?.passes ? this.held.stands : null;
+  }
+
   /** What a report about an element styled by `collected` should say was not checked. */
   warningsFor(collected: Collected): string[] {
     const warnings = this.schemeWarningsFor(collected);

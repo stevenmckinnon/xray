@@ -14,6 +14,8 @@ import { native } from './cssom.js';
 /** Why the page was left as it was, and whether that is still a reason to. */
 export interface Hold {
   why: string;
+  /** It ends without anybody doing anything about it. */
+  passes: boolean;
   stands(): boolean;
 }
 
@@ -139,12 +141,13 @@ export function keepScroll(elements: Element[]): PutBack | Hold {
 
   for (const { el } of places) {
     // Putting it back would stop it there.
-    if (isMoving(el)) return { why: 'this page was being scrolled at the time. Scan again once it is still', stands: () => isMoving(el) };
-    if (settling) return { why: 'xray had only just started listening for scrolling, and cannot tell yet whether this page is still. Scan again', stands: () => settling !== null };
+    if (isMoving(el)) return { why: 'this page was being scrolled at the time. Scan again once it is still', passes: true, stands: () => isMoving(el) };
+    if (settling) return { why: 'xray had only just started listening for scrolling, and cannot tell yet whether this page is still. Scan again', passes: true, stands: () => settling !== null };
     // It could settle on something else than it had.
     if (snaps(el)) {
       return {
         why: 'something here that is scrolled snaps into place, and might not go back to where it was. Scroll it to the start and scan again',
+        passes: false,
         stands: () => native(el, 'isConnected') && isScrolled(el) && snaps(el),
       };
     }
@@ -160,6 +163,7 @@ export function keepScroll(elements: Element[]): PutBack | Hold {
     if (places.every(isBack)) return true;
     failed = {
       why: 'checking them moved something you had scrolled, and xray could not put it back. Reload the page and scan again',
+      passes: false,
       stands: () => true,
     };
     return false;

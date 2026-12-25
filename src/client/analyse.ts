@@ -11,7 +11,7 @@
 import { isPlausible, rankScored, type Ranked } from './affinity.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
 import { flowOf, inlineStyle, matchedRules, mayFollowAxis, mayFollowScheme, native, ownTokens, specifiedValue, usuallyPhysical, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
-import { activeVariant, isSchemeAxis, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type TokenIndex, type TokenResolver } from './tokens.js';
+import { activeVariant, isSchemeAxis, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type RenderWant, type TokenIndex, type TokenResolver } from './tokens.js';
 
 import type { FindingKind, Severity } from '../shared/types.js';
 
@@ -290,6 +290,22 @@ export class ProbeNeeded extends Error {
   }
 }
 
+/**
+ * An analysis that cannot finish without knowing how the element renders in another variant.
+ * Restyling the page tells as much about a thousand elements as about one, so a sweep
+ * collects the `wants` of all of them and has them worked out together.
+ */
+export class RenderNeeded extends ProbeNeeded {
+  constructor(
+    resolver: TokenResolver,
+    readonly wants: RenderWant[],
+  ) {
+    super(() => {
+      for (const _ of resolver.render(wants)) continue;
+    });
+  }
+}
+
 /** Where a value is being judged. */
 interface Scope {
   el: Element;
@@ -297,6 +313,8 @@ interface Scope {
   resolver: TokenResolver;
   collected: Collected;
   deferProbes: boolean;
+  /** What would have to be rendered to finish, filled in only when putting probes off. */
+  wants: RenderWant[];
   /** Tokens that cannot explain this value, because the same block set them. */
   own: ReadonlySet<string>;
   prop: string;
@@ -330,6 +348,7 @@ export function analyseElement(
   const flow = flowOf(computed);
   let certain: CollectedRule[] | null = null;
   const findings: Finding[] = [];
+  const wants: RenderWant[] = [];
 
   for (const prop of ALL_PROPS) {
     const computedValue = computed.getPropertyValue(prop).trim();
@@ -363,12 +382,14 @@ export function analyseElement(
       if (options.deferProbes && !resolver.hasIndex(el)) throw new ProbeNeeded(() => resolver.index(el));
       index = resolver.index(el);
     }
-    const scope: Scope = { el, index, resolver, collected, deferProbes: options.deferProbes === true, own: ownTokens(el, spec), prop, spec };
+    const scope: Scope = { el, index, resolver, collected, deferProbes: options.deferProbes === true, wants, own: ownTokens(el, spec), prop, spec };
     const finding = isColor
       ? analyseColor(prop, computedValue, spec, text, scope, options)
       : analyseLength(prop, computedValue, spec, text, scope, options);
     if (finding) findings.push(finding);
   }
+
+  if (wants.length) throw new RenderNeeded(resolver, wants);
 
   const grouped = groupSides(dedupe(findings));
   grouped.sort((a, b) => rank(b.severity) - rank(a.severity) || a.prop.localeCompare(b.prop));
@@ -389,7 +410,7 @@ export function analyseElement(
     warnings.push('Some values come from a rule whose condition xray cannot evaluate, such as a container query.');
   }
 
-  warnings.push(...resolver.schemeWarnings(collected));
+  warnings.push(...resolver.warningsFor(collected));
 
   return {
     tag: describe(el),
@@ -706,13 +727,18 @@ function colorMatches(
  * it — while its resolved value is 4px at high and 8px at medium. Probing the value
  * under each variant is the thing that is actually being claimed, so it is the thing to
  * measure.
+ *
+ * **Only where nothing on the page looks after the value.** `bg-white dark:bg-zinc-900` is
+ * not a value somebody forgot about in dark. It may not be the token there, and `handled`
+ * says so, but the author chose it, and xray has no way to know that they chose wrong.
  */
 function variantBreakdown(
-  { el, index, resolver, collected, deferProbes, prop, spec }: Scope,
+  { el, index, resolver, collected, deferProbes, wants, prop, spec }: Scope,
   tokens: string[],
   literal: string,
-): VariantBreakdown | null {
+): { variants: VariantBreakdown | null; handled: string } {
   const named = tokens[0];
+  const handled: string[] = [];
   for (const token of named ? [named] : []) {
     for (const axis of resolver.axes) {
       const probe = () => resolver.acrossAxis(el, token, axis, () => likelyTokens(collected, index));
@@ -724,12 +750,28 @@ function variantBreakdown(
       // out what the element comes to there, which costs a restyle of the page for each.
       let rendered: ReturnType<TokenResolver['renderedAcross']> | null = null;
       if (isSchemeAxis(axis) ? mayFollowScheme(el, prop, spec, collected) : mayFollowAxis(el, prop, collected, axis.variants)) {
-        const render = () => resolver.renderedAcross(el, axis, ALL_PROPS);
-        if (deferProbes && !resolver.hasRendered(el, axis)) throw new ProbeNeeded(render);
-        rendered = render();
+        if (deferProbes && !resolver.hasRendered(el, axis, prop)) {
+          const want = wants.find((w) => w.axis === axis);
+          if (want) want.props.push(prop);
+          else wants.push({ el, axis, props: [prop] });
+          continue;
+        }
+        // Without a sweep to share the cost with, ask once for everything that might be asked.
+        rendered = resolver.renderedAcross(el, axis, deferProbes ? [prop] : ALL_PROPS);
       }
 
       const active = activeVariant(el, axis);
+      const here = rendered?.get(active?.raw ?? '')?.get(prop) ?? null;
+      /** Whether the page leaves the value as it is in `raw`, where the token comes to `value`. */
+      const isLeft = (label: string, raw: string, value: string): boolean => {
+        if (!rendered || raw === active?.raw) return true;
+        const there = rendered.get(raw)?.get(prop) ?? null;
+        if (there === null || here === null) return false; // No telling, so no claim.
+        if (sameValue(there, value)) return false;
+        if (sameValue(there, here)) return true;
+        handled.push(` In ${label} the page's own rules make it ${there}, not the token.`);
+        return false;
+      };
       const values = axis.variants.map((variant) => {
         const value = resolved.get(variant.raw) ?? '';
         return {
@@ -739,16 +781,16 @@ function variantBreakdown(
           // A token the theme never declares for this variant is not evidence of
           // breakage — say "not set" rather than counting it as a wrong value.
           unset: value === '',
-          wrong: value !== '' && !sameValue(literal, value) && !sameValue(rendered?.get(variant.raw)?.get(prop), value),
+          wrong: value !== '' && !sameValue(literal, value) && isLeft(variant.label, variant.raw, value),
           active: variant.raw === active?.raw,
         };
       });
       const wrongIn = values.filter((v) => v.wrong).map((v) => v.label);
       if (!wrongIn.length) continue;
-      return { axis: axis.name, values, active: active?.label ?? null, wrongIn };
+      return { variants: { axis: axis.name, values, active: active?.label ?? null, wrongIn }, handled: '' };
     }
   }
-  return null;
+  return { variants: null, handled: handled.join('') };
 }
 
 /** Whether a computed value is the one a token resolves to, however each is written. */
@@ -804,7 +846,7 @@ function analyseLength(
 
   if (exact.length) {
     const value = fmtPx(px);
-    const variants = variantBreakdown(scope, exact, value);
+    const { variants, handled } = variantBreakdown(scope, exact, value);
     if (variants) {
       const correctIn = variants.active ?? 'the current variant';
       return {
@@ -830,7 +872,7 @@ function analyseLength(
       tokens: exact,
       nearest: null,
       variants: null,
-      message: `${literal} is exactly ${exact[0]}. Same value today, but it will not follow the token.`,
+      message: `${literal} is exactly ${exact[0]}. Same value today, but it will not follow the token.${handled}`,
     };
   }
 
@@ -918,7 +960,7 @@ function analyseColor(
   }
 
   if (exact.length) {
-    const variants = variantBreakdown(scope, exact, computedValue);
+    const { variants, handled } = variantBreakdown(scope, exact, computedValue);
     if (variants) {
       const correctIn = variants.active ?? 'the current variant';
       return {
@@ -944,7 +986,7 @@ function analyseColor(
       tokens: exact,
       nearest: null,
       variants: null,
-      message: `${text} is exactly ${exact[0]}.`,
+      message: `${text} is exactly ${exact[0]}.${handled}`,
     };
   }
 

@@ -360,6 +360,8 @@ class Xray implements XrayApi {
     this.overlay?.destroy();
     this.overlay = null;
     this.resolver?.release();
+    // The page may have thrown a component away, and this would keep it alive.
+    for (const root of this.roots.keys()) if (root !== document) this.roots.delete(root);
   }
 
   // ---------------------------------------------------------------- inspection

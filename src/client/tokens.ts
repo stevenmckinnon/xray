@@ -14,7 +14,7 @@
  */
 
 import { parseColor, type Lab } from './color.js';
-import { collectRules, splitSelectorList, type Collected, type CollectedRule } from './cssom.js';
+import { collectRules, inlineStyle, native, rightmostCompound, specifiedValue, splitSelectorList, type Collected, type CollectedRule } from './cssom.js';
 import {
   allowsBoth,
   currentScheme,
@@ -103,15 +103,31 @@ const SCHEME_VARIANTS: Record<Scheme, Variant> = {
 export const isSchemeAxis = (axis: Axis): boolean => axis.variants[0]?.kind === 'scheme';
 
 /**
+ * `el`, safe to read any number of properties off: `native` for the whole element.
+ *
+ * Only a form answers for something other than itself, so only a form is wrapped. For
+ * reading and calling methods on, not for handing to the browser as an element.
+ */
+export function bare<T extends Element>(el: T): T {
+  if (!(el instanceof HTMLFormElement)) return el;
+  return new Proxy(el, {
+    get(form, key) {
+      const value: unknown = key === 'style' ? inlineStyle(form) : native(form, key as keyof Element);
+      return typeof value === 'function' ? value.bind(form) : value;
+    },
+  });
+}
+
+/**
  * The next element up, stepping over shadow boundaries onto the host.
  *
  * `parentElement` returns null at the top of a shadow root, so a web component's
  * internals would never find the theme provider that wraps the component.
  */
 export function parentOf(el: Element): Element | null {
-  if (el.parentElement) return el.parentElement;
-  const parent = el.parentNode;
-  return parent instanceof ShadowRoot ? parent.host : null;
+  const { parentElement, parentNode } = bare(el);
+  if (parentElement) return parentElement;
+  return parentNode instanceof ShadowRoot ? parentNode.host : null;
 }
 
 /** Elements that frameworks and dev servers add to a page while it is being developed. */
@@ -129,7 +145,7 @@ const DEV_HOSTS = new Set([
  */
 export function isTooling(el: Element): boolean {
   // Off the prototype, because a form exposes its controls as properties of itself.
-  return Element.prototype.hasAttribute.call(el, 'data-xray') || DEV_HOSTS.has(el.localName);
+  return Element.prototype.hasAttribute.call(el, 'data-xray') || DEV_HOSTS.has(bare(el).localName);
 }
 
 export const BASE_VARIANT: Variant = {
@@ -143,14 +159,14 @@ export const BASE_VARIANT: Variant = {
 export function applyVariant(el: HTMLElement, variant: Variant): void {
   if (variant.kind === 'scheme') return; // not something an element has
   if (variant.kind === 'base') return; // clearing the others *is* applying base
-  if (variant.kind === 'class') el.classList.add(variant.name);
-  else el.setAttribute(variant.name, variant.value ?? '');
+  if (variant.kind === 'class') bare(el).classList.add(variant.name);
+  else bare(el).setAttribute(variant.name, variant.value ?? '');
 }
 
 export function clearVariant(el: HTMLElement, variant: Variant): void {
   if (variant.kind === 'base' || variant.kind === 'scheme') return;
-  if (variant.kind === 'class') el.classList.remove(variant.name);
-  else el.removeAttribute(variant.name);
+  if (variant.kind === 'class') bare(el).classList.remove(variant.name);
+  else bare(el).removeAttribute(variant.name);
 }
 
 /** What a flipped element's attributes said, by what they come to, so it can say it again. */
@@ -164,32 +180,33 @@ const spellings = new WeakMap<Element, Map<string, string | null>>();
  * seen in is kept as it was written, and going back to one puts that back.
  */
 export function wearVariant(owner: HTMLElement, axis: Axis, variant: Variant): void {
+  const node = bare(owner);
   const known = spellings.get(owner) ?? new Map<string, string | null>();
   spellings.set(owner, known);
   const attributes = new Set(axis.variants.flatMap((v) => (v.kind === 'class' ? ['class'] : v.kind === 'attr' ? [v.name] : [])));
   const presence = new Set(axis.variants.filter((v) => v.kind === 'attr' && v.value === null).map((v) => v.name));
   const meaning = (name: string) => {
-    const value = owner.getAttribute(name);
-    if (name === 'class') return `class ${[...owner.classList].sort().join(' ')}`;
+    const value = node.getAttribute(name);
+    if (name === 'class') return `class ${[...node.classList].sort().join(' ')}`;
     return presence.has(name) ? `${name} ${value !== null}` : `${name}=${value}`;
   };
-  for (const name of attributes) known.set(meaning(name), owner.getAttribute(name));
+  for (const name of attributes) known.set(meaning(name), node.getAttribute(name));
 
   for (const other of axis.variants) clearVariant(owner, other);
   applyVariant(owner, variant);
 
   for (const name of attributes) {
     const before = known.get(meaning(name));
-    if (before === undefined || before === owner.getAttribute(name)) continue;
-    if (before === null) owner.removeAttribute(name);
-    else owner.setAttribute(name, before);
+    if (before === undefined || before === node.getAttribute(name)) continue;
+    if (before === null) node.removeAttribute(name);
+    else node.setAttribute(name, before);
   }
 }
 
 export function matchesVariant(el: Element, variant: Variant): boolean {
   if (variant.kind === 'base' || variant.kind === 'scheme') return false;
   try {
-    return el.matches(variant.raw);
+    return bare(el).matches(variant.raw);
   } catch {
     return false;
   }
@@ -826,8 +843,8 @@ function isComponent(
 
   // Styles written on the elements themselves are in no rule.
   for (const el of carriers('[style*="var("]', collected)) {
-    if (named.some((v) => matchesVariant(el, v)) || [...el.classList].some(isBlock)) continue;
-    if ([...(el.getAttribute('style') ?? '').matchAll(VAR_REFERENCE)].some(([, name]) => tokens.has(name!))) return false;
+    if (named.some((v) => matchesVariant(el, v)) || [...bare(el).classList].some(isBlock)) continue;
+    if ([...(bare(el).getAttribute('style') ?? '').matchAll(VAR_REFERENCE)].some(([, name]) => tokens.has(name!))) return false;
   }
   return true;
 }
@@ -1101,6 +1118,8 @@ const PROBE_PROPERTY = '--xray-probe';
  */
 const FONT_SIZE_UNIT = /[\d.]em\b/i;
 const FONT_METRIC_UNIT = /[\d.](?:ex|ch|cap|ic|lh)\b/i;
+/** Units that resolve against the font of `<html>`, which a variant can change. */
+const ROOT_FONT_UNIT = /[\d.]r(?:em|ex|ch|cap|ic|lh)\b/i;
 
 /** Text whose colour depends on `color-scheme` rather than on any token. */
 export const SCHEME_DEPENDENT =
@@ -1123,11 +1142,12 @@ const VAR_REFERENCE = /var\(\s*(--[^\s,)]+)/gi;
 const fontSizeOf = (cs: CSSStyleDeclaration) => cs.fontSize;
 const fontMetricsOf = (cs: CSSStyleDeclaration) => `${cs.fontSize}/${cs.lineHeight}/${cs.fontWeight}/${cs.fontFamily}`;
 
-/** Everything about an element, besides the text itself, that decides what `text` means. */
+/** Everything about where text is read, besides the text itself, that decides what it means. */
 function dependencies(text: string, cs: CSSStyleDeclaration): string {
   let out = '';
   if (FONT_METRIC_UNIT.test(text)) out += `|${fontMetricsOf(cs)}`;
   else if (FONT_SIZE_UNIT.test(text)) out += `|${fontSizeOf(cs)}`;
+  if (ROOT_FONT_UNIT.test(text)) out += `|root ${fontMetricsOf(getComputedStyle(document.documentElement))}`;
   if (SCHEME_DEPENDENT.test(text)) out += `|${cs.colorScheme}`;
   return out;
 }
@@ -1141,21 +1161,23 @@ function dependencies(text: string, cs: CSSStyleDeclaration): string {
  *
  * `!important` because a page rule as ordinary as `* { letter-spacing: 0 !important }`
  * would otherwise answer for every probe.
+ *
+ * It goes in `<head>`, with the font and colour scheme of the element the text was read
+ * from. The text has every `var()` filled in already, so nothing else about the element
+ * matters, and there no `:last-child`, `:empty` or `:has()` on the page can match
+ * differently for it, no component hears a `slotchange`, and nothing is laid out.
  */
-function measure(parent: Element, texts: string[], context?: CSSStyleDeclaration): Resolution[] | null {
+function measure(texts: string[], context: CSSStyleDeclaration): Resolution[] | null {
   const host = document.createElement('div');
   host.setAttribute('data-xray', 'probe');
-  // Invisible and out of flow, but still inheriting: font-size has to come through for
-  // `em`-based tokens to resolve as they would on the real element.
+  // Out of flow as well, for a page that displays its `<head>`.
   host.style.cssText = [
     ...OUT_OF_FLOW,
     `letter-spacing:${LENGTH_SENTINEL} !important`,
     `color:${COLOR_SENTINEL} !important`,
   ].join(';');
-  if (context) {
-    for (const prop of ['font-size', 'line-height', 'font-weight', 'font-family', 'color-scheme']) {
-      host.style.setProperty(prop, context.getPropertyValue(prop));
-    }
+  for (const prop of ['font-size', 'line-height', 'font-weight', 'font-family', 'color-scheme']) {
+    host.style.setProperty(prop, context.getPropertyValue(prop));
   }
 
   const spans = texts.map((text) => {
@@ -1166,9 +1188,8 @@ function measure(parent: Element, texts: string[], context?: CSSStyleDeclaration
     return span;
   });
 
-  parent.appendChild(host);
+  (document.head ?? document.documentElement).appendChild(host);
   try {
-    // A node outside the flat tree has no computed style at all.
     if (!getComputedStyle(host).letterSpacing) return null;
     return spans.map(readProbe);
   } finally {
@@ -1198,15 +1219,98 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 
 /** The class and attributes `applyVariant` and `clearVariant` can touch, as they were. */
 function snapshot(el: Element, axis: Axis): () => void {
+  const node = bare(el);
   const names = new Set(axis.variants.flatMap((v) => (v.kind === 'base' ? [] : [v.kind === 'class' ? 'class' : v.name])));
-  const before = [...names].map((name) => [name, el.getAttribute(name)] as const);
+  const before = [...names].map((name) => [name, node.getAttribute(name)] as const);
   return () => {
     for (const [name, value] of before) {
-      if (el.getAttribute(name) === value) continue;
-      if (value === null) el.removeAttribute(name);
-      else el.setAttribute(name, value);
+      if (node.getAttribute(name) === value) continue;
+      if (value === null) node.removeAttribute(name);
+      else node.setAttribute(name, value);
     }
   };
+}
+
+/**
+ * What a selector asks of the element that carries `raw`, besides carrying it: `html` for
+ * `html.dark`, and `*` for `.dark .card`. Null when it does not simply ask for `raw`.
+ */
+function carrierOf(selector: string, raw: string): string | null {
+  let depth = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]!;
+    // Not `.dark` in `.dark-blue`.
+    const whole = raw.startsWith('[') || !/[-\w\\\u00a0-\uffff]/.test(selector[i + raw.length] ?? '');
+    if (!depth && whole && selector.startsWith(raw, i)) {
+      let end = i + raw.length;
+      for (let inside = 0; end < selector.length; end++) {
+        const next = selector[end]!;
+        if (next === '\\') end++;
+        else if (next === '(' || next === '[') inside++;
+        else if (next === ')' || next === ']') inside--;
+        else if (!inside && /[\s>+~]/.test(next)) break;
+      }
+      const rest = selector.slice(0, i) + selector.slice(i + raw.length, end);
+      return /(?:^|[\s>+~])$/.test(rest) ? `${rest}*` : rest;
+    }
+    if (ch === '\\') i++;
+    else if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+  }
+  return null;
+}
+
+/**
+ * Properties whose computed style is measured off the page rather than read off the
+ * cascade, so that asking for one lays the page out.
+ */
+const LAID_OUT = /^(?:(?:min-|max-)?(?:width|height)|top|right|bottom|left|(?:margin|padding)-.*)$/;
+
+/** Anchor positioning, which the cascade can need a layout to work out. */
+const ANCHORED = /\banchor(?:-size)?\(|^position-(?:try|area)/;
+
+/** What `el` comes to in another variant, for one property. Null when there is no telling. */
+type Rendered = string | null;
+
+/** One element to read in the other variants of an axis, and what to read off it. */
+export interface RenderWant {
+  el: Element;
+  axis: Axis;
+  props: string[];
+}
+
+/** A `RenderWant` being worked on. */
+interface RenderJob {
+  el: Element;
+  props: string[];
+  state: string;
+  values: Map<string, Map<string, Rendered>>;
+}
+
+/** How many elements to look over between yields, when it is not restyling that takes the time. */
+const RENDER_CHUNK = 200;
+
+/** An element as it was when something was remembered about it. */
+interface Mark {
+  /** The parent's `id`, so that a change anywhere above shows here. */
+  above: number;
+  /** Every attribute but `style`, names and values alternating. */
+  attributes: (string | null)[];
+  style: string | null;
+  id: number;
+  /** The rules that set tokens and could apply to this element, in this variant or another. */
+  setters: Setter[];
+  /** The same for everything from here to the root, to tell two places apart by. */
+  path: string;
+}
+
+/** A rule that sets tokens somewhere other than on the whole document. */
+interface Setter {
+  id: number;
+  /** What it asks of the element itself, less any condition a variant could be one of. */
+  compound: string;
+  tokens: Set<string>;
+  rule: CollectedRule;
 }
 
 /** One theme context: every element in it sees the same tokens with the same values. */
@@ -1223,6 +1327,8 @@ interface Context {
  */
 const MAX_CONTEXTS = 64;
 const MAX_RESOLUTIONS = 20_000;
+/** The longest attribute to copy into a signature. */
+const MAX_SPELT_OUT = 200;
 
 export class TokenResolver {
   /** Least recently used first. */
@@ -1243,10 +1349,12 @@ export class TokenResolver {
   private environment = '';
   /** Rules of the shadow roots seen so far, for the colour scheme axis. */
   private shadows = new Map<Node, Collected>();
-  private schemeRules = new Map<Collected, CollectedRule[]>();
+  private schemeRules = new WeakMap<Collected, CollectedRule[]>();
   private pinsRoot: boolean | null = null;
   /** Set when the browser would not let a stylesheet be put into the other colour scheme. */
   private refused = false;
+  /** What was scrolled when the page last had to be left as it was. See `swapMayScroll`. */
+  private heldBy: Element | null = null;
   private fontUnits: { size: boolean; metrics: boolean } | null = null;
   /**
    * Which context an element was last seen in, and what it looked like at the time.
@@ -1257,8 +1365,16 @@ export class TokenResolver {
    * theme does not tell xray it has done so.
    */
   private seen = new WeakMap<Element, { witness: string; signature: string }>();
-  /** What `renderedAcross` has read, by axis, variant and property. */
-  private rendered = new WeakMap<Element, { witness: string; axes: Map<string, Map<string, Map<string, string>>> }>();
+  /** What `render` has read, by axis, variant and property. */
+  private rendered = new WeakMap<Element, { witness: string; style: string | null; axes: Map<string, Map<string, Map<string, Rendered>>> }>();
+  private marks = new WeakMap<Element, Mark>();
+  private lastMark = 0;
+  private setters = new WeakMap<Collected, { all: Setter[]; any: string }>();
+  private lastSetter = 0;
+  /** Axis name, then what its rules ask of the element they expect to carry it, commonest first. */
+  private carriers = new Map<string, string[]>();
+  /** Whether a set of stylesheets has styles that take a layout to work out, and which kind. */
+  private needsLayout = new WeakMap<Collected, { containers: boolean; anchors: boolean }>();
 
   private readonly schemeAxis: Axis | null;
 
@@ -1286,6 +1402,7 @@ export class TokenResolver {
     this.overridable = null;
     this.fontUnits = null;
     this.movable.clear();
+    this.carriers.clear();
     this.invalidate();
   }
 
@@ -1308,8 +1425,18 @@ export class TokenResolver {
     return out;
   }
 
-  /** The same, as something to say in a report about an element styled by `collected`. */
-  schemeWarnings(collected: Collected): string[] {
+  /** What a report about an element styled by `collected` should say was not checked. */
+  warningsFor(collected: Collected): string[] {
+    const warnings = this.schemeWarningsFor(collected);
+    if (!this.heldBy) return warnings;
+    return [
+      ...warnings,
+      'Some variants were not checked, because this page uses size containers or anchors and showing it in another variant could lose your scroll position. A value that is only right in one of them may be missed. Scroll everything back to the start and scan again to check them.',
+    ];
+  }
+
+  /** `unmodelledScheme`, for the reader. */
+  private schemeWarningsFor(collected: Collected): string[] {
     const known = this.schemeWarned.get(collected);
     if (known?.refused === this.refused && known.scheme === collected.scheme) return known.warnings;
     const seen = new Map<string, string>();
@@ -1468,18 +1595,83 @@ export class TokenResolver {
     return result;
   }
 
+  /**
+   * Whether `token`, set somewhere between `el` and `top`, is the same there in every variant
+   * of `axis`: all that could set it does so now, whatever the variant, and in plain terms.
+   */
+  private isPinned(token: string, el: Element, top: Element, axis: Axis): boolean {
+    for (let node: Element | null = el; node && node !== top; node = parentOf(node)) {
+      const setters = this.marks.get(node)!.setters.filter(({ tokens }) => tokens.has(token));
+      if (!setters.length) continue;
+      if (inlineTokens(el).has(token)) return false;
+      return setters.every(({ rule }) => {
+        const text = rule.style.getPropertyValue(token);
+        if (rule.conditional || rule.scopes || [VAR_REFERENCE, SCHEME_DEPENDENT, FONT_SIZE_UNIT, FONT_METRIC_UNIT].some((test) => text.search(test) >= 0)) return false;
+        const selector = unescapeClass(rule.selector);
+        if (axis.variants.some((variant) => variant.name && selector.includes(variant.name))) return false;
+        try {
+          return bare(node!).matches(rule.selector);
+        } catch {
+          return false;
+        }
+      });
+    }
+    return false;
+  }
+
+  /** Tokens that something from `el` up to, and not including, `top` could set, whatever the variant. */
+  private setBetween(el: Element, top: Element): Set<string> {
+    const out = new Set<string>();
+    this.markOf(el);
+    for (let node: Element | null = el; node && node !== top; node = parentOf(node)) {
+      for (const { tokens } of this.marks.get(node)!.setters) for (const token of tokens) out.add(token);
+      const styled = bare(node as HTMLElement);
+      if (!styled.getAttribute('style')?.includes('--')) continue;
+      for (const prop of Array.from(styled.style)) if (prop.startsWith('--')) out.add(prop);
+    }
+    return out;
+  }
+
+  private settersOn(el: Element): Setter[] {
+    const root = bare(el).getRootNode();
+    const collected = root instanceof ShadowRoot ? this.shadow(root) : this.collected;
+    let known = this.setters.get(collected);
+    if (!known) {
+      const all: Setter[] = [];
+      for (const rule of new Set([...collected.declarationsByToken.values()].flat())) {
+        const compound = withoutPseudoClasses(rightmostCompound(rule.selector));
+        // One for the whole document, or a component's host, is not on the way down to anything.
+        if (/^(?:html\b.*)?$/i.test(compound) && /:root|:host|html/i.test(rule.selector)) continue;
+        const tokens = new Set(rule.declarations.map((d) => d.prop).filter((prop) => prop.startsWith('--')));
+        all.push({ id: ++this.lastSetter, compound: compound || '*', tokens, rule });
+      }
+      known = { all, any: `:is(${all.map((setter) => setter.compound).join()})` };
+      this.setters.set(collected, known);
+    }
+    const matches = (selector: string) => {
+      try {
+        return bare(el).matches(selector);
+      } catch {
+        return true;
+      }
+    };
+    return known.all.length && matches(known.any) ? known.all.filter((setter) => matches(setter.compound)) : [];
+  }
+
   /** Which context `el` is in, creating it if this is the first element seen there. */
   private context(el: Element): Context {
     // `rem` and `vw` mean something new everywhere at once, and nothing on the element
     // says so.
     let environment = `${getComputedStyle(document.documentElement).fontSize}/${innerWidth}x${innerHeight}`;
     if (this.schemeAxis) environment += `/${currentScheme()}`;
-    if (environment !== this.environment) {
+    const scrolledBack = this.heldBy !== null && !(this.heldBy.isConnected && (bare(this.heldBy).scrollTop || bare(this.heldBy).scrollLeft));
+    if (scrolledBack) this.heldBy = null;
+    if (environment !== this.environment || scrolledBack) {
       this.invalidate();
       this.environment = environment;
     }
 
-    const witness = witnessOf(el);
+    const witness = this.witnessOf(el);
     const seen = this.seen.get(el);
     const signature = seen?.witness === witness ? seen.signature : this.computeSignature(el);
 
@@ -1525,12 +1717,15 @@ export class TokenResolver {
     if (this.schemeAxis) parts.push(this.schemeSignature(el));
     const cs = getComputedStyle(el);
     parts.push(`cs=${cs.colorScheme}`, `count=${cs.length}`);
+    // Two places can agree on every value until the variant changes.
+    this.markOf(el);
+    parts.push(`set=${this.marks.get(el)!.path}`, `inline=${[...inlineTokens(el)].join()}`);
 
     let { size, metrics } = this.fontRelative();
     const overridable = this.overridableTokens();
     // Declarations we have not read: a shadow root's own sheets, or a sheet from another
     // origin. Any token could be overridden there, so none can be assumed constant.
-    const blind = this.collected.skippedSheets.length > 0 || el.getRootNode() !== document;
+    const blind = this.collected.skippedSheets.length > 0 || bare(el).getRootNode() !== document;
     if (blind) {
       size = metrics = true;
       for (const token of tokenNamesInScope(el, this.collected.tokenNames)) {
@@ -1557,9 +1752,10 @@ export class TokenResolver {
   private stylesAbove(el: Element): Collected[] {
     const roots = new Set<ShadowRoot>();
     for (let node: Element | null = el; node; node = parentOf(node)) {
-      if (node.parentNode instanceof ShadowRoot) roots.add(node.parentNode);
+      const { parentNode, assignedSlot } = bare(node);
+      if (parentNode instanceof ShadowRoot) roots.add(parentNode);
       // A slotted element inherits from the slot it is shown in, not from its parent.
-      for (let slot = node.assignedSlot; slot; slot = slot.assignedSlot) roots.add(slot.getRootNode() as ShadowRoot);
+      for (let slot = assignedSlot; slot; slot = slot.assignedSlot) roots.add(slot.getRootNode() as ShadowRoot);
     }
     return [this.collected, ...[...roots].map((root) => this.shadow(root))];
   }
@@ -1600,15 +1796,17 @@ export class TokenResolver {
       out += ';in ';
       if (root instanceof ShadowRoot) {
         // `:host()` matches from outside, where `closest` cannot follow, so name the host.
-        out += `${root.host.localName}${[...root.host.attributes].map((a) => `[${a.name}=${a.value}]`).join('')}`;
+        out += `${root.host.localName}${[...root.host.attributes]
+          .map((a) => `[${a.name}=${a.value.length > MAX_SPELT_OUT ? `#${this.markOf(root.host)}` : a.value}]`)
+          .join('')}`;
         out += rules.map((rule) => `${rule.selector}{${rule.style.cssText}}`).join('');
       }
       for (const rule of rules) {
         let hit = false;
         for (let node: Element | null = el; node && !hit; node = parentOf(node)) {
-          if (node.getRootNode() !== root) continue;
+          if (bare(node).getRootNode() !== root) continue;
           try {
-            hit = node.closest(rule.selector) !== null;
+            hit = bare(node).closest(rule.selector) !== null;
           } catch {
             /* a selector this engine cannot evaluate */
           }
@@ -1638,17 +1836,8 @@ export class TokenResolver {
     }
     if (!unknown.size) return out;
 
-    // Inside the element, never beside it. A sibling changes `el`'s own
-    // :nth-child/:last-child matching, which would corrupt the values we are
-    // about to read off it. A child only affects `el`'s descendants, which we
-    // never measure.
-    //
-    // An `<input>` or a component host that slots nothing does not render its children,
-    // so a probe there has no style to read. The token's text has already been read from
-    // the right place, so what is left to ask is what that text means, and that can be
-    // asked anywhere given the same font and colour scheme.
     const list = [...unknown.keys()];
-    const measured = measure(at, list) ?? measure(document.documentElement, list, cs);
+    const measured = measure(list, cs);
     if (this.resolutions.size > MAX_RESOLUTIONS) this.resolutions.clear();
     list.forEach((text, i) => {
       const resolution = measured?.[i] ?? NOT_COMPARABLE;
@@ -1709,12 +1898,51 @@ export class TokenResolver {
     return this.resolve([text], el).get(text)?.px;
   }
 
-  /** What each token resolves to at `el`, right now. */
+  /**
+   * What each token resolves to at `el`, right now.
+   *
+   * Given a type by `@property`, a token can transition, and just after a change of theme it
+   * still has its old value, there and in everything built from it. The transition says
+   * where it is going.
+   */
   private valuesAt(el: Element, tokens: string[]): Map<string, string> {
     const cs = getComputedStyle(el);
-    const texts = tokens.map((token) => cs.getPropertyValue(token).trim());
+    const moving = this.transitioningTokens(el);
+    const texts = tokens.map((token) => {
+      let text = cs.getPropertyValue(token).trim();
+      const own = moving.get(token);
+      if (own) return text === own.now ? own.end : text;
+      for (const [name, { now, end }] of moving) {
+        if (text.includes(now) && this.isBuiltFrom(token, name)) text = text.replaceAll(now, end);
+      }
+      return text;
+    });
     const resolved = this.resolve(texts, el);
     return new Map(tokens.map((token, i) => [token, resolved.get(texts[i]!)!.value]));
+  }
+
+  /** Tokens in transition at `el` or above it: the value they have, and the one they will. */
+  private transitioningTokens(el: Element): Map<string, { now: string; end: string }> {
+    const out = new Map<string, { now: string; end: string }>();
+    if (!this.collected.typedTokens?.size) return out;
+    for (let node: Element | null = el; node; node = parentOf(node)) {
+      for (const { prop, end } of transitionsOn(node)) {
+        if (!prop.startsWith('--') || out.has(prop)) continue;
+        out.set(prop, { now: getComputedStyle(node).getPropertyValue(prop).trim(), end });
+      }
+    }
+    return out;
+  }
+
+  /** Whether `token` is declared in terms of `other`, directly or through more tokens. */
+  private isBuiltFrom(token: string, other: string): boolean {
+    const names = new Set([token]);
+    for (const name of names) {
+      for (const rule of this.collected.declarationsByToken.get(name) ?? []) {
+        for (const [, reference] of rule.style.getPropertyValue(name).matchAll(VAR_REFERENCE)) names.add(reference!);
+      }
+    }
+    return names.has(other);
   }
 
   /**
@@ -1731,7 +1959,7 @@ export class TokenResolver {
     const wrapper = document.createElement('div');
     wrapper.setAttribute('data-xray', 'probe');
     if (owner) {
-      for (const attr of Array.from(owner.attributes)) {
+      for (const attr of Array.from(bare(owner).attributes)) {
         if (attr.name !== 'id' && attr.name !== 'style' && attr.name !== 'data-xray') {
           wrapper.setAttribute(attr.name, attr.value);
         }
@@ -1745,7 +1973,10 @@ export class TokenResolver {
     const inner = document.createElement('div');
     wrapper.appendChild(inner);
 
-    el.appendChild(wrapper);
+    // Inside the element, never beside it. A sibling changes `el`'s own
+    // :nth-child/:last-child matching. A child only affects `el`'s descendants, which are
+    // never measured.
+    bare(el).appendChild(wrapper);
     try {
       if (!getComputedStyle(inner).display) return null;
       return this.valuesAt(inner, tokens);
@@ -1759,8 +1990,9 @@ export class TokenResolver {
    *
    * Works by re-declaring the axis class on a nested probe host (the same
    * mechanism a nested density provider uses) and falls back to briefly
-   * swapping the class on the owning ancestor when the tokens are declared with
-   * a selector a nested element cannot match (`html.dark`, say).
+   * swapping the class on the owning ancestor for whatever a nested element cannot
+   * show: tokens declared with a selector it does not match (`html.dark`, say), and
+   * the base variant, which it cannot be in while something above it is in another.
    *
    * `alsoLikely` names other tokens that will probably be asked about in this context.
    * Swapping a class on `<html>` restyles the whole page twice over, which on a large app
@@ -1794,28 +2026,23 @@ export class TokenResolver {
 
     // `mayMove` has only read the document's own rules, so it cannot speak for a shadow
     // root's, or for a token set in a `style` attribute.
-    const unread = el.getRootNode() !== document || inlineTokens(el).size > 0;
+    const unread = bare(el).getRootNode() !== document || inlineTokens(el).size > 0;
     const fixed = unread ? [] : asked.filter((token) => !this.mayMove(token, axis));
     if (fixed.length) {
       const values = this.valuesAt(el, fixed);
       for (const variant of axis.variants) record(variant, values);
     }
-    const tokens = asked.filter((token) => !fixed.includes(token));
+    let tokens = asked.filter((token) => !fixed.includes(token));
     if (!tokens.length) return out;
     if (isSchemeAxis(axis)) {
       this.probeScheme(el, tokens, record);
       return out;
     }
 
-    // `documentElement` when there is no owner, because a page sitting at the base
-    // variant has nothing carrying the axis and still needs its other variants
-    // probed. Getting this wrong is what made `padding: 20px` inside
-    // `.override { --space-100: 20px }` report as locked to one density and "wrong at
-    // compact, cosy", when the override pins it to 20px at every density and the
-    // element renders correctly everywhere.
     const owner = this.axisOwner(el, axis);
-    const target = owner ?? document.documentElement;
+    const target = owner ?? this.carrierFor(el, axis);
     const here = activeVariant(target, axis);
+    if (here) record(here, this.valuesAt(el, tokens));
 
     // A local override between this element and wherever the axis is declared rules
     // the nested probe out entirely: the wrapper sits *inside* the element, so
@@ -1825,116 +2052,370 @@ export class TokenResolver {
     //
     // Custom properties inherit, so comparing the computed value at each end answers
     // "is it re-declared in between" without touching the DOM or walking a single rule.
+    // Getting this wrong is what made `padding: 20px` inside `.override { --space-100:
+    // 20px }` report as "wrong at compact, cosy", when it renders correctly everywhere.
     const mine = getComputedStyle(el);
     const theirs = getComputedStyle(target);
-    const swap = here ? tokens.filter((t) => mine.getPropertyValue(t) !== theirs.getPropertyValue(t)) : [];
-    const overridden = new Set(swap);
-    let nested = tokens.filter((t) => !overridden.has(t));
-
-    for (const variant of nested.length ? axis.variants : []) {
-      // Inside the element, not inside the theme provider: a component that
-      // overrides a token locally (`--saltButton-height`, `--salt-spacing-100` on a
-      // wrapper) must have that override reflected in every variant we report.
-      const values = this.valuesNested(el, owner, axis, variant, nested);
-      if (values) {
-        record(variant, values);
-        continue;
-      }
-      // Nothing renders inside this element, so ask from above for all of them.
-      if (here) {
-        for (const token of nested) overridden.add(token);
-        swap.push(...nested);
-      }
-      nested = [];
-      break;
+    // A component would hear about a node put inside it, through its slot.
+    const isComponent = !!bare(el).shadowRoot || bare(el).localName.includes('-');
+    // They can also be equal by chance: a panel that keeps its light colours looks like
+    // any other until the page goes dark.
+    const pinned = here ? this.setBetween(el, target) : new Set<string>();
+    const same = tokens.filter((token) => pinned.has(token) && this.isPinned(token, el, target, axis));
+    if (same.length) {
+      const values = this.valuesAt(el, same);
+      for (const variant of axis.variants) record(variant, values);
+      tokens = tokens.filter((token) => !same.includes(token));
+      if (!tokens.length) return out;
     }
+    let nested = here
+      ? tokens.filter((t) => !isComponent && !pinned.has(t) && mine.getPropertyValue(t) === theirs.getPropertyValue(t))
+      : tokens;
 
-    // Re-declaring on a nested element did not move the value, so the token must
-    // be declared against a selector only the ancestor can match (`html.dark`).
-    if (owner) swap.push(...nested.filter((token) => new Set(out.get(token)!.values()).size < 2));
-    if (!here || !swap.length) return out;
+    const swaps = new Map<Variant, string[]>();
+    for (const variant of axis.variants) {
+      if (variant.raw === here?.raw) continue;
+      // Taking the variant off a nested element leaves it in whatever is above it, so with
+      // a theme applied there is no nesting that shows the page without one.
+      const values =
+        nested.length && !(owner && variant.kind === 'base') ? this.valuesNested(el, owner, axis, variant, nested) : new Map<string, string>();
+      if (values) record(variant, values);
+      else nested = []; // Nothing renders inside this element.
+      if (!here) continue;
+      // One that did not move may be declared against a selector only the ancestor matches.
+      const current = (token: string) => out.get(token)!.get(here.raw);
+      const unproven = tokens.filter((t) => !values?.has(t) || values.get(t) === current(t));
+      if (unproven.length) swaps.set(variant, unproven);
+    }
+    if (!here) return out;
 
-    const own = swap.filter((token) => overridden.has(token));
-    if (own.length) record(here, this.valuesAt(el, own));
-
-    this.swapThrough(target, axis, here, (variant) => record(variant, this.valuesAt(el, swap)));
+    for (const [variant, unproven] of swaps) {
+      const swapped = this.swapThrough(target, axis, variant, () => record(variant, this.valuesAt(el, unproven)));
+      if (!swapped) record(variant, new Map(unproven.map((token) => [token, ''])));
+    }
     return out;
   }
 
   /**
-   * Put `target` into every variant but the one it is in, calling `read` in each.
+   * Whether putting the page into another variant could move something the reader scrolled.
+   *
+   * Asking for a style does not usually take a layout, and one that is never laid out in the
+   * other variant cannot lose its place in it. But where there is a size container, asking
+   * about any element can lay out the whole page, and if that makes a scroller shorter it is
+   * clamped, and stays so. There is no putting it back without the page hearing of it, so
+   * then the page is left alone and nothing is claimed. With nothing scrolled there is
+   * nothing to lose.
+   */
+  private swapMayScroll(): boolean {
+    if (!this.mayNeedLayout()) return false;
+    // Reading this also finishes any layout the browser was putting off, which it would
+    // otherwise do in the other variant.
+    const scrolled = everyElement().find((el) => bare(el).scrollTop !== 0 || bare(el).scrollLeft !== 0);
+    if (!scrolled) return false;
+    const { anchors } = this.layoutNeeds();
+    if (!anchors && !everyElement().some((el) => (getComputedStyle(el).containerType || 'normal') !== 'normal')) return false;
+    this.heldBy = scrolled;
+    return true;
+  }
+
+  private mayNeedLayout(): boolean {
+    const { containers, anchors } = this.layoutNeeds();
+    return containers || anchors || document.querySelector('[style*="container-type"]') !== null;
+  }
+
+  /** What there could be in the page's rules that makes the browser lay it out to answer for style. */
+  private layoutNeeds(): { containers: boolean; anchors: boolean } {
+    let containers = false;
+    let anchors = false;
+    for (const collected of [this.collected, ...this.shadows.values()]) {
+      let found = this.needsLayout.get(collected);
+      if (!found) {
+        // An unreadable sheet could be doing either, but only the first is common.
+        found = { containers: collected.skippedSheets.length > 0, anchors: false };
+        for (const { declarations } of collected.rules) {
+          found.containers ||= declarations.some((d) => d.prop === 'container' || d.prop === 'container-type');
+          found.anchors ||= declarations.some((d) => ANCHORED.test(d.prop) || ANCHORED.test(d.value));
+        }
+        this.needsLayout.set(collected, found);
+      }
+      containers ||= found.containers;
+      anchors ||= found.anchors;
+    }
+    return { containers, anchors };
+  }
+
+  /**
+   * Where a variant of `axis` would go on a page showing the base one, which nothing
+   * carries: on `<body>` for `body.dark`, and on `<html>` for a selector that does not say.
+   */
+  private carrierFor(el: Element, axis: Axis): HTMLElement {
+    let asked = this.carriers.get(axis.name);
+    if (!asked) {
+      const counts = new Map<string, number>();
+      const rules = new Set([...axis.tokens].flatMap((token) => this.collected.declarationsByToken.get(token) ?? []));
+      for (const rule of rules) {
+        for (const variant of axis.variants) {
+          const carrier = variant.kind === 'base' ? null : carrierOf(rule.selector, variant.raw);
+          if (carrier) counts.set(carrier, (counts.get(carrier) ?? 0) + rule.declarations.filter((d) => axis.tokens.has(d.prop)).length);
+        }
+      }
+      asked = [...counts].sort((a, b) => b[1] - a[1]).map(([selector]) => selector);
+      this.carriers.set(axis.name, asked);
+    }
+    for (const selector of asked) {
+      let found: Element | null = null;
+      // The outermost, so that whatever overrides a token on the way down still does.
+      for (let node: Element | null = selector === '*' ? null : el; node; node = parentOf(node)) {
+        try {
+          if (bare(node).matches(selector)) found = node;
+        } catch {
+          break; // a selector that means nothing without what was taken out of it
+        }
+      }
+      if (found) return found as HTMLElement;
+      if (selector === '*') break;
+    }
+    return document.documentElement;
+  }
+
+  /**
+   * Put `target` into `variant` for as long as `read` takes.
    *
    * Synchronously, so no frame is ever painted in the wrong variant, and in a `finally` so
    * a throw cannot leave the page stuck in it. Put back from a snapshot rather than by
-   * re-applying `here`, which would reorder the class list, blank the value of a
+   * re-applying what was there, which would reorder the class list, blank the value of a
    * presence-only attribute, and drop a second variant the owner also had.
    */
-  private swapThrough(target: HTMLElement, axis: Axis, here: Variant, read: (variant: Variant) => void): void {
-    const restore = snapshot(target, axis);
+  private swapThrough(target: HTMLElement, axis: Axis, variant: Variant, read: () => void): boolean {
+    if (this.swapMayScroll()) return false;
+    const carriers = [target];
+    // Base is the absence of the others, so nothing further up can be in one of them either.
+    for (let node = variant.kind === 'base' ? parentOf(target) : null; node; node = parentOf(node)) {
+      if (axis.variants.some((v) => matchesVariant(node!, v))) carriers.push(node as HTMLElement);
+    }
+    const restore = carriers.map((carrier) => snapshot(carrier, axis));
     try {
-      for (const variant of axis.variants) {
-        if (variant.raw === here.raw) continue;
+      for (const carrier of carriers) {
         // An attribute about to be given another value is not taken off first, which would
         // put it back at the end of the element's attribute list.
         for (const other of axis.variants) {
-          if (other.kind !== 'attr' || other.name !== variant.name) clearVariant(target, other);
+          if (other.kind !== 'attr' || other.name !== variant.name) clearVariant(carrier, other);
         }
-        applyVariant(target, variant);
-        read(variant);
       }
+      applyVariant(target, variant);
+      read();
     } finally {
-      restore();
+      for (const undo of restore) undo();
     }
+    return true;
   }
 
   /** Whether `renderedAcross` would answer from memory. */
-  hasRendered(el: Element, axis: Axis): boolean {
-    return this.renderedFor(el).has(axis.name);
+  hasRendered(el: Element, axis: Axis, prop: string): boolean {
+    const known = this.renderedFor(el).get(axis.name);
+    return !!known && [...known.values()].every((values) => values.has(prop));
   }
 
   /**
-   * What `el` itself computes to for each of `props` in every variant but the current one,
-   * by variant and then property.
+   * What `el` itself computes to for each of `props` in every variant, by variant and then
+   * property. Null for one there is no telling.
    *
    * This is the claim a locked finding makes, measured. It restyles the page once per
-   * variant, so it is for elements where some rule gives a reason to doubt the claim.
+   * variant, so it is for elements where some rule gives a reason to doubt the claim, and
+   * for more than a few of those at a time there is `render`.
    */
-  renderedAcross(el: Element, axis: Axis, props: readonly string[]): Map<string, Map<string, string>> {
-    const memo = this.renderedFor(el);
-    const known = memo.get(axis.name);
-    if (known) return known;
-
-    const out = new Map<string, Map<string, string>>();
-    const read = (variant: Variant) => {
-      const cs = getComputedStyle(el);
-      const values = new Map(props.map((prop) => [prop, cs.getPropertyValue(prop)]));
-      // A property that transitions still has its old value now, and says where it is going.
-      for (const animation of el.getAnimations()) {
-        if (!(animation instanceof CSSTransition) || !values.has(animation.transitionProperty)) continue;
-        const end = (animation.effect as KeyframeEffect | null)?.getKeyframes().at(-1);
-        const name = animation.transitionProperty.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
-        if (typeof end?.[name] === 'string') values.set(animation.transitionProperty, end[name]);
-      }
-      out.set(variant.raw, values);
-    };
-
-    if (isSchemeAxis(axis)) {
-      const other = SCHEME_VARIANTS[opposite(currentScheme())];
-      inOtherScheme(sitesIn(this.stylesAbove(el)), true, () => read(other));
-    } else {
-      const target = this.axisOwner(el, axis) ?? document.documentElement;
-      const here = activeVariant(target, axis);
-      if (here) this.swapThrough(target, axis, here, read);
+  renderedAcross(el: Element, axis: Axis, props: string[]): Map<string, Map<string, Rendered>> {
+    if (!props.every((prop) => this.hasRendered(el, axis, prop))) {
+      for (const _ of this.render([{ el, axis, props }])) continue;
     }
-    memo.set(axis.name, out);
+    return this.renderedFor(el).get(axis.name) ?? new Map();
+  }
+
+  /**
+   * Work out `renderedAcross` for many elements, restyling the page once per variant rather
+   * than once per variant for each of them.
+   *
+   * Yields between pieces of work, with the page as it was: true after one that restyled it.
+   * With a `budgetMs`, a restyle is not asked to serve more elements than it can in that
+   * time, or in the time the restyle itself took if that is longer. The restyles then never
+   * cost more than the reading, so the whole stays in proportion to the number of elements.
+   * An element that changes between two yields, or whose theme does, is left out, and has to
+   * be asked about again.
+   */
+  *render(wants: Iterable<RenderWant>, budgetMs = Infinity): Generator<boolean> {
+    const groups = new Map<Axis, Map<HTMLElement, RenderJob[]>>();
+    let handled = 0;
+    for (const { el, axis, props } of wants) {
+      const target = this.axisOwner(el, axis) ?? this.carrierFor(el, axis);
+      let targets = groups.get(axis);
+      if (!targets) groups.set(axis, (targets = new Map()));
+      let jobs = targets.get(target);
+      if (!jobs) targets.set(target, (jobs = []));
+      jobs.push({ el, props, state: this.stateOf(el), values: new Map() });
+      if (++handled % RENDER_CHUNK === 0) yield false;
+    }
+
+    for (const [axis, targets] of groups) {
+      for (const [target, jobs] of targets) {
+        const here = activeVariant(target, axis);
+        const styles = isSchemeAxis(axis) ? new Set(jobs.flatMap(({ el }) => this.stylesAbove(el))) : [];
+        for (const variant of here ? axis.variants : []) {
+          for (let from = 0; from < jobs.length && activeVariant(target, axis)?.raw === here!.raw; ) {
+            const read = () => {
+              // Which rules there are depends on the scheme, and those are the ones of this scheme.
+              const rulesHold = !isSchemeAxis(axis) || variant.raw === here!.raw;
+              from = this.renderSome(jobs, from, variant, rulesHold, budgetMs);
+              return true;
+            };
+            if (variant.raw === here!.raw) read();
+            else if (!(isSchemeAxis(axis) ? this.schemeThrough([...styles], true, read) : this.swapThrough(target, axis, variant, read))) {
+              from = jobs.length; // Not to be had.
+            }
+            yield true;
+          }
+        }
+
+        for (const { el, props, state, values } of jobs) {
+          if (++handled % RENDER_CHUNK === 0) yield false;
+          if (!here || this.stateOf(el) !== state) continue;
+          const axes = this.renderedFor(el);
+          let known = axes.get(axis.name);
+          if (!known) axes.set(axis.name, (known = new Map()));
+          for (const { raw } of axis.variants) {
+            const found = values.get(raw);
+            let into = known.get(raw);
+            if (!into) known.set(raw, (into = new Map()));
+            for (const prop of props) into.set(prop, found?.get(prop) ?? null);
+          }
+        }
+      }
+    }
+  }
+
+  /** Read `jobs` from `from` on, with the page in `variant`, and say how far that got. */
+  private renderSome(jobs: RenderJob[], from: number, { raw }: Variant, rulesHold: boolean, budgetMs: number): number {
+    const start = performance.now();
+    let restyled: number | null = null;
+    for (let i = from; i < jobs.length; i++) {
+      const { el, props, values } = jobs[i]!;
+      values.set(raw, this.computedNow(el, props, rulesHold));
+      const now = performance.now();
+      restyled ??= now; // The first one paid for it.
+      if (now - restyled > Math.max(budgetMs, restyled - start)) return i + 1;
+    }
+    return jobs.length;
+  }
+
+  /** What `el` computes to for each of `props`, as the page stands, without laying it out. */
+  private computedNow(el: Element, props: string[], rulesHold: boolean): Map<string, Rendered> {
+    const out = new Map<string, Rendered>();
+    const cs = getComputedStyle(el);
+    const node = bare(el);
+    // The value the cascade came to, before layout has had a say in it.
+    const map = typeof node.computedStyleMap === 'function' ? node.computedStyleMap() : null;
+    for (const prop of props) {
+      if (!LAID_OUT.test(prop)) out.set(prop, cs.getPropertyValue(prop));
+      else if (map) out.set(prop, map.get(prop)?.toString() ?? null);
+      else out.set(prop, rulesHold ? this.authoredNow(el, prop) : null);
+    }
+    // A property that transitions still has its old value now, and says where it is going.
+    for (const { prop, end } of transitionsOn(el)) if (out.has(prop)) out.set(prop, end);
+    // One that reads a token in transition has its old value too, and does not.
+    for (const { now } of this.transitioningTokens(el).values()) {
+      for (const [prop, value] of out) if (value !== null && this.meansTheSame(value, now, el)) out.set(prop, null);
+    }
     return out;
   }
 
-  private renderedFor(el: Element): Map<string, Map<string, Map<string, string>>> {
-    const witness = `${witnessOf(el)}${el.matches(':hover')}${el.matches(':focus')}${this.schemeAxis ? currentScheme() : ''}`;
+  /** Whether some token's text comes to `computed`. */
+  private meansTheSame(computed: string, text: string, el: Element): boolean {
+    return computed === text || this.resolve([text], el).get(text)!.value === computed;
+  }
+
+  /**
+   * The value the page's rules give `el`, where that can be said without asking the browser
+   * for the element's style: a colour or a length, written out.
+   */
+  private authoredNow(el: Element, prop: string): Rendered {
+    const root = bare(el).getRootNode();
+    const spec = specifiedValue(el, prop, root instanceof ShadowRoot ? this.shadow(root) : this.collected);
+    // Whether a container query holds is what there is no asking.
+    if (!spec || spec.conditional) return null;
+    const { value } = spec;
+    const rem = /^(-?[\d.]+)rem$/i.exec(value);
+    if (rem) return `${round(parseFloat(rem[1]!) * parseFloat(getComputedStyle(document.documentElement).fontSize))}px`;
+    return /^-?[\d.]+px$/i.test(value) || parseColor(value) ? value : null;
+  }
+
+  private renderedFor(el: Element): Map<string, Map<string, Map<string, Rendered>>> {
+    const witness = this.stateOf(el);
+    const { style } = this.marks.get(el)!;
     let known = this.rendered.get(el);
-    if (known?.witness !== witness) this.rendered.set(el, (known = { witness, axes: new Map() }));
+    if (known?.witness !== witness || known.style !== style) this.rendered.set(el, (known = { witness, style, axes: new Map() }));
     return known.axes;
+  }
+
+  /** `witnessOf`, and what else decides which rules apply to the element itself. */
+  private stateOf(el: Element): string {
+    const node = bare(el);
+    return `${this.markOf(el)};${node.matches(':hover')}${node.matches(':focus')}${this.schemeAxis ? currentScheme() : ''}`;
+  }
+
+  /**
+   * Something that is different whenever the element could have moved to another context by
+   * any route short of a stylesheet changing, which is what `invalidate` is for: every class
+   * and attribute from `el` to the root, and the inherited state a signature depends on.
+   */
+  private witnessOf(el: Element): string {
+    const cs = getComputedStyle(el);
+    return `${this.markOf(el)};${cs.colorScheme};${cs.fontSize}`;
+  }
+
+  /**
+   * A number that stands for every attribute from `el` to the root.
+   *
+   * The attributes are remembered as the strings the DOM holds, not copied out into one of
+   * our own: a page can keep half a megabyte of state in an attribute on its outermost
+   * element, and everything on the page is inside that.
+   *
+   * A `style` attribute counts only if it sets something a descendant could inherit as a
+   * token or a colour scheme, since scripts animate a page by writing to it every frame.
+   */
+  private markOf(el: Element): number {
+    const path: Element[] = [];
+    for (let node: Element | null = el; node; node = parentOf(node)) path.push(node);
+    let above = 0;
+    for (const element of path.reverse()) {
+      const node = bare(element);
+      const known = this.marks.get(element);
+      const attributes: (string | null)[] = [];
+      let style: string | null = null;
+      for (const name of node.getAttributeNames()) {
+        if (name === 'style') style = node.getAttribute(name);
+        else attributes.push(name, node.getAttribute(name));
+      }
+      if (
+        known &&
+        known.above === above &&
+        known.attributes.length === attributes.length &&
+        known.attributes.every((value, i) => value === attributes[i]) &&
+        (known.style === style || (!isInherited(known.style) && !isInherited(style)))
+      ) {
+        known.style = style;
+        above = known.id;
+        continue;
+      }
+      const id = ++this.lastMark;
+      const setters = this.settersOn(element);
+      const parent = parentOf(element);
+      const before = (parent && this.marks.get(parent)?.path) ?? '';
+      const own = `/${setters.map((setter) => setter.id).join()}`;
+      // A run of the same is as good as one, or a rule for `*` would make every depth a place of its own.
+      const path = setters.length && !before.endsWith(own) ? before + own : before;
+      this.marks.set(element, { above, attributes, style, id, setters, path });
+      above = id;
+    }
+    return above;
   }
 
   /**
@@ -1953,9 +2434,18 @@ export class TokenResolver {
       [...this.collected.declarationsByToken].some(([token, rules]) =>
         rules.some((rule) => SCHEME_DEPENDENT.test(rule.style.getPropertyValue(token))),
       );
-    const values = inOtherScheme(sitesIn(styles), this.pinsRoot || styles.length > 1, () => this.valuesAt(el, tokens));
-    if (values) record(SCHEME_VARIANTS[opposite(here)], values);
-    else this.refused = true;
+    const there = SCHEME_VARIANTS[opposite(here)];
+    if (!this.schemeThrough(styles, this.pinsRoot || styles.length > 1, () => record(there, this.valuesAt(el, tokens)))) {
+      record(there, new Map(tokens.map((token) => [token, ''])));
+    }
+  }
+
+  /** Run `read` with the page in the other colour scheme. False, without having run it, if it cannot be. */
+  private schemeThrough(styles: Collected[], pinRoot: boolean, read: () => void): boolean {
+    if (this.swapMayScroll()) return false;
+    const done = inOtherScheme(sitesIn(styles), pinRoot, () => (read(), true)) ?? false;
+    if (!done) this.refused = true;
+    return done;
   }
 
   /** The nearest ancestor that carries one of an axis's variants. */
@@ -1982,9 +2472,10 @@ export class TokenResolver {
     const roots: ShadowRoot[] = [];
     const visit = (root: Document | ShadowRoot) => {
       for (const el of root.querySelectorAll('*')) {
-        if (!el.shadowRoot || isTooling(el)) continue;
-        roots.push(el.shadowRoot);
-        visit(el.shadowRoot);
+        const { shadowRoot } = bare(el);
+        if (!shadowRoot || isTooling(el)) continue;
+        roots.push(shadowRoot);
+        visit(shadowRoot);
       }
     };
     visit(document);
@@ -2000,9 +2491,13 @@ export class TokenResolver {
    *
    * A class that was flipped is the app's own, and the app can flip it back. This is xray's
    * own edit to the page's stylesheets, so xray has to undo it before it goes away.
+   *
+   * Shadow roots go too, since holding on to one keeps a component alive that the page may
+   * have thrown away. Any that is still there is found again when something in it is read.
    */
   release(): void {
     releaseScheme();
+    this.shadows.clear();
     this.sync(this.collected);
     this.invalidate();
   }
@@ -2012,23 +2507,44 @@ export class TokenResolver {
     this.resolutions.clear();
     this.seen = new WeakMap();
     this.rendered = new WeakMap();
+    this.marks = new WeakMap();
+    this.setters = new WeakMap();
   }
 }
 
 const sitesIn = (styles: Collected[]): SchemeSites[] => styles.flatMap(({ scheme }) => (scheme ? [scheme] : []));
 
-/**
- * Every class and attribute from `el` to the root, plus the inherited state a signature
- * depends on. Cheap enough to rebuild on every lookup, and different whenever the element
- * could have moved to another context by any route short of a stylesheet changing, which
- * is what `invalidate` is for.
- */
-function witnessOf(el: Element): string {
-  const cs = getComputedStyle(el);
-  let out = `${cs.colorScheme};${cs.fontSize}`;
-  for (let node: Element | null = el; node; node = parentOf(node)) {
-    out += '<';
-    for (const attr of node.attributes) out += `${attr.name}=${attr.value};`;
+/** Everything on the page, shadow roots included. Not xray's own. */
+function everyElement(root: Document | ShadowRoot = document): Element[] {
+  return [...root.querySelectorAll('*')].flatMap((el) => {
+    const { shadowRoot } = bare(el);
+    return shadowRoot && !isTooling(el) ? [el, ...everyElement(shadowRoot)] : [el];
+  });
+}
+
+/** `button:not(.off):is(.dark *)` to `button`. */
+function withoutPseudoClasses(compound: string): string {
+  let out = compound;
+  // From the inside out, since they nest.
+  for (let last = ''; last !== out; ) {
+    last = out;
+    out = out.replace(/(?<!\\):{1,2}[-\w]+\([^()]*\)/g, '');
+  }
+  return out.replace(/(?<!\\):{1,2}[-\w]+/g, '');
+}
+
+/** Whether a `style` attribute can change what tokens mean further down. */
+const isInherited = (style: string | null) => style !== null && /--|color-scheme/i.test(style);
+
+/** The properties in transition on `el`, and the value each will end at. */
+function transitionsOn(el: Element): { prop: string; end: string }[] {
+  const out: { prop: string; end: string }[] = [];
+  for (const animation of bare(el).getAnimations()) {
+    if (!(animation instanceof CSSTransition)) continue;
+    const prop = animation.transitionProperty;
+    const last = (animation.effect as KeyframeEffect | null)?.getKeyframes().at(-1);
+    const end = last?.[prop.startsWith('--') ? prop : prop.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())];
+    if (typeof end === 'string') out.push({ prop, end: end.trim() });
   }
   return out;
 }
@@ -2037,8 +2553,9 @@ function witnessOf(el: Element): string {
 function inlineTokens(el: Element): Set<string> {
   const out = new Set<string>();
   for (let node: Element | null = el; node; node = parentOf(node)) {
-    if (!node.getAttribute('style')?.includes('--')) continue;
-    const { style } = node as HTMLElement;
+    const styled = bare(node as HTMLElement);
+    if (!styled.getAttribute('style')?.includes('--')) continue;
+    const { style } = styled;
     for (let i = 0; i < style.length; i++) {
       const prop = style.item(i);
       if (prop.startsWith('--')) out.add(prop);

@@ -15,9 +15,9 @@
 import type { Recording, RecordedFinding } from '../shared/recording.js';
 import { RECORDING_VERSION } from '../shared/recording.js';
 import { atLeast, severityRank, type Severity } from '../shared/types.js';
-import { analyseElement, ProbeNeeded, type ElementReport, type Finding } from './analyse.js';
+import { analyseElement, ProbeNeeded, RenderNeeded, type ElementReport, type Finding } from './analyse.js';
 import type { Collected } from './cssom.js';
-import { activeVariant, isTooling, parentOf, type TokenResolver } from './tokens.js';
+import { activeVariant, bare, isTooling, parentOf, type RenderWant, type TokenResolver } from './tokens.js';
 
 export interface RecordOptions {
   /** Where to start. Default `document.body`. */
@@ -69,6 +69,8 @@ const WALK_CHUNK = 100;
  * faster than it can be read, where starting over would never end.
  */
 const MAX_DEFERRED = 8;
+/** The same for rendering elements together, which on a page that holds still takes one go. */
+const MAX_RENDERS = 3;
 
 /**
  * Every element under `root`, descending into shadow roots.
@@ -78,21 +80,18 @@ const MAX_DEFERRED = 8;
  * findings about our own hardcoded styling. So are the hosts dev servers add.
  */
 function* walk(root: Element, out: Element[], cap: number): Generator<Step, boolean> {
-  // Off the prototype, because a form exposes its controls as properties of itself: with
-  // an `<input name="children">` inside, `form.children` is that input.
-  const childrenOf = Object.getOwnPropertyDescriptor(Element.prototype, 'children')!.get!;
-
   const queue: Element[] = [root];
   // Indexed rather than `shift`ed, which moves the whole queue along every time.
   for (let i = 0; i < queue.length; i++) {
     const el = queue[i]!;
     if (isTooling(el)) continue;
-    if (!SKIP_TAGS.has(el.tagName)) {
+    const node = bare(el);
+    if (!SKIP_TAGS.has(node.tagName)) {
       if (out.length >= cap) return true;
       out.push(el);
     }
-    for (const child of childrenOf.call(el) as HTMLCollection) queue.push(child);
-    const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+    for (const child of node.children) queue.push(child);
+    const shadow = node.shadowRoot;
     if (shadow) for (const child of shadow.children) queue.push(child);
     if (i % WALK_CHUNK === WALK_CHUNK - 1) yield GATHERING;
   }
@@ -125,7 +124,7 @@ function attribute(el: Element): Attribution {
   // `parentOf` rather than `parentElement`: a node inside a shadow root has no
   // parent element, and its stamped ancestor is on the other side of the host.
   for (let node: Element | null = el; node; node = parentOf(node)) {
-    const src = node.getAttribute('data-xray-src');
+    const src = bare(node).getAttribute('data-xray-src');
     if (src) {
       // `file:line:col`, but a Windows path can carry a drive colon, so split
       // from the right.
@@ -143,13 +142,15 @@ function attribute(el: Element): Attribution {
     }
     exact = false;
   }
-  const shape = `${el.tagName.toLowerCase()}${el.classList.length ? `.${[...el.classList].sort().join('.')}` : ''}`;
+  const { tagName, classList } = bare(el);
+  const shape = `${tagName.toLowerCase()}${classList.length ? `.${[...classList].sort().join('.')}` : ''}`;
   return { file: null, line: null, column: null, exact: true, key: `shape:${shape}` };
 }
 
 function describe(el: Element): string {
-  const classes = [...el.classList].slice(0, 2);
-  return `${el.tagName.toLowerCase()}${classes.map((c) => `.${c}`).join('')}`;
+  const { tagName, classList } = bare(el);
+  const classes = [...classList].slice(0, 2);
+  return `${tagName.toLowerCase()}${classes.map((c) => `.${c}`).join('')}`;
 }
 
 /** Collapse a live finding into the flat, serialisable shape a baseline stores. */
@@ -185,7 +186,7 @@ export interface RecordDeps {
 }
 
 export function recordPage(deps: RecordDeps, options: RecordOptions = {}): Recording {
-  const steps = sweep(deps, options);
+  const steps = sweep(deps, options, Infinity);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -222,7 +223,7 @@ export async function recordPageAsync(deps: RecordDeps, options: RecordAsyncOpti
   };
 
   stopIfAborted();
-  const steps = sweep(deps, options);
+  const steps = sweep(deps, options, sliceMs);
   for (;;) {
     const until = performance.now() + sliceMs;
     let step: Step;
@@ -256,7 +257,16 @@ function nextTask(): Promise<void> {
   });
 }
 
-function* sweep(deps: RecordDeps, options: RecordOptions): Generator<Step, Recording> {
+/** An element being swept, and what became of it. */
+interface Job {
+  el: Element;
+  where: Attribution;
+  report?: ElementReport;
+  failure?: string;
+}
+
+/** `sliceMs` is how long a unit of work that can be cut short should take. */
+function* sweep(deps: RecordDeps, options: RecordOptions, sliceMs: number): Generator<Step, Recording> {
   const started = Date.now();
   const root = options.root ?? document.body;
   const perSource = options.perSource ?? 3;
@@ -274,7 +284,7 @@ function* sweep(deps: RecordDeps, options: RecordOptions): Generator<Step, Recor
   // from this JSX line", which includes a component's shadow children — and those
   // are reported against the line with `exact: false`, so they must not inherit
   // the flag from whichever member happened to create the group.
-  const groups = new Map<string, { el: Element; where: Attribution }[]>();
+  const groups = new Map<string, Job[]>();
   for (const [i, el] of elements.entries()) {
     const where = attribute(el);
     const group = groups.get(where.key);
@@ -284,26 +294,32 @@ function* sweep(deps: RecordDeps, options: RecordOptions): Generator<Step, Recor
   }
   const chosen = [...groups.values()].flatMap((members) => members.slice(0, perSource));
 
-  const aggregate = new Map<string, RecordedFinding>();
-  const warnings = new Set<string>();
   const seenVariants = deps.resolver.axes.map(() => new Set<string>());
-  let analysed = 0;
+  /** Elements finished with, whether or not there turned out to be anything to analyse. */
+  let settled = 0;
+  const step = (heavy = false): Step => ({ done: settled, total: chosen.length, heavy });
 
-  for (const [i, { el, where }] of chosen.entries()) {
-    const step: Step = { done: i, total: chosen.length };
-    let report: ElementReport | undefined;
-    for (let probes = 0; !report; ) {
-      yield step;
+  /** Analyse one element. Hands back what has to be rendered first, if anything does. */
+  function* attempt(job: Job, putOff: boolean): Generator<Step, RenderWant[]> {
+    const { el } = job;
+    for (let probes = 0; ; ) {
+      yield step();
       // Gone since the sweep started. There is nothing to read off it, and nothing left
       // on the page to fix.
-      if (!el.isConnected && root.isConnected) break;
+      if (!bare(el).isConnected && bare(root).isConnected) return [];
       try {
-        report = analyseElement(el, deps.collectedFor(el), deps.resolver, {
+        job.report = analyseElement(el, deps.collectedFor(el), deps.resolver, {
           ...deps.analyseOptions,
           signature: false,
-          deferProbes: probes < MAX_DEFERRED,
+          deferProbes: putOff && probes < MAX_DEFERRED,
         });
+        deps.resolver.axes.forEach((axis, i) => {
+          const label = activeVariant(el, axis)?.label;
+          if (label) seenVariants[i]!.add(label);
+        });
+        return [];
       } catch (error) {
+        if (error instanceof RenderNeeded) return error.wants;
         if (error instanceof ProbeNeeded) {
           // Restyling a large page is slow enough that two probe passes back to back, on
           // top of whatever else was in the slice, would be a dropped frame or three. A
@@ -311,27 +327,55 @@ function* sweep(deps: RecordDeps, options: RecordOptions): Generator<Step, Recor
           // over from before the yield, so a page that changed in between is read as it
           // now is.
           probes++;
-          yield { ...step, heavy: true };
+          yield step(true);
           try {
             error.run();
           } catch {
             probes = MAX_DEFERRED; // Fails the same way inline, where it is reported.
           }
-          yield { ...step, heavy: true };
+          yield step(true);
           continue;
         }
         // One bad element must not cost the whole sweep. Record it and move on.
-        warnings.add(`Failed to analyse ${describe(el)}: ${error instanceof Error ? error.message : String(error)}`);
-        break;
+        job.failure = `Failed to analyse ${describe(el)}: ${error instanceof Error ? error.message : String(error)}`;
+        return [];
       }
     }
+  }
+
+  // An element with a rule of its own for another variant has to be seen in that variant,
+  // which restyles the page. So those are set aside until it is known which they all are.
+  let waiting: Job[] = chosen;
+  for (let renders = 0; waiting.length; renders++) {
+    const again: Job[] = [];
+    const wants: RenderWant[] = [];
+    for (const job of waiting) {
+      const needed = yield* attempt(job, renders < MAX_RENDERS);
+      if (needed.length) {
+        again.push(job);
+        wants.push(...needed);
+      } else settled++;
+    }
+    if (wants.length) {
+      try {
+        for (const heavy of deps.resolver.render(wants, sliceMs)) yield step(heavy);
+      } catch {
+        renders = MAX_RENDERS; // As above.
+      }
+    }
+    waiting = again;
+  }
+
+  // In the order they are on the page, not the order they were finished in.
+  const aggregate = new Map<string, RecordedFinding>();
+  const warnings = new Set<string>();
+  let analysed = 0;
+  for (const [i, { el, where, report, failure }] of chosen.entries()) {
+    if (i % WALK_CHUNK === WALK_CHUNK - 1) yield step();
+    if (failure) warnings.add(failure);
     if (!report) continue;
     analysed++;
     for (const warning of report.warnings) warnings.add(warning);
-    deps.resolver.axes.forEach((axis, i) => {
-      const label = activeVariant(el, axis)?.label;
-      if (label) seenVariants[i]!.add(label);
-    });
 
     for (const finding of report.findings) {
       if (!atLeast(finding.severity, minSeverity)) continue;

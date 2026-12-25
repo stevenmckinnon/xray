@@ -13,9 +13,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import * as esbuild from 'esbuild';
 import { chromium } from 'playwright';
-import { buildFixture } from './bench-fixture.mjs';
+import { buildCards, buildFixture } from './bench-fixture.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -25,24 +24,14 @@ const { values: args } = parseArgs({
   },
 });
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const clientSource = readFileSync(args.client, 'utf8');
 
-/** The async sweep, bundled from source and handed the live instance's own dependencies. */
-const { outputFiles } = await esbuild.build({
-  stdin: { contents: `export * from './src/client/record.ts';`, resolveDir: root, loader: 'ts' },
-  bundle: true,
-  write: false,
-  format: 'iife',
-  globalName: '__xrayRecord',
-  target: 'es2022',
-});
-const recordSource = outputFiles[0].text;
-
 const html = buildFixture();
+/** How many cards. Four times as many should take about four times as long. */
+const CARDS = [200, 400, 800, 5000];
 const browser = await chromium.launch({ headless: true });
 
-async function measure() {
+async function open(html) {
   const page = await browser.newPage();
   // A real origin: `cssRules` throws on an opaque one.
   await page.route('http://xray.test/**', (route) =>
@@ -50,9 +39,55 @@ async function measure() {
   );
   await page.goto('http://xray.test/');
   await page.addScriptTag({ content: clientSource });
-  await page.addScriptTag({ content: recordSource });
-  const result = await page.evaluate(async () => {
+  await page.evaluate(() => {
     window.__xrayClient.start({ hotkeys: [] });
+    /** An async sweep: how long it took, and the longest it kept the page waiting. */
+    window.timeAsync = async (options) => {
+      // A task that keeps re-posting itself. The longest gap between two of its turns is
+      // the longest anything else on the page had to wait, which is what a slice means
+      // to a user and does not depend on the sweep reporting on itself.
+      const beat = new MessageChannel();
+      let last = performance.now();
+      let worst = 0;
+      let running = true;
+      beat.port1.onmessage = () => {
+        const now = performance.now();
+        worst = Math.max(worst, now - last);
+        last = now;
+        if (running) beat.port2.postMessage(0);
+      };
+      beat.port2.postMessage(0);
+      const from = performance.now();
+      await window.__xray.recordAsync(options);
+      const total = performance.now() - from;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      running = false;
+      return { total, worst };
+    };
+  });
+  return page;
+}
+
+async function measureCards(cards) {
+  const page = await open(buildCards(cards));
+  const result = await page.evaluate(async () => {
+    const xray = window.__xray;
+    const every = { maxElements: Infinity, perSource: Infinity };
+    document.body.getBoundingClientRect();
+    xray.refresh();
+    const from = performance.now();
+    xray.record(every);
+    const sync = performance.now() - from;
+    xray.refresh();
+    return { sync, ...(await window.timeAsync(every)) };
+  });
+  await page.close();
+  return { [`cards${cards}`]: result.sync, [`cardsAsync${cards}`]: result.total, [`cardsWorst${cards}`]: result.worst };
+}
+
+async function measure() {
+  const page = await open(html);
+  const result = await page.evaluate(async () => {
     const xray = window.__xray;
     const time = (fn) => {
       const from = performance.now();
@@ -90,35 +125,10 @@ async function measure() {
     xray.refresh();
     out.sweepEvery = time(() => xray.record({ maxElements: 10_000, perSource: Infinity }));
 
-    // Bundled from this checkout, so it can only drive a client that is as new as it is.
-    if (xray.resolver.hasProbed) {
-      xray.refresh();
-      const deps = {
-        resolver: xray.resolver,
-        collectedFor: (el) => xray.collectedFor(el),
-        analyseOptions: { lengthTolerance: xray.options.lengthTolerance, colorTolerance: xray.options.colorTolerance },
-      };
-      // A task that keeps re-posting itself. The longest gap between two of its turns is
-      // the longest anything else on the page had to wait, which is what a slice means
-      // to a user and does not depend on the sweep reporting on itself.
-      const beat = new MessageChannel();
-      let last = performance.now();
-      let worst = 0;
-      let running = true;
-      beat.port1.onmessage = () => {
-        const now = performance.now();
-        worst = Math.max(worst, now - last);
-        last = now;
-        if (running) beat.port2.postMessage(0);
-      };
-      beat.port2.postMessage(0);
-      const from = performance.now();
-      await window.__xrayRecord.recordPageAsync(deps, { maxElements: 10_000 });
-      out.asyncSweep = performance.now() - from;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      running = false;
-      out.asyncWorstSlice = worst;
-    }
+    xray.refresh();
+    const { total, worst } = await window.timeAsync({ maxElements: 10_000 });
+    out.asyncSweep = total;
+    out.asyncWorstSlice = worst;
 
     const diagnosis = xray.diagnose();
     out.tokens = xray.resolver.collected.tokenNames.length;
@@ -127,6 +137,7 @@ async function measure() {
     return out;
   });
   await page.close();
+  for (const cards of CARDS) Object.assign(result, await measureCards(cards));
   return result;
 }
 
@@ -151,8 +162,13 @@ const METRICS = [
   ['visitP95', 'inspect() of a new element, p95'],
   ['sweep', 'record(), 3 per source location'],
   ['sweepEvery', 'record(), every element'],
-  ['asyncSweep', 'recordPageAsync(), total'],
-  ['asyncWorstSlice', 'recordPageAsync(), worst slice'],
+  ['asyncSweep', 'recordAsync(), total'],
+  ['asyncWorstSlice', 'recordAsync(), worst slice'],
+  ...CARDS.flatMap((cards) => [
+    [`cards${cards}`, `${cards} dark: cards, record()`],
+    [`cardsAsync${cards}`, `${cards} dark: cards, recordAsync()`],
+    [`cardsWorst${cards}`, `${cards} dark: cards, worst slice`],
+  ]),
 ];
 const { elements, tokens, rules, axes } = runs[0];
 

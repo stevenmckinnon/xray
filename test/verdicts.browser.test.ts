@@ -177,9 +177,46 @@ describe.skipIf(!chromium)('verdicts, in a real browser', () => {
       expect(finding!.variants!.values.find((v) => v.label === 'dark')).toMatchObject({ value: 'rgb(11, 14, 20)', wrong: false });
     });
 
-    it('is still broken where the second rule sets something else', async () => {
-      await open(`${CLASS} .t { background: #fff } .dark .t { background: #ff0000 }`, '<p id="t" class="t"></p>');
+    it.each([
+      ['a colour of its own', '.dark .t { background: #18181b }', 'rgb(24, 24, 27)'],
+      ['nothing at all', '.t { background: transparent } :root:not(.dark) .t { background: #fff }', 'rgba(0, 0, 0, 0)'],
+    ])('is drift, and says what is there, where the page chose something else: %s', async (_, css, value) => {
+      await open(`${CLASS} .t { background: #fff } ${css}`, '<p id="t" class="t"></p>');
+      expect(await background()).toMatchObject({
+        kind: 'literal',
+        severity: 'low',
+        tokens: ['--surface'],
+        variants: null,
+        message: `rgb(255, 255, 255) is exactly --surface. In dark the page's own rules make it ${value}, not the token.`,
+      });
+    });
+
+    it('says nothing more where the page chose the token\'s value', async () => {
+      await open(`${CLASS} .t { background: #fff } .dark .t { background: #0b0e14 }`, '<p id="t" class="t"></p>');
+      expect(await background()).toMatchObject({ kind: 'literal', message: 'rgb(255, 255, 255) is exactly --surface.' });
+    });
+
+    it('is still broken where the second rule is about something else, or loses', async () => {
+      await open(`${CLASS} #t { background: #fff } .dark .t { color: red } .dark .t { background: #18181b }`, '<p id="t" class="t"></p>');
       expect(await background()).toMatchObject({ kind: 'variant-locked', variants: { wrongIn: ['dark'] } });
+    });
+
+    it('is broken only in the theme nothing handles', async () => {
+      await open(`${ATTR} .t { background: #fff } [data-mode='dark'] .t { background: #18181b }`, '<p id="t" class="t"></p>', 'data-mode="light"');
+      const finding = await background();
+      expect(finding).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { wrongIn: ['dim'] } });
+      expect(finding!.message).toContain('hardcoding it breaks dim.');
+    });
+
+    it('says it once for each theme that has something else', async () => {
+      await open(
+        `${ATTR} .t { padding: 8px; background: #fff } [data-mode='dark'] .t { background: #18181b } [data-mode='dim'] .t { background: #27272a }`,
+        '<p id="t" class="t"></p>',
+      );
+      expect((await background())!.message).toBe(
+        "rgb(255, 255, 255) is exactly --surface. In dark the page's own rules make it rgb(24, 24, 27), not the token." +
+          " In dim the page's own rules make it rgb(39, 39, 42), not the token.",
+      );
     });
 
     it('counts for lengths too', async () => {
@@ -190,6 +227,12 @@ describe.skipIf(!chromium)('verdicts, in a real browser', () => {
       );
       expect(await find('padding')).toMatchObject({ kind: 'literal', tokens: ['--space-100'] });
       expect(await find('border-radius')).toMatchObject({ kind: 'variant-locked' });
+      await page.addStyleTag({ content: '.touch .t { padding: 12px }' });
+      await page.evaluate(() => window.__xray!.refresh());
+      expect(await find('padding')).toMatchObject({
+        kind: 'literal',
+        message: "8px is exactly --space-100. Same value today, but it will not follow the token. In touch the page's own rules make it 12px, not the token.",
+      });
     });
 
     it('gives the asynchronous sweep the same answer', async () => {

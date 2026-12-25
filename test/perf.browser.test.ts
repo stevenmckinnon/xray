@@ -8,7 +8,7 @@
  */
 import type { Browser, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildFixture } from '../scripts/bench-fixture.mjs';
+import { buildCards, buildFixture } from '../scripts/bench-fixture.mjs';
 import type { RecordDeps } from '../src/client/record';
 import { bundleRecord, findChromium, openPage } from './browser';
 
@@ -232,6 +232,65 @@ describe.skipIf(!chromium)('performance on a 3,000 element page', () => {
       expect(mode).toBe('mixed');
     }, 30_000);
   });
+});
+
+describe.skipIf(!chromium)('800 cards that each have a rule for dark', () => {
+  let browser: Browser;
+  beforeAll(async () => {
+    browser = await chromium!.launch({ headless: true });
+  }, 60_000);
+  afterAll(async () => {
+    await browser?.close();
+  });
+
+  const sweep = async (themed: boolean) => {
+    const page = await openPage(browser, buildCards(800, { themed }));
+    const result = await page.evaluate(async () => {
+      const xray = window.__xray!;
+      const options = { perSource: Infinity, maxElements: Infinity };
+      const observer = new MutationObserver(() => {});
+      const swaps = () => observer.takeRecords().length;
+      observer.observe(document.documentElement, { attributes: true });
+      const time = async (run: () => unknown) => {
+        const times: number[] = [];
+        for (let i = 0; i < 3; i++) {
+          xray.refresh();
+          const from = performance.now();
+          await run();
+          times.push(performance.now() - from);
+        }
+        return Math.min(...times);
+      };
+      const { totals } = xray.record(options);
+      const swapped = swaps();
+      xray.refresh();
+      const asynchronous = await xray.recordAsync(options);
+      const swappedAsync = swaps();
+      return {
+        totals,
+        same: JSON.stringify(asynchronous.findings) === JSON.stringify(xray.record(options).findings),
+        swapped,
+        swappedAsync,
+        ms: await time(() => xray.record(options)),
+        msAsync: await time(() => xray.recordAsync(options)),
+      };
+    });
+    await page.close();
+    return result;
+  };
+
+  it('are seen in dark together, not one at a time', async () => {
+    const [plain, themed] = [await sweep(false), await sweep(true)];
+    expect(plain.totals.high).toBe(1);
+    expect(themed.totals).toMatchObject({ high: 0, low: 1 });
+    expect(themed.same).toBe(true);
+    // Two changes of class to a swap. Going card by card made 1,600.
+    expect(themed.swapped).toBeLessThan(10);
+    expect(themed.swappedAsync).toBeLessThan(150);
+    // Each card is looked at twice and read in two themes. One at a time took 40 times as long.
+    expect(themed.ms).toBeLessThan(plain.ms * 6 + 50);
+    expect(themed.msAsync).toBeLessThan(plain.msAsync * 8 + 100);
+  }, 60_000);
 });
 
 declare global {

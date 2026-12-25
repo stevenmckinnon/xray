@@ -611,10 +611,14 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
     ]);
   });
 
-  it('is specific about a value the page hardcodes wrongly for the other scheme', async () => {
+  it('leaves a value the page chose for the other scheme to the page', async () => {
     const css = `${MEDIA} .t { background: #ffffff } @media (prefers-color-scheme: dark) { .t { background: #ff0000 } }`;
     const page = await open(html(css, { body: '<p class="t"></p>' }), 'light');
-    expect(await background(page, '.t')).toMatchObject({ kind: 'variant-locked', variants: { wrongIn: ['dark'] } });
+    expect(await background(page, '.t')).toMatchObject({
+      kind: 'literal',
+      severity: 'low',
+      message: "rgb(255, 255, 255) is exactly --surface. In dark the page's own rules make it rgb(255, 0, 0), not the token.",
+    });
   });
 
   it('says so when the configured axes leave it out', async () => {

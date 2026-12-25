@@ -224,3 +224,23 @@ export function buildFixture({ seed = 20260, rows = 230, components = 320 } = {}
 </script>
 </body></html>`;
 }
+
+/**
+ * A list of cards that each have a rule of their own for dark: `bg-white dark:bg-ink`, as
+ * Tailwind writes it. Every one of them has to be seen in the other theme before anything
+ * can be said about it, so what this measures is whether the page is restyled for each.
+ *
+ * @param {number} cards
+ * @param {{ themed?: boolean }} [options] without the dark rules, for something to compare with
+ * @returns {string} a complete HTML document
+ */
+export function buildCards(cards, { themed = true } = {}) {
+  const dark = themed ? '.dark .dark\\:bg-ink { background: #111 }' : '';
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>xray bench, cards</title><style>
+  :root { --background: #fff; --foreground: #111; --border: #ccc }
+  .dark { --background: #111; --foreground: #eee; --border: #333 }
+  .bg-white { background: #fff } ${dark}
+</style></head>
+<body>${'<div class="bg-white dark:bg-ink">card</div>'.repeat(cards)}</body></html>`;
+}

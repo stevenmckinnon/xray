@@ -19,7 +19,9 @@ import { analyseElement, type ElementReport } from './analyse.js';
 import { collectRules, type Collected } from './cssom.js';
 import { createOverlay, type OverlayHost } from './overlay.js';
 import { recordPage, type RecordOptions } from './record.js';
+import { stepFrom, type Step } from './ui/navigate.js';
 import {
+  activeVariant,
   discoverAxes,
   parentOf,
   parseVariant,
@@ -48,6 +50,25 @@ export interface Diagnostics {
   shadowRoots: number;
 }
 
+/** A report, and what had to be true of the page for it to still hold. */
+interface CachedReport {
+  report: ElementReport;
+  /** Axes and classes up the tree. A change here moves token values. */
+  theme: string;
+  /** Inline styles and pointer or focus state. A change here moves only this element. */
+  state: string;
+}
+
+const STEP_KEYS: Record<string, Step> = {
+  ArrowUp: 'parent',
+  ArrowDown: 'child',
+  ArrowLeft: 'previous',
+  ArrowRight: 'next',
+};
+
+/** Everything a press is made of besides the click. See `onPress`. */
+const PRESS_EVENTS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'] as const;
+
 class Xray {
   /** One rule model per style root; shadow roots scope their own selectors. */
   private roots = new Map<StyleRoot, Collected>();
@@ -55,9 +76,16 @@ class Xray {
   private overlay: OverlayHost | null = null;
   private observer: MutationObserver | null = null;
   private current: Element | null = null;
-  private hovered: ElementReport | null = null;
   private pinned = false;
+  /** What the mouse is over, tracked while pinned too, so unpinning can resume there. */
+  private under: Element | null = null;
+  private touching = false;
+  /** Whether Tab has already been used to enter the panel since the last pin. */
+  private entered = false;
+  /** Weak, so a report never keeps an element the page has thrown away. */
+  private reports = new WeakMap<Element, CachedReport>();
   private frame = 0;
+  private moveFrame = 0;
   private refreshTimer = 0;
   private reportedError = false;
   active = false;
@@ -83,6 +111,7 @@ class Xray {
   /** Drop every cache. Cheap: collection is milliseconds, and staleness is worse. */
   refresh(): void {
     this.roots.clear();
+    this.reports = new WeakMap();
     const collected = this.document;
     const axes: Axis[] = this.options.axes
       ? this.options.axes.map((values, i) => ({
@@ -112,46 +141,65 @@ class Xray {
     if (this.active) return;
     this.active = true;
     this.refresh();
-    this.overlay = createOverlay(this.resolver!, () => this.reinspect());
+    const [hotkey] = this.options.hotkeys;
+    this.overlay = createOverlay({
+      resolver: () => this.resolver!,
+      exitKey: hotkey ? formatHotkey(hotkey, IS_APPLE) : 'Esc',
+      onFlip: () => this.reinspect(),
+      onStep: (step) => this.step(step),
+      onClose: () => this.unpin(null),
+      onExit: () => this.stop(),
+    });
 
     document.addEventListener('mousemove', this.onMove, true);
     document.addEventListener('click', this.onClick, true);
     document.addEventListener('keydown', this.onKey, true);
+    for (const type of PRESS_EVENTS) {
+      document.addEventListener(type, this.onPress, { capture: true, passive: type.startsWith('touch') });
+    }
     window.addEventListener('scroll', this.onReposition, true);
     // A resize can change which media queries match, and collection baked the
     // old answer in. Re-collect rather than report against a stale cascade.
     window.addEventListener('resize', this.onResize);
+    COLOUR_SCHEME.addEventListener('change', this.onResize);
 
     // Catches CSS-in-JS inserting sheets at runtime. Dev-time edits arrive via
     // the HMR hook instead, which is why characterData is not observed here.
     this.observer = new MutationObserver((records) => {
+      let moved = false;
       for (const record of records) {
         for (const node of [...record.addedNodes, ...record.removedNodes]) {
           if (node.nodeName === 'STYLE' || node.nodeName === 'LINK') {
             this.scheduleRefresh();
             return;
           }
+          // Our own probes come and go on every analysis and move nothing.
+          moved ||= !(node instanceof Element && node.hasAttribute('data-xray'));
         }
       }
+      // The page may have moved the element we are pointing at, or removed it.
+      if (moved) this.onReposition();
     });
     this.observer.observe(document.documentElement, { childList: true, subtree: true });
-
-    const exit = this.options.hotkeys.length ? formatHotkey(this.options.hotkeys[0]!, IS_APPLE) : 'Esc';
-    banner(`xray on · hover to inspect · click to pin · ${exit} to exit`);
   }
 
   stop(): void {
     this.active = false;
     this.pinned = false;
     this.current = null;
-    this.hovered = null;
+    this.under = null;
+    this.entered = false;
     cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.moveFrame);
+    this.moveFrame = 0;
     clearTimeout(this.refreshTimer);
     document.removeEventListener('mousemove', this.onMove, true);
     document.removeEventListener('click', this.onClick, true);
     document.removeEventListener('keydown', this.onKey, true);
+    for (const type of PRESS_EVENTS) document.removeEventListener(type, this.onPress, true);
     window.removeEventListener('scroll', this.onReposition, true);
     window.removeEventListener('resize', this.onResize);
+    COLOUR_SCHEME.removeEventListener('change', this.onResize);
     this.observer?.disconnect();
     this.observer = null;
     this.overlay?.destroy();
@@ -243,24 +291,53 @@ class Xray {
       .map((a) => ({ name: a.name, variants: a.variants.map((v) => v.label), tokens: a.tokens.size }));
   }
 
+  /** An axis was flipped, so every report describes a variant that is no longer showing. */
   private reinspect(): void {
+    this.reports = new WeakMap();
     if (this.current) this.render(this.current);
+  }
+
+  /**
+   * The report for an element, reused while nothing it depends on has changed.
+   *
+   * The page can switch its own theme or toggle a class at any moment, and nothing
+   * tells us. Rather than show an answer that has quietly stopped being true, a hit
+   * is only a hit when the context it was computed in still matches.
+   */
+  private reportFor(el: Element): ElementReport {
+    const hit = this.reports.get(el);
+    if (hit) {
+      const theme = this.themeOf(el);
+      if (hit.theme === theme && hit.state === stateOf(el)) return hit.report;
+      // The resolver remembers each element's scope as well, and it is as stale.
+      if (hit.theme !== theme) this.resolver?.invalidate();
+    }
+    const report = this.inspect(el);
+    this.reports.set(el, { report, theme: this.themeOf(el), state: stateOf(el) });
+    return report;
+  }
+
+  private themeOf(el: Element): string {
+    const axes = (this.resolver?.axes ?? []).map((axis) => activeVariant(el, axis)?.raw ?? '');
+    const classes: string[] = [];
+    // Sorted, because probing an axis can put a class back in a different position.
+    for (let node: Element | null = el; node; node = parentOf(node)) {
+      classes.push([...node.classList].sort().join(' '));
+    }
+    return `${axes.join('|')}\n${classes.join('\n')}`;
   }
 
   private render(el: Element): void {
     if (!this.overlay) return;
     if (!el.isConnected) {
-      this.current = null;
-      this.hovered = null;
-      this.overlay.hide();
+      this.clear();
       return;
     }
     try {
-      this.hovered = this.inspect(el);
-      this.overlay.show(this.hovered, el.getBoundingClientRect(), el);
+      this.overlay.show(this.reportFor(el), el, this.pinned);
     } catch (error) {
       // An overlay that throws must not take the app's event handling with it.
-      this.overlay.showError(describeError(error), el.getBoundingClientRect());
+      this.overlay.showError(describeError(error), el, this.pinned);
       if (!this.reportedError) {
         this.reportedError = true;
         console.error('[xray] failed to analyse an element', error);
@@ -268,15 +345,53 @@ class Xray {
     }
   }
 
+  // ---------------------------------------------------------------- pinning
+
+  private pin(el: Element): void {
+    cancelAnimationFrame(this.frame);
+    if (!this.pinned) this.entered = false;
+    this.pinned = true;
+    this.current = el;
+    this.render(el);
+  }
+
+  /** Back to following the pointer, starting from `next` when there is something there. */
+  private unpin(next: Element | null): void {
+    this.pinned = false;
+    if (next?.isConnected) {
+      this.current = next;
+      this.render(next);
+    } else {
+      this.clear();
+    }
+  }
+
+  private clear(): void {
+    this.pinned = false;
+    this.current = null;
+    this.overlay?.hide();
+  }
+
+  private step(step: Step): void {
+    if (!this.pinned || !this.current) return;
+    const next = stepFrom(this.current, step);
+    if (!next) return;
+    const { top, right, bottom, left } = next.getBoundingClientRect();
+    if (bottom <= 0 || right <= 0 || top >= window.innerHeight || left >= window.innerWidth) {
+      next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
+    this.pin(next);
+  }
+
   // ---------------------------------------------------------------- events
 
   private onMove = (event: MouseEvent): void => {
-    if (this.pinned) return;
     // composedPath sees through shadow boundaries; event.target would be
     // retargeted to the host and every web component would read as one box.
     const target = event.composedPath()[0] ?? event.target;
     if (!(target instanceof Element)) return;
-    if (isOurs(target)) return;
+    this.under = isOurs(target) ? null : target;
+    if (this.pinned || !this.under) return;
     if (target === this.current) return;
     this.current = target;
     cancelAnimationFrame(this.frame);
@@ -285,31 +400,79 @@ class Xray {
     });
   };
 
+  /**
+   * The parts of a press before and after the click.
+   *
+   * Blocking only the click let the page act on the rest of it: menus that open on
+   * pointerdown opened, native selects dropped down, and focus moved. Touch
+   * listeners stay passive, so the page still scrolls under a finger.
+   */
+  private onPress = (event: Event): void => {
+    if (event.type === 'pointerdown') {
+      this.touching = (event as PointerEvent).pointerType === 'touch';
+      this.overlay?.setTouch(this.touching);
+    }
+    const target = event.composedPath()[0] ?? event.target;
+    if (target instanceof Element && isOurs(target)) return;
+    event.stopPropagation();
+    if (event.type !== 'mousedown' || (event as MouseEvent).button !== 0) return;
+    event.preventDefault();
+    // Preventing the default also keeps focus where it was. Pressing elsewhere
+    // would have taken it out of a field, and arrow keys belong to the field
+    // for as long as it has focus.
+    const focused = deepActiveElement();
+    if (focused instanceof HTMLElement && isEditable(focused)) focused.blur();
+  };
+
   private onClick = (event: MouseEvent): void => {
     const target = event.composedPath()[0] ?? event.target;
     if (target instanceof Element && isOurs(target)) return;
     event.preventDefault();
     event.stopPropagation();
-    this.pinned = !this.pinned;
+    if (!(target instanceof Element)) return;
+    if (this.pinned && target === this.current) this.unpin(this.touching ? null : target);
+    else this.pin(target);
   };
 
   private onKey = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape') return;
-    if (this.pinned) this.pinned = false;
-    else this.stop();
-    event.stopPropagation();
+    this.overlay?.setTouch(false); // there is a keyboard after all
+    if (event.key === 'Escape') {
+      if (this.pinned) this.unpin(this.touching ? null : this.under);
+      else this.stop();
+      event.stopPropagation();
+      return;
+    }
+    if (!this.pinned || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const target = event.composedPath()[0] ?? event.target;
+    if (isEditable(target)) return;
+
+    const step = STEP_KEYS[event.key];
+    if (step) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.step(step);
+      return;
+    }
+    // The overlay is last in the document, so reaching it by tabbing would mean
+    // going through the whole page. The first Tab after pinning goes straight in,
+    // and only the first, so the page never becomes unreachable from there.
+    if (event.key === 'Tab' && !this.entered && !(target instanceof Element && isOurs(target))) {
+      if (!this.overlay?.focusPanel()) return;
+      this.entered = true;
+      event.preventDefault();
+      event.stopPropagation();
+    }
   };
 
   /** Scrolling moves the element, it does not change its styles. Do not re-analyse. */
   private onReposition = (): void => {
-    if (!this.current || !this.hovered || !this.overlay) return;
-    if (!this.current.isConnected) {
-      this.overlay.hide();
-      return;
-    }
-    // `reposition`, not `show`: the report has not changed, and re-rendering it
-    // would discard the panel's own scroll position on every scroll event.
-    this.overlay.reposition(this.current.getBoundingClientRect());
+    if (!this.current || this.moveFrame) return;
+    this.moveFrame = requestAnimationFrame(() => {
+      this.moveFrame = 0;
+      if (!this.current || !this.overlay) return;
+      if (this.current.isConnected) this.overlay.reposition(this.current);
+      else this.clear();
+    });
   };
 
   private onResize = (): void => {
@@ -319,7 +482,7 @@ class Xray {
 }
 
 /**
- * Anything xray injected: the overlay host, banners, probe hosts.
+ * Anything xray injected: the overlay host and probe hosts.
  *
  * Walks up through shadow hosts rather than using `closest`, which stops at the
  * boundary — the overlay lives in its own shadow root, so a `closest` check from
@@ -337,30 +500,17 @@ function describeError(error: unknown): string {
   return String(error);
 }
 
-function banner(text: string): void {
-  const el = document.createElement('div');
-  el.setAttribute('data-xray', 'banner');
-  el.textContent = text;
-  el.style.cssText = [
-    'position:fixed',
-    'left:50%',
-    'bottom:16px',
-    'transform:translateX(-50%)',
-    'z-index:2147483647',
-    'background:#0b0e14',
-    'color:#d7dae0',
-    'border:1px solid #262c38',
-    'border-radius:6px',
-    'padding:5px 10px',
-    'font:11px ui-monospace,Menlo,monospace',
-    'pointer-events:none',
-    'transition:opacity 200ms',
-  ].join(';');
-  document.body.appendChild(el);
-  setTimeout(() => {
-    el.style.opacity = '0';
-  }, 2200);
-  setTimeout(() => el.remove(), 2600);
+function stateOf(el: Element): string {
+  const styles: string[] = [];
+  for (let node: Element | null = el; node; node = parentOf(node)) styles.push(node.getAttribute('style') ?? '');
+  return `${el.matches(':hover')}|${el.matches(':focus')}|${styles.join('\n')}`;
+}
+
+/** The focused element, looking inside open shadow roots rather than stopping at the host. */
+function deepActiveElement(): Element | null {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
 }
 
 declare global {
@@ -373,6 +523,9 @@ declare global {
 const IS_APPLE = /mac|iphone|ipad|ipod/i.test(
   (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.userAgent,
 );
+
+/** Which media queries match is baked in at collection, so a system theme change invalidates it. */
+const COLOUR_SCHEME = matchMedia('(prefers-color-scheme: dark)');
 
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -447,6 +600,6 @@ export function start(input: ClientConfig = {}): Xray {
   const shown = options.hotkeys.length
     ? options.hotkeys.map((c) => formatHotkey(c, IS_APPLE)).join(' or ')
     : '__xray.start()';
-  console.info(`[xray] ready — ${shown} to inspect · __xray.diagnose()`);
+  console.info(`[xray] ready. ${shown} to inspect, __xray.diagnose() if something looks wrong.`);
   return xray;
 }

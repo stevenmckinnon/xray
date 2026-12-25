@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placePanel, type Box, type Size } from '../src/client/placement';
+import { fitPanel, placePanel, placeSheet, type Box, type Size } from '../src/client/placement';
 
 const VIEWPORT: Size = { width: 1440, height: 900 };
 /** Roughly the real panel: fixed width, and tall once an element has findings. */
@@ -118,5 +118,61 @@ describe('placePanel', () => {
         p.left < target.right && p.left + panel.width > target.left && p.top < target.bottom && p.top + panel.height > target.top;
       expect(overlaps, `overlapped on side ${p.side}`).toBe(false);
     }
+  });
+});
+
+describe('fitPanel', () => {
+  it('leaves a panel that fits alone', () => {
+    const target = box(40, 300, 100, 40);
+    expect(fitPanel(target, PANEL, VIEWPORT, MARGIN)).toEqual({
+      ...placePanel(target, PANEL, VIEWPORT, MARGIN),
+      height: PANEL.height,
+    });
+  });
+
+  it('shrinks beside a wide element rather than covering it', () => {
+    for (const top of [100, 400, 700]) {
+      const target = box(20, top, 1400, 100);
+      const p = fitPanel(target, { width: 420, height: 630 }, VIEWPORT, MARGIN);
+      const clear = p.top >= target.bottom + MARGIN || p.top + p.height <= target.top - MARGIN;
+      expect(clear, `top=${top}`).toBe(true);
+      expect(p.height).toBeGreaterThanOrEqual(240);
+    }
+  });
+
+  it('keeps its height when shrinking would not help', () => {
+    expect(fitPanel(box(0, 0, 1440, 900), PANEL, VIEWPORT, MARGIN).height).toBe(PANEL.height);
+  });
+});
+
+describe('placeSheet', () => {
+  const AVAILABLE = 780;
+  const covers = (t: Box, s: { top: number; height: number }) => s.top < t.bottom && s.top + s.height > t.top;
+
+  it('sits at the bottom when the element is above it', () => {
+    expect(placeSheet(box(0, 100, 100, 40), 400, AVAILABLE)).toEqual({ top: 372, height: 400 });
+  });
+
+  it('shortens to stay under an element in the middle', () => {
+    const target = box(0, 400, 100, 60);
+    const s = placeSheet(target, 460, AVAILABLE);
+    expect(s.top).toBe(target.bottom + 8);
+    expect(s.top + s.height).toBe(AVAILABLE - 8);
+  });
+
+  it('moves to the top for an element near the bottom', () => {
+    const target = box(0, 650, 100, 60);
+    const s = placeSheet(target, 460, AVAILABLE);
+    expect(s.top).toBe(8);
+    expect(covers(target, s)).toBe(false);
+  });
+
+  it('covers an element only when there is no room on either side of it', () => {
+    expect(placeSheet(box(0, 50, 390, 700), 460, AVAILABLE)).toEqual({ top: 312, height: 460 });
+  });
+
+  it('ignores an element scrolled out of view', () => {
+    expect(placeSheet(box(0, -300, 100, 40), 460, AVAILABLE).top).toBe(312);
+    expect(placeSheet(box(0, 2000, 100, 40), 460, AVAILABLE).top).toBe(312);
   });
 });

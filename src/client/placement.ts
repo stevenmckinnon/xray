@@ -86,3 +86,54 @@ export function placePanel(target: Box, panel: Size, viewport: Size, margin = 12
     fitted: fits !== undefined,
   };
 }
+
+/** Below this a panel is a letterbox, and covering part of the element is the lesser evil. */
+const MIN_HEIGHT = 240;
+
+/**
+ * `placePanel`, but willing to be shorter before it is willing to be in the way.
+ *
+ * The panel scrolls internally, so on a wide element halfway down the page a
+ * shorter panel above or below beats a full-height one on top of it.
+ */
+export function fitPanel(
+  target: Box,
+  panel: Size,
+  viewport: Size,
+  margin = 12,
+): Placement & { height: number } {
+  const natural = placePanel(target, panel, viewport, margin);
+  if (natural.fitted) return { ...natural, height: panel.height };
+  const room = Math.max(viewport.height - target.bottom, target.top) - margin * 2;
+  if (room < MIN_HEIGHT || room >= panel.height) return { ...natural, height: panel.height };
+  return { ...placePanel(target, { width: panel.width, height: room }, viewport, margin), height: room };
+}
+
+/** Enough of a sheet to read one whole finding under the header. */
+const COMFORTABLE_SHEET = 300;
+/** Less than this and nothing useful shows, so covering the element is better. */
+const MIN_SHEET = 200;
+
+/**
+ * Where the narrow-screen sheet goes, given the height above the toolbar.
+ *
+ * At the bottom, unless that covers the element that was tapped. Then: a shorter
+ * sheet if there is useful room under the element, the top of the screen if there
+ * is room over it, and only when neither works, over it anyway.
+ */
+export function placeSheet(
+  target: { top: number; bottom: number },
+  height: number,
+  available: number,
+  gap = 8,
+): { top: number; height: number } {
+  const atBottom = (h: number) => ({ top: Math.max(gap, available - gap - h), height: h });
+  const offscreen = target.bottom <= 0 || target.top >= available;
+  const below = available - gap * 2 - target.bottom;
+  if (offscreen || below >= height) return atBottom(height);
+  const above = target.top - gap * 2;
+  if (below >= Math.min(height, COMFORTABLE_SHEET)) return atBottom(below);
+  if (above > below && above >= Math.min(height, MIN_SHEET)) return { top: gap, height: Math.min(height, above) };
+  if (below >= MIN_SHEET) return atBottom(below);
+  return atBottom(height);
+}

@@ -29,17 +29,22 @@ export async function findChromium() {
 }
 
 /** `src/client/record.ts` as a script that sets `window.__xrayRecord`. */
-export async function bundleRecord(): Promise<string> {
+export const bundleRecord = () => bundle('record', '__xrayRecord');
+
+/** `src/client/cssom.ts` as a script that sets `window.__xrayCssom`. */
+export const bundleCssom = () => bundle('cssom', '__xrayCssom');
+
+async function bundle(module: string, globalName: string): Promise<string> {
   const { outputFiles } = await esbuild.build({
     stdin: {
-      contents: `export * from './src/client/record.ts';`,
+      contents: `export * from './src/client/${module}.ts';`,
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
       loader: 'ts',
     },
     bundle: true,
     write: false,
     format: 'iife',
-    globalName: '__xrayRecord',
+    globalName,
     target: 'es2022',
   });
   return outputFiles[0]!.text;
@@ -77,5 +82,6 @@ declare global {
   interface Window {
     __xrayClient: { start(config: { hotkeys: string[]; axes?: string[][]; axisMinTokens?: number; ignore?: string[] }): unknown };
     __xrayRecord: typeof import('../src/client/record');
+    __xrayCssom: typeof import('../src/client/cssom');
   }
 }

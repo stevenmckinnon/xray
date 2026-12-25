@@ -358,24 +358,24 @@ describe.skipIf(!chromium)('the cascade, in a real browser', () => {
   describe('a var() that is not a token', () => {
     // As Tailwind 3 compiles them.
     it.each([
-      ['bg-white', '.t { --tw-bg-opacity: 1; background-color: rgb(255 255 255 / var(--tw-bg-opacity, 1)) }', 'background-color', '--background'],
-      ['bg-white, before 3.4', '.t { --tw-bg-opacity: 1; background-color: rgba(255, 255, 255, var(--tw-bg-opacity)) }', 'background-color', '--background'],
-      ['text-[#111]', '.t { --tw-text-opacity: 1; color: rgb(17 17 17 / var(--tw-text-opacity, 1)) }', 'color', '--foreground'],
+      ['bg-white', '.bg-white { --tw-bg-opacity: 1; background-color: rgb(255 255 255 / var(--tw-bg-opacity, 1)) }', 'background-color', '--background'],
+      ['bg-white, before 3.4', '.bg-white { --tw-bg-opacity: 1; background-color: rgba(255, 255, 255, var(--tw-bg-opacity)) }', 'background-color', '--background'],
+      ['text-[#111]', '.text-\\[\\#111\\] { --tw-text-opacity: 1; color: rgb(17 17 17 / var(--tw-text-opacity, 1)) }', 'color', '--foreground'],
       ['a background shorthand', '.t { --o: 1; background: rgb(255 255 255 / calc(var(--o) * 1)) }', 'background-color', '--background'],
       ['an alpha nobody set', '.t { background-color: rgb(255 255 255 / var(--gone, 1)) }', 'background-color', '--background'],
       ['a variable of the rule\'s own', '.t { --mine: #fff; background-color: var(--mine) }', 'background-color', '--background'],
     ])('leaves the colour hardcoded: %s', async (_, css, prop, token) => {
-      await open(`${THEME} ${css}`, '<p id="x" class="t"></p>');
+      await open(`${THEME} ${css}`, '<p id="x" class="t bg-white text-[#111] text-black/50 bg-[#abc]"></p>');
       const finding = await find(prop);
       expect(finding).toMatchObject({ kind: 'variant-locked', severity: 'high', tokens: [token], variants: { wrongIn: ['dark'] } });
       expect(finding!.message).not.toContain('var(');
     });
 
     it.each([
-      ['text-black/50', '.t { color: rgb(0 0 0 / 0.5) }', 'color', 'rgba(0, 0, 0, 0.5)'],
-      ['bg-[#abc]', '.t { --tw-bg-opacity: 1; background-color: rgb(170 187 204 / var(--tw-bg-opacity, 1)) }', 'background-color', 'rgb(170, 187, 204)'],
+      ['text-black/50', '.text-black\\/50 { color: rgb(0 0 0 / 0.5) }', 'color', 'rgba(0, 0, 0, 0.5)'],
+      ['bg-[#abc]', '.bg-\\[\\#abc\\] { --tw-bg-opacity: 1; background-color: rgb(170 187 204 / var(--tw-bg-opacity, 1)) }', 'background-color', 'rgb(170, 187, 204)'],
     ])('reports a colour that is no token as one: %s', async (_, css, prop, computed) => {
-      await open(`${THEME} ${css}`, '<p id="x" class="t"></p>');
+      await open(`${THEME} ${css}`, '<p id="x" class="t bg-white text-[#111] text-black/50 bg-[#abc]"></p>');
       expect(await find(prop)).toMatchObject({ kind: 'untokenized', computed });
     });
 

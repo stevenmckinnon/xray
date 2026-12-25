@@ -73,10 +73,25 @@ function escapeEnd(s: string, i: number): number {
 }
 
 /** The text an escaped identifier stands for, which is what `classList` holds. */
-function unescapeIdent(ident: string): string {
+export function unescapeIdent(ident: string): string {
   return ident.replace(/\\(?:([0-9a-f]{1,6})\s?|([^]))/gi, (_, hex: string | undefined, char: string) =>
     hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : char,
   );
+}
+
+/** Where the bracket opened at `s[from]` closes, stepping over quotes and escapes. */
+export function bracketEnd(s: string, from: number): number {
+  let depth = 0;
+  let quote = '';
+  for (let i = from; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === '\\') i = escapeEnd(s, i) - 1;
+    else if (quote) quote = ch === quote ? '' : quote;
+    else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && --depth === 0) return i;
+  }
+  return s.length;
 }
 
 /** Split a selector list on top-level commas only. */
@@ -109,7 +124,7 @@ export function splitSelectorList(selectorText: string): string[] {
 }
 
 /** Characters that can appear in a CSS identifier as themselves (incl. non-ASCII). */
-const IDENT_CHAR = /[-\w\u00a0-\uffff]/;
+const IDENT_CHAR = /[-\w\u0080-\uffff]/;
 
 const ZERO_SPECIFICITY_PSEUDOS = new Set(['where']);
 const MAX_OF_INNER_PSEUDOS = new Set(['is', 'not', 'has', 'matches', '-webkit-any', '-moz-any']);
@@ -126,16 +141,8 @@ export function specificity(selector: string): Specificity {
   const s = selector;
 
   const readBalanced = (from: number): [string, number] => {
-    let depth = 0;
-    let j = from;
-    for (; j < s.length; j++) {
-      if (s[j] === '(') depth++;
-      else if (s[j] === ')') {
-        depth--;
-        if (depth === 0) return [s.slice(from + 1, j), j + 1];
-      }
-    }
-    return [s.slice(from + 1), s.length];
+    const end = bracketEnd(s, from);
+    return [s.slice(from + 1, end), end + 1];
   };
 
   const readIdent = (from: number): [string, number] => {
@@ -155,17 +162,8 @@ export function specificity(selector: string): Specificity {
       b++;
       i = next;
     } else if (ch === '[') {
-      let depth = 0;
-      let j = i;
-      for (; j < s.length; j++) {
-        if (s[j] === '[') depth++;
-        else if (s[j] === ']') {
-          depth--;
-          if (depth === 0) break;
-        }
-      }
       b++;
-      i = j + 1;
+      i = bracketEnd(s, i) + 1;
     } else if (ch === ':') {
       const doubled = s[i + 1] === ':';
       const [name, afterName] = readIdent(i + (doubled ? 2 : 1));
@@ -242,6 +240,8 @@ function declarationsOf(style: CSSStyleDeclaration): Declaration[] {
  * build with tens of thousands of utility rules.
  */
 export interface RuleBuckets {
+  /** On a page with no doctype `.Card` matches `class="card"`, and the keys are in lower case. */
+  quirks: boolean;
   byId: Map<string, CollectedRule[]>;
   byClass: Map<string, CollectedRule[]>;
   byTag: Map<string, CollectedRule[]>;
@@ -632,7 +632,7 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
 
   return {
     rules,
-    buckets: bucketRules(rules),
+    buckets: bucketRules(rules, (root.ownerDocument ?? (root as Document)).compatMode === 'BackCompat'),
     tokenNames: [...declarationsByToken.keys()],
     declarationsByToken,
     skippedSheets,
@@ -665,9 +665,8 @@ export function rightmostCompound(selector: string): string {
   return selector.slice(start).trim();
 }
 
-const IDENT = String.raw`((?:\\[0-9a-fA-F]{1,6}\s?|\\[^]|[-\w\u00a0-\uffff])+)`;
-const ID = new RegExp(`#${IDENT}`);
-const CLASS = new RegExp(`\\.${IDENT}`);
+const IDENT = String.raw`(?:\\[0-9a-fA-F]{1,6}\s?|\\[^]|[-\w\u0080-\uffff])+`;
+const NAME = new RegExp(IDENT, 'y');
 
 type BucketKey = ['byId' | 'byClass' | 'byTag', string];
 
@@ -681,38 +680,42 @@ type BucketKey = ['byId' | 'byClass' | 'byTag', string];
  */
 function keysOf(selector: string): BucketKey[] | null {
   const compound = rightmostCompound(selector);
-  let outside = '';
-  let depth = 0;
-  let quote: string | null = null;
-  for (let i = 0; i < compound.length; i++) {
+  const nameAt = (i: number) => {
+    NAME.lastIndex = i;
+    return NAME.exec(compound)?.[0] ?? '';
+  };
+
+  let id = '';
+  let cls = '';
+  // `svg|a` is about its namespace as well, and what comes first is not the tag.
+  const tag = nameAt(0);
+  const typed = tag && compound[tag.length] !== '|';
+  for (let i = tag.length; i < compound.length; ) {
     const ch = compound[i]!;
-    if (ch === '\\') {
-      const end = escapeEnd(compound, i);
-      if (!depth) outside += compound.slice(i, end);
-      i = end - 1;
-    } else if (quote) {
-      if (ch === quote) quote = null;
-    } else if (depth && (ch === '"' || ch === "'")) quote = ch;
-    else if (ch === '(' || ch === '[') depth++;
-    else if (ch === ')' || ch === ']') depth--;
-    else if (!depth) outside += ch;
+    if (ch === '(' || ch === '[') i = bracketEnd(compound, i) + 1;
+    else if (ch === '#' || ch === '.') {
+      // Read whole, or the `#` in `.bg-\[\#fff\]` is taken for the start of an id.
+      const name = nameAt(i + 1);
+      if (ch === '#') id ||= name;
+      else cls ||= name;
+      i += 1 + name.length;
+    } else i++;
   }
 
-  const id = outside.match(ID);
-  if (id) return [['byId', unescapeIdent(id[1]!)]];
-  const cls = outside.match(CLASS);
-  if (cls) return [['byClass', unescapeIdent(cls[1]!)]];
-  const tag = outside.match(/^([a-zA-Z][-\w]*)/);
-  if (tag) return [['byTag', tag[1]!.toLowerCase()]];
+  if (id) return [['byId', unescapeIdent(id)]];
+  if (cls) return [['byClass', unescapeIdent(cls)]];
+  if (typed) return [['byTag', unescapeIdent(tag).toLowerCase()]];
 
-  const list = compound.match(/^:(?:is|where)\(([^]*)\)$/);
+  // Whatever follows the list only narrows it: `:where(p):not(.plain)` still needs a `p`.
+  const list = /^:(?:is|where)(?=\()/.exec(compound)?.[0].length;
   if (!list) return null;
-  const alternatives = splitSelectorList(list[1]!).map(keysOf);
+  const alternatives = splitSelectorList(compound.slice(list + 1, bracketEnd(compound, list))).map(keysOf);
   return alternatives.every((keys) => keys !== null) ? alternatives.flat() : null;
 }
 
-export function bucketRules(rules: CollectedRule[]): RuleBuckets {
+export function bucketRules(rules: CollectedRule[], quirks = false): RuleBuckets {
   const buckets: RuleBuckets = {
+    quirks,
     byId: new Map(),
     byClass: new Map(),
     byTag: new Map(),
@@ -725,7 +728,8 @@ export function bucketRules(rules: CollectedRule[]): RuleBuckets {
       buckets.unkeyed.push(rule);
       continue;
     }
-    for (const [map, key] of keys) {
+    for (const [map, name] of keys) {
+      const key = quirks ? name.toLowerCase() : name;
       const bucket = buckets[map].get(key);
       if (bucket) bucket.push(rule);
       else buckets[map].set(key, [rule]);
@@ -905,17 +909,18 @@ function inScope(el: Element, { start, end }: Scope): boolean {
  * `extra` is classes to answer as if the element had them.
  */
 function candidateRules(el: Element, { buckets }: Collected, extra: string[] = []): Set<CollectedRule> {
+  const keyOf = (name: string) => (buckets.quirks ? name.toLowerCase() : name);
   const candidates: CollectedRule[] = [...buckets.unkeyed];
 
   const byTag = buckets.byTag.get(native(el, 'tagName').toLowerCase());
   if (byTag) candidates.push(...byTag);
   const id = native(el, 'id');
   if (id) {
-    const byId = buckets.byId.get(id);
+    const byId = buckets.byId.get(keyOf(id));
     if (byId) candidates.push(...byId);
   }
   for (const cls of [...native(el, 'classList'), ...extra]) {
-    const byClass = buckets.byClass.get(cls);
+    const byClass = buckets.byClass.get(keyOf(cls));
     if (byClass) candidates.push(...byClass);
   }
   // A Set, because a rule filed under two classes turns up twice on an element with both.

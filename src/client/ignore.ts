@@ -41,11 +41,12 @@ export class Ignores {
   /** What is written about `el` itself. Read afresh each time, since the page can change it. */
   on(el: Element): Cause | null {
     const node = bare(el);
-    const text = node.getAttribute(IGNORE_ATTRIBUTE);
+    // It ends up in a terminal too, where a control character could do anything.
+    const text = node.getAttribute(IGNORE_ATTRIBUTE)?.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
     // React writes `data-xray-ignore` as "true", and `data-xray-ignore={false}` as "false".
-    if (text !== null && text !== 'false') {
-      // It ends up in a terminal too, where a control character could do anything.
-      const reason = text === 'true' ? '' : text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+    // Anything else, "no" and "0" among them, is a reason.
+    if (text !== undefined && !/^false$/i.test(text)) {
+      const reason = /^true$/i.test(text) ? '' : text;
       return { by: IGNORE_ATTRIBUTE, selector: null, reason: reason || null };
     }
     // Selectors are written about the document. The same class in a shadow tree is another matter.

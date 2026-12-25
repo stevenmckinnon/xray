@@ -110,7 +110,7 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 4px; }
 .counts { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge { flex: none; padding: 1px 6px; border-radius: 4px; font: 500 12px/1.4 var(--sans); }
-.untokenised { flex: none; color: var(--muted); font: 500 12px/1.4 var(--sans); }
+.untokenised, .left-out { flex: none; color: var(--muted); font: 500 12px/1.4 var(--sans); }
 .sums .untokenised { margin-right: 6px; }
 .badge.high { background: #7f1d1d; color: #fee2e2; }
 .badge.medium { background: #713209; color: #ffedd5; }

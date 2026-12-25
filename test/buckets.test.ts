@@ -138,6 +138,7 @@ describe('bucket keys', () => {
   it('files :is() and :where() under every alternative', () => {
     expect(found(':is(.a, .card > .b)', { classes: ['b'] })).toBe(1);
     expect(found(':where(.a, i)', { tag: 'i' })).toBe(1);
+    expect(found(':where(p):not(.plain, #x)', { tag: 'p' })).toBe(1);
     // One alternative with nothing to key on means the rule is always a candidate.
     expect(found(':is(.a, [data-x])', {})).toBe(1);
   });
@@ -149,6 +150,13 @@ describe('bucket keys', () => {
   it('files an escaped class under the name classList holds', () => {
     expect(found(String.raw`.md\:p-\[13px\]:hover`, { classes: ['md:p-[13px]'] })).toBe(1);
     expect(found(String.raw`.\32 xl\:p-4`, { classes: ['2xl:p-4'] })).toBe(1);
+    expect(found(String.raw`.bg-\[\#ffffff\]`, { classes: ['bg-[#ffffff]'] })).toBe(1);
+  });
+
+  it('reads the whole name of a tag, and leaves one in a namespace alone', () => {
+    expect(found('x-caf\u00e9', { tag: 'x-caf\u00e9' })).toBe(1);
+    expect(found('*|a', { tag: 'a' })).toBe(1);
+    expect(found('svg|a', { tag: 'a' })).toBe(1);
   });
 });
 

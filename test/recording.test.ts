@@ -482,6 +482,14 @@ describe('ignored elements', () => {
     expect(formatRecording(recording([]))).not.toContain('ignored');
   });
 
+  it('are elements fewer or more of a finding that others still have, as for any other reason', () => {
+    const [all, some] = [recording([{ ...qr, elements: 4 }]), recording([{ ...qr, elements: 2 }], { ignored })];
+    expect(diffRecordings(all, some)).toMatchObject({ added: [], removed: [], spread: [], unchanged: 1 });
+    const back = diffRecordings(some, all);
+    expect(back.spread).toMatchObject([{ was: 2, now: 4 }]);
+    expect(diffFails(back, 'low')).toBe(false);
+  });
+
   it('change nothing about a comparison without any', () => {
     const diff = diffRecordings(recording([qr]), recording([]));
     expect(Object.keys(diff)).toEqual(['truncated', 'added', 'removed', 'spread', 'unchanged']);

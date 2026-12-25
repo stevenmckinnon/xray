@@ -12,6 +12,8 @@ export interface ScanResult extends PageFindings {
   cappedAt: number | null;
   /** Whether there was an element that could not be analysed. */
   unread: boolean;
+  /** How many elements the page says to leave out, each with what is inside it. */
+  ignored: number;
   /** What limits how far this can be trusted. */
   warnings: string[];
 }
@@ -44,10 +46,12 @@ export function renderTotals(scan: Scan): { name: string; nodes: Node[] } {
   }
   const { counts } = scan.result;
   const none = clear(scan.result);
+  const ignored = scan.result.ignored > 0 && `${plural(scan.result.ignored, 'element')} ignored`;
   const late = scan.stale ? ', may be out of date' : '';
   return {
-    name: `Page findings: ${spokenCounts(counts, none.replace('No', 'no'))}${late}`,
-    nodes: renderCounts(counts, none),
+    name: `Page findings: ${spokenCounts(counts, none.replace('No', 'no'))}${ignored ? `, ${ignored}` : ''}${late}`,
+    // Beside findings it is a detail, for the list. On its own, "No problems found" would mislead.
+    nodes: [...renderCounts(counts, none), ...(ignored && !counts.some(isProblem) ? [h('span', { class: 'left-out' }, ignored)] : [])],
   };
 }
 
@@ -94,17 +98,15 @@ function renderResult(result: ScanResult, problems: number, actions: ListActions
     caveats.unshift(`Only the first ${result.cappedAt} elements were scanned. This page has more.`);
   }
   const loose = result.counts.find((c) => !isProblem(c));
+  const said = [
+    loose
+      ? `${loose.text}: ${loose.count === 1 ? 'a value that matches' : 'values that match'} no token, which may be what you meant.`
+      : problems === 0 && 'Every spacing and colour value xray checked is a token.',
+    result.ignored > 0 && `${plural(result.ignored, 'element')} ignored.`,
+  ].filter(Boolean).join(' ');
   const parts: (HTMLElement | false)[] = [
     ...caveats.map((text) => h('p', { class: 'caveat' }, text)),
-    (problems === 0 || !!loose) &&
-      h(
-        'p',
-        { class: 'aside' },
-        problems === 0 && renderClear(clear(result)),
-        loose
-          ? `${loose.text}: ${loose.count === 1 ? 'a value that matches' : 'values that match'} no token, which may be what you meant.`
-          : 'Every spacing and colour value xray checked is a token.',
-      ),
+    !!said && h('p', { class: 'aside' }, problems === 0 && renderClear(clear(result)), said),
     result.groups.length > 0 && h('ul', { role: 'list' }, ...result.groups.map((group) => renderGroup(group, actions))),
   ];
   return parts.filter((node) => node !== false);

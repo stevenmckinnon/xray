@@ -84,9 +84,44 @@ describe.skipIf(!chromium)('leaving out what is deliberate', () => {
     ]);
     await mark('qr', null);
     expect(await count()).toHaveLength(4);
-    // What React writes for `data-xray-ignore={false}`.
-    await mark('qr', 'false');
-    expect(await count()).toHaveLength(4);
+    // What React writes for `data-xray-ignore={false}`, and what somebody may by hand.
+    for (const off of ['false', ' FALSE ']) {
+      await mark('qr', off);
+      expect(await count(), off).toHaveLength(4);
+    }
+    for (const [value, reason] of [['no', 'no'], ['0', '0'], ['', null], ['True', null]] as const) {
+      await mark('qr', value);
+      expect(await page.evaluate(() => window.__xray!.diagnose().ignored.by.map((b) => b.reason)), value).toEqual([reason]);
+    }
+  }, 40_000);
+
+  it('says how many are ignored in the toolbar and the list, whatever else there is', async () => {
+    page = await openPage(browser, HTML);
+    const label = () => page.locator('.totals').getAttribute('aria-label');
+    await mark('qr');
+    await count();
+    expect(await label()).toBe('Page findings: 2 locked, 1 element ignored');
+    expect(await page.locator('.totals').innerText()).not.toContain('ignored');
+    expect(await page.locator('.aside').textContent()).toBe('1 element ignored.');
+
+    await mark('card');
+    await mark('host');
+    await count();
+    expect(await label()).toBe('Page findings: no problems found, 3 elements ignored');
+    expect((await page.locator('.totals').innerText()).replace(/\s+/g, ' ')).toBe('No problems found 3 elements ignored');
+    await page.locator('.totals').click();
+    expect(await page.locator('.aside').innerText()).toBe('No problems found\nEvery spacing and colour value xray checked is a token. 3 elements ignored.');
+    // On the smallest screen too, with room for the button that comes and goes beside it.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect.poll(() => page.locator('.toolbar').evaluate((bar) => {
+      const [outer, inner] = [bar, bar.querySelector('.left-out')!].map((el) => el.getBoundingClientRect());
+      return inner!.width > 0 && inner!.left >= outer!.left && inner!.right <= outer!.right && inner!.bottom <= outer!.bottom && outer!.right <= innerWidth;
+    })).toBe(true);
+
+    for (const id of ['qr', 'card', 'host']) await mark(id, null);
+    await count();
+    expect(await label()).toBe('Page findings: 4 locked');
+    expect(await page.locator('.aside').count()).toBe(0);
   }, 40_000);
 
   it('scans again when the attribute changes', async () => {

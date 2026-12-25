@@ -627,6 +627,7 @@ class Xray implements XrayApi {
         ...page,
         counts,
         cappedAt: recording.scanned.truncated ? recording.scanned.elements : null,
+        ignored: recording.ignored?.elements ?? 0,
         unread: recording.warnings.some((w) => w.startsWith('Failed to analyse')),
         // Written for someone looking at one element, and no news on a whole page.
         warnings: recording.warnings.filter((w) => !w.startsWith('This element')),

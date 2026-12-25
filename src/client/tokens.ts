@@ -15,7 +15,7 @@
 
 import { asColor, channelTokens } from './channels.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
-import { collectRules, inlineStyle, native, rightmostCompound, specifiedValue, splitSelectorList, type Collected, type CollectedRule } from './cssom.js';
+import { bracketEnd, collectRules, inlineStyle, native, rightmostCompound, specifiedValue, splitSelectorList, unescapeIdent, type Collected, type CollectedRule } from './cssom.js';
 import {
   allowsBoth,
   currentScheme,
@@ -268,24 +268,15 @@ export function activeVariant(el: Element, axis: Axis): Variant | null {
  * look like the same condition, which is how a page using Tailwind grew an `md`
  * axis that does not exist anywhere in its stylesheet.
  */
-const CLASS_IN_SELECTOR = /\.((?:\\.|[-_a-zA-Z\u00a0-\uffff])(?:\\.|[-\w\u00a0-\uffff])*)/y;
+const CLASS_IN_SELECTOR = /\.((?:\\[0-9a-fA-F]{1,6}\s?|\\[^]|[-_a-zA-Z\u0080-\uffff])(?:\\[0-9a-fA-F]{1,6}\s?|\\[^]|[-\w\u0080-\uffff])*)/y;
 
-/**
- * `md\:ms-4` \u2192 `md:ms-4`.
- *
- * The escaped form is what a selector needs; the plain form is what `classList`
- * needs. Only single-character escapes are unwound, which is what CSS tooling
- * emits \u2014 a numeric escape like `\3a ` would survive as-is and simply fail to
- * match, rather than matching the wrong thing.
- */
-const unescapeClass = (name: string) => name.replace(/\\(.)/g, '$1');
 const ATTR_IN_SELECTOR = /\[\s*([-\w]+)\s*(?:([~^$*|]?=)\s*("[^"]*"|'[^']*'|[^\]\s]*))?\s*[iIsS]?\s*\]/y;
 const PSEUDO_IN_SELECTOR = /::?([-\w]+)(\()?/y;
 
 const classVariant = (escaped: string): Variant => {
   // `raw` keeps the escapes, because that is what `matches()` needs; `name` and
   // `label` drop them, because that is what `classList` and a human need.
-  const plain = unescapeClass(escaped);
+  const plain = unescapeIdent(escaped);
   return { raw: `.${escaped}`, kind: 'class', name: plain, value: null, label: plain };
 };
 
@@ -318,21 +309,6 @@ interface Conditions {
   subject: Map<string, Variant>;
   /** Pairs of `on` that one element has to meet at once, as in `.btn.active`. */
   together: [string, string][];
-}
-
-/** Where the bracket opened at `s[from]` closes, stepping over quotes and escapes. */
-function closing(s: string, from: number): number {
-  let depth = 0;
-  let quote = '';
-  for (let i = from; i < s.length; i++) {
-    const ch = s[i]!;
-    if (ch === '\\') i++;
-    else if (quote) quote = ch === quote ? '' : quote;
-    else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '(' || ch === '[') depth++;
-    else if ((ch === ')' || ch === ']') && --depth === 0) return i;
-  }
-  return s.length;
 }
 
 function conditionsIn(selector: string): Conditions {
@@ -371,12 +347,12 @@ function conditionsIn(selector: string): Conditions {
         out.on.set(variant.raw, variant);
         ask([variant]);
       }
-      next = m ? i + m[0].length : closing(selector, i) + 1;
+      next = m ? i + m[0].length : bracketEnd(selector, i) + 1;
     } else if (ch === ':') {
       const m = at(PSEUDO_IN_SELECTOR, i);
       if (m) next = i + m[0].length;
       if (m?.[2]) {
-        const end = closing(selector, next - 1);
+        const end = bracketEnd(selector, next - 1);
         const pseudo = m[1]!.toLowerCase();
         const inner = splitSelectorList(selector.slice(next, end)).map(conditionsIn);
         const [on, off] = pseudo === 'not' ? [out.off, out.on] : [out.on, out.off];
@@ -869,7 +845,7 @@ function themeWording({ kind, name, value }: Variant): 'axis' | 'state' | null {
 }
 
 /** A selector that puts a condition on the page element itself: `html.ocean`, `:root:not(.ocean)`. */
-const PAGE_COMPOUND = /(?:^|[\s>+~,(])(?::root|html|body)(?=[.:[])((?:\[[^\]]*\]|[^\s>+~,])*)/g;
+const PAGE_COMPOUND = /(?:^|[\s>+~,(])(?::root|html|body)(?=[.:[])((?:\[[^\]]*\]|\\[0-9a-fA-F]{1,6}\s?|\\[^]|[^\s>+~,\\])*)/g;
 
 /** Fewer tokens than this, however large a part of the palette, could be a component's. */
 const PALETTE_SIZE = 6;
@@ -2019,7 +1995,7 @@ export class TokenResolver {
           if (rule.conditional || rule.scopes || rule.selector.includes('[class')) return true;
           // Compared without escapes, since `name` has already had its own removed. A
           // substring match errs towards probing.
-          const selector = unescapeClass(rule.selector);
+          const selector = unescapeIdent(rule.selector);
           if (names.some((variant) => selector.includes(variant))) return true;
 
           const text = rule.style.getPropertyValue(name);
@@ -2046,7 +2022,7 @@ export class TokenResolver {
       return setters.every(({ rule }) => {
         const text = rule.style.getPropertyValue(token);
         if (rule.conditional || rule.scopes || [VAR_REFERENCE, SCHEME_DEPENDENT, FONT_SIZE_UNIT, FONT_METRIC_UNIT].some((test) => text.search(test) >= 0)) return false;
-        const selector = unescapeClass(rule.selector);
+        const selector = unescapeIdent(rule.selector);
         if (axis.variants.some((variant) => variant.name && selector.includes(variant.name))) return false;
         try {
           return bare(node!).matches(rule.selector);
@@ -3097,13 +3073,21 @@ function everyElement(root: Document | ShadowRoot = document): Element[] {
 
 /** `button:not(.off):is(.dark *)` to `button`. */
 function withoutPseudoClasses(compound: string): string {
-  let out = compound;
-  // From the inside out, since they nest.
-  for (let last = ''; last !== out; ) {
-    last = out;
-    out = out.replace(/(?<!\\):{1,2}[-\w]+\([^()]*\)/g, '');
+  let out = '';
+  for (let i = 0; i < compound.length; ) {
+    const ch = compound[i]!;
+    let end = i + 1;
+    if (ch === ':') {
+      while (/[-:\w]/.test(compound[end] ?? '')) end++;
+      if (compound[end] === '(') end = bracketEnd(compound, end) + 1;
+    } else {
+      if (ch === '\\') end++;
+      else if (ch === '[') end = bracketEnd(compound, i) + 1;
+      out += compound.slice(i, end);
+    }
+    i = end;
   }
-  return out.replace(/(?<!\\):{1,2}[-\w]+/g, '');
+  return out;
 }
 
 /** Whether a `style` attribute can change what tokens mean further down. */

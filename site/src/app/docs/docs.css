@@ -150,8 +150,15 @@
   white-space: nowrap;
 }
 
-/* These two are flush with a clipped or full-width edge, so the ring goes inside them. */
+/* Prose in the last column keeps room for a few words a line, for the same reason. A column
+   that is only code needs none. */
+#nd-docs-layout .table-scroll td:last-child:not(:has(code)) {
+  min-width: calc(var(--spacing) * 52);
+}
+
+/* These are flush with a clipped or full-width edge, so the ring goes inside them. */
 #nd-docs-layout .code-scroll:focus-visible,
+#nd-docs-layout .table-scroll:focus-visible,
 #nd-docs-layout [data-toc-popover-trigger]:focus-visible {
   outline-offset: -2px;
 }

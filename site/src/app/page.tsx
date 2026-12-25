@@ -74,8 +74,8 @@ export default function Home() {
               />
               <div className="verdict-body">
                 <p>
-                  The value equals a token that changes with the theme or density. It looks right where you are and
-                  breaks when someone switches.
+                  The value equals a token that changes with the theme or density. It is right in one of them and
+                  breaks in the others.
                 </p>
                 <dl className="readings" aria-label="--control-height by density">
                   <div>
@@ -145,8 +145,8 @@ export default function Home() {
             <div>
               <h3 className="note-title">Tokens resolve where they are used</h3>
               <p>
-                xray puts a probe inside the element, sets a property to <code>var(--token)</code> and reads back the
-                result. If the browser can work out a <code>calc()</code> or an <code>oklch()</code>, xray can report it.
+                xray reads each token at the element, has the browser work out its value, and reads back the result. If
+                the browser can resolve a <code>calc()</code> or an <code>oklch()</code>, xray can report it.
               </p>
             </div>
             <div>

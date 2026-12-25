@@ -22,6 +22,8 @@
         "--salt-editable-primary-background-hover",
         "--salt-editable-primary-background-active",
         "--salt-palette-neutral-primary-background",
+        "--salt-color-white",
+        "--salt-color-white-rgb",
         "--salt-accent-foreground",
         "--salt-content-bold-foreground",
         "--salt-actionable-cta-foreground",
@@ -76,8 +78,6 @@
         "--salt-actionable-accented-subtle-foreground-active",
         "--salt-actionable-negative-subtle-foreground-active",
         "--salt-actionable-positive-subtle-foreground-active",
-        "--salt-color-white",
-        "--salt-palette-accent-foreground",
         "--salt-category-10-bold-foreground",
         "--salt-category-11-bold-foreground",
         "--salt-category-12-bold-foreground",
@@ -89,6 +89,7 @@
         "--salt-category-18-bold-foreground",
         "--salt-category-19-bold-foreground",
         "--salt-category-20-bold-foreground",
+        "--salt-palette-accent-foreground",
         "--salt-palette-interact-cta-foreground",
         "--salt-palette-interact-cta-foreground-hover",
         "--salt-palette-interact-cta-foreground-active",
@@ -121,7 +122,13 @@
           "dark"
         ]
       },
-      "message": "rgb(255, 255, 255) is --salt-container-primary-background at light only. That token changes with mode: hardcoding it breaks dark."
+      "message": "rgb(255, 255, 255) is --salt-container-primary-background at light only. That token changes with mode: hardcoding it breaks dark.",
+      "usage": [
+        {
+          "token": "--salt-color-white-rgb",
+          "code": "rgb(var(--salt-color-white-rgb))"
+        }
+      ]
     },
     {
       "prop": "border-radius",
@@ -245,7 +252,8 @@
         "--salt-palette-interact-secondary-foreground",
         "--salt-palette-interact-primary-foreground-hover",
         "--salt-palette-interact-secondary-foreground-hover",
-        "--salt-color-gray-900"
+        "--salt-color-gray-900",
+        "--salt-color-gray-900-rgb"
       ],
       "nearest": null,
       "variants": {
@@ -273,7 +281,13 @@
           "dark"
         ]
       },
-      "message": "rgb(22, 22, 22) is --salt-text-primary-foreground at light only. That token changes with mode: hardcoding it breaks dark."
+      "message": "rgb(22, 22, 22) is --salt-text-primary-foreground at light only. That token changes with mode: hardcoding it breaks dark.",
+      "usage": [
+        {
+          "token": "--salt-color-gray-900-rgb",
+          "code": "rgb(var(--salt-color-gray-900-rgb))"
+        }
+      ]
     },
     {
       "prop": "font-size",

@@ -11,7 +11,7 @@ import type { CSSProperties, ReactNode } from 'react';
  * | locked    | `height`       | `36px`             | equals `--control-height` at regular only   |
  * | off-scale | `background`   | `#7ed4fd`          | ΔE 0.003 from `--surface-accent` in blueprint |
  * | drift     | `border-width` | `1px`              | equals `--border-width-hairline`, a constant |
- * | tokenised | `padding`      | `var(--spacing-2)` | it is a `var()`                             |
+ * | tokenised | `padding`      | `var(--spacing-1)` | it is a `var()`                             |
  *
  * The first two only hold in one variant, so `scope` pins that variant around the element,
  * the way a nested theme provider does in an app. Switching the page leaves them alone.

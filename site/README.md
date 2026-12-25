@@ -31,6 +31,10 @@ XRAY_CLIENT=../dist/client.js pnpm build
 `next start` does not serve a static export. To look at `out/`, use a server that maps
 `/docs/setup` to `docs/setup.html`, such as `npx serve out`.
 
+`vercel.json` sets the install command to `pnpm install --frozen-lockfile --ignore-workspace`.
+Without it Vercel installs the workspace root, which does not include the site, and the build
+fails unless Vercel restores a cached `node_modules`.
+
 ## Where things are
 
 | | |
@@ -58,7 +62,8 @@ Three things are deliberate:
 - **`.btn-forked` hardcodes its values.** `height: 36px`, `padding-inline: 16px`,
   `border-radius: 3px`, `#0f131a`, `#2b3341` and `#e6e9ef` each equal a token at `regular`
   density in the `blueprint` theme, and none of them follow. xray reports six variant-locked
-  findings on it. Do not "fix" it.
+  findings on it at `regular`, in either theme. At `tight` and `loose` it reports three, because
+  only the colours are locked from another variant. Do not "fix" it.
 - **Each verdict carries a live specimen** with one value chosen to earn that verdict from
   the real engine, at every theme and density. The table in
   `src/components/VerdictSpecimen.tsx` says which, and why two of them pin a variant.
@@ -68,7 +73,7 @@ Three things are deliberate:
   worse, which is itself a useful thing to know.
 
 If you change a token's value, change its hardcoded twin in the same commit and check the
-result in the console, at blueprint and regular:
+result in the console, at regular:
 
 ```js
 __xray.inspect(document.querySelector('.btn-forked')).counts; // high: 6

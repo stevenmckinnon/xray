@@ -91,10 +91,10 @@ A linter that reads source can tell you `28px` is not a `var()`. It cannot tell 
 
 | Panel | CLI | JSON `kind` | Severity | Meaning |
 | --- | --- | --- | --- | --- |
-| **Locked** | `LOCKED` | `variant-locked` | high | Equals a token that changes with a theme, mode or density. Right in the variant you are viewing, wrong in the ones listed. |
-| **Missing token** | `UNRESOLVED` | `unresolved` | high or medium | A `var()` names a token that is not in scope here. High when the declaration is dropped, medium when a fallback value renders. |
+| **Locked** | `LOCKED` | `variant-locked` | high | Equals a token in one theme, mode or density, and is wrong in the others listed. |
+| **Missing token** | `UNRESOLVED` | `unresolved` | high, medium or low | A `var()` names a token that is not in scope here. High when the declaration is dropped, medium when a fallback value renders, low when it is a setting a package leaves to you. |
 | **Off-scale** | `OFF-SCALE` | `off-scale` | medium | Close to a token named for this property, but not equal to it: within 1px (or half the token's value, if that is less), or within ΔE 0.02 for a colour. |
-| **Drift** | `DRIFT` | `literal` | low | Equals a token, and nothing is wrong today. It will not follow the token when the token changes. |
+| **Drift** | `DRIFT` | `literal` | low | Equals a token, and xray cannot say it is wrong in any variant. It will not follow the token when the token changes. |
 | **Untokenised** | `UNTOKENISED` | `untokenized` | low | Matches no token named for this property. This may be what you meant. |
 | **Tokenised** | not listed | `tokenized` | ok | The value comes from a token. |
 
@@ -130,7 +130,9 @@ xray calls each thing that varies an axis. It finds them by reading which select
 - An attribute, such as `[data-mode='dark']`.
 - The system colour scheme, from `@media (prefers-color-scheme)` or `light-dark()`. This is the `scheme` axis, with the variants `light` and `dark`.
 
-A class or attribute has to change at least three tokens to count. If your dark mode changes only two, set `axisMinTokens: 2`. `__xray.diagnose().dismissedAxes` lists what the threshold left out.
+The variants of a component, such as `.callout-info`, are not a theme. xray leaves out what it cannot tell from one, such as `.ocean` on a section. Name that in `axes`.
+
+A class or attribute has to change at least three tokens to count. If your dark mode changes only two, set `axisMinTokens: 2`. `__xray.diagnose().dismissedAxes` lists what was left out, and why.
 
 ## Options
 
@@ -239,7 +241,7 @@ __xray.refresh(); // read the stylesheets again
 - **Container query conditions** are not evaluated. A finding that depends on one carries a warning.
 - **The system colour scheme** is not modelled when it is handled by a cross-origin stylesheet, or only inside a shadow root. The panel warns you about both. When a page also has a `.dark` class or similar, that is the axis xray checks.
 - **Switching `scheme` in the panel** changes the page's own CSS. It does not reach `matchMedia()`, `<picture media>`, iframes or images.
-- **Switching a class or attribute** in the panel edits the DOM. Your framework may undo it on the next render, and exiting xray does not.
+- **Switching a class or attribute** in the panel edits the DOM. Your framework may undo it on the next render. Exiting xray puts back what you switched, unless the page has changed it since.
 
 [The full list](https://xray-styles.vercel.app/docs/reference#limitations)
 
@@ -247,7 +249,7 @@ __xray.refresh(); // read the stylesheets again
 
 The Vite plugin only applies to the dev server. `withXray` returns your config untouched outside development, and `<Xray />` loads the client behind a `NODE_ENV` check that both Next bundlers remove from a production build. CI builds [`playground-next/`](playground-next) with Turbopack and webpack and searches the output to confirm it.
 
-In development the client is about 300 kB (81 kB gzipped). It is not minified, so a stack trace through it can be read.
+In development the client is about 340 kB (91 kB gzipped). It is not minified, so a stack trace through it can be read.
 
 ## This repo
 

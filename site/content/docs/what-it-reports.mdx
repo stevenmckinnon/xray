@@ -8,10 +8,10 @@ another theme, another density or another mode. The verdicts are ordered by the 
 
 | Verdict | Severity | What it means |
 | --- | --- | --- |
-| **Locked** | high | The literal equals a token that _varies_ across a theme, mode or density axis. Correct in the variant you are viewing, wrong in the others it lists. |
-| **Missing token** | high or medium | A `var()` names a custom property that is not in scope at this element. High when the declaration is dropped, medium when a fallback value renders. |
+| **Locked** | high | The literal equals a token that _varies_ across a theme, mode or density axis. Right in one variant, wrong in the others it lists. |
+| **Missing token** | high, medium or low | A `var()` names a custom property that is not in scope at this element. High when the declaration is dropped, medium when a fallback value renders, low when it is [a setting a package leaves to you](#settings-a-package-leaves-to-you). |
 | **Off-scale** | medium | Close to a token named for this property, but not equal to it: within a pixel, or within ΔE 0.02 for a colour. For a token under 2px the limit is half its value. |
-| **Drift** | low | Equals a token, and renders correctly in every variant today. It will not follow the token when the token changes. |
+| **Drift** | low | Equals a token, and xray cannot say it is wrong in any variant. It will not follow the token when the token changes. |
 | **Untokenised** | low | Matches no token named for this property. It may be what you meant. |
 | **Tokenised** | ok | The value comes from a token. |
 
@@ -34,6 +34,22 @@ Counts are always of verdicts, because two verdicts can share a severity.
 A literal that happens to equal a *constant* token is untidy. A literal that equals
 a token which *varies* is a bug you cannot see, because you are looking at the one
 variant where it happens to be correct.
+
+It does not matter which variant the page is showing. A light colour left on a dark page is
+locked too, and the message says which token it is in light and what that token is here:
+"rgb(245, 245, 245) is --muted at base. This is dark, where --muted is rgb(38, 38, 38): the
+hardcoded value is wrong here."
+
+If the colour is also a different token in the variant you are viewing, xray cannot tell which
+one was meant. It reports drift and mentions the other token, unless the colour makes text
+impossible to read.
+
+White, black, near-white and near-black text is held back in the same way, because it is right
+in every theme on some buttons. If it is a token only in another variant, the message says so.
+It is locked if it cannot be read, or if it is on a background hardcoded to the same theme.
+
+This is for colours. A length that is a token only in another variant stays untokenised, and
+the message says where it matches.
 
 If your own CSS sets the value for the other variant, xray calls it drift and never locked.
 You handled that variant on purpose, so nothing is broken there, even if the value you chose
@@ -60,6 +76,16 @@ A `var()` with a fallback is often deliberate, so xray follows the chain to what
 | `var(--a, var(--c))`, with `--c` not in scope either | Missing token, high: nothing renders |
 | `var(--a)` | Missing token, high: nothing renders |
 
+### Settings a package leaves to you
+
+A package can read a property that it never sets, so that you can. Bootstrap does this with
+`--bs-nav-link-font-size`. When xray knows that the stylesheet comes from a package, it reports
+this as low. It knows with Vite in development, and for a link to jsDelivr, unpkg or cdnjs.
+
+In a bundled stylesheet xray cannot tell this from a typo, so it stays high. A baseline covers
+the ones you have. For a new one, set the property or record the baseline again. For
+`--bs-nav-link-font-size`, `1em` keeps the size as it is.
+
 ## What it leaves alone
 
 Findings only appear for properties the author set. Browser defaults are not your
@@ -75,6 +101,22 @@ colours.
 A sweep of the whole page skips what dev servers add to it: Next's route announcer and
 portal, Vite's error overlay, and the Astro and Nuxt dev tools.
 
+## Colours with neutral names
+
+A name such as `--card` says it is for a background, and `--border` says it is for a border.
+Names such as `--primary` and `--muted` do not say, so xray asks for more before it calls a
+colour locked:
+
+- A colour that equals a token with a neutral name is locked only if every such token with that
+  value changes in the same variant. If one of them does not change, it is drift, and the
+  message names both.
+- White, black, and near-white or near-black text are on every page for their own reasons.
+  They usually need a token named for the property before they are called locked.
+- A colour that only equals tokens named for something else is drift. `color: #fff` is not
+  locked to `--background`.
+- If `--primary` has a partner, `--primary-foreground` or `--on-primary`, then `--primary` is
+  taken for a surface, so a white or black background that equals it counts.
+
 ## It refuses to guess
 
 Between 1px and 48px there are enough values that nearly every literal equals some token.
@@ -83,8 +125,6 @@ Between 1px and 48px there are enough values that nearly every literal equals so
 - A length that only matches tokens with unrelated names is reported as untokenised. The
   same goes for a near miss, of a length or a colour: it is off-scale only if the token is
   named for the property.
-- A colour that only matches tokens with unrelated names is reported as drift, and the
-  message says that no token is named for the property.
 - A token named for what sits on a surface, `on-*` or `*-foreground`, does not count as named
   for a background. A token named for a background does not count as named for text.
 - A Tailwind v3 colour such as `rgb(59 130 246 / var(--tw-bg-opacity))` is hardcoded. The

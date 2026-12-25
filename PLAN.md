@@ -337,7 +337,12 @@ size, sweep speed, the Salt sample) are re-measured.
 - Source links are stamped relative to the Vite root, while Vite's open-in-editor resolves from the working directory. `vite some-folder` gives links that do not open.
 - Next has no HMR hook like Vite's, so a console `inspect()` can be stale after a CSS edit while xray is off.
 - xray cannot see inside iframes or closed shadow roots.
-- Pinch zoom and real screen readers are not tested.
+- Pinch zoom is tested by emulation in Chromium and not on a phone. Real screen readers are not tested.
 - With `"moduleResolution": "node"`, TypeScript does not find the types of the `next`, `next/client` and `client` exports.
 - On a page with size containers or anchors, a scroller inside a closed shadow root can lose its place.
+- A theme with a name xray cannot recognise, on an element below `<body>`, needs the `axes` option. `.light` and `.dark` as a component's modifiers, with generic token names, can still look like a theme.
+- Channel tokens are only recognised from the document's readable stylesheets, not from shadow roots, cross-origin sheets or `style` attributes.
+- Where an app also emits a fixed palette token of the same value (Tailwind 4's `--color-neutral-100` beside `--muted`), a hardcoded value is drift naming both.
+- Lengths are not judged from the other variant, and off-scale depends on the variant the page is in.
+- A setting a package leaves unset is only recognised under Vite in development or from a CDN link. In a bundled stylesheet it is high.
 - The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.

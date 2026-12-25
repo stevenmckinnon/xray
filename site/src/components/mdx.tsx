@@ -4,7 +4,7 @@ import report from '@/data/report.json';
 import { Pre } from 'fumadocs-ui/components/codeblock';
 import defaultComponents from 'fumadocs-ui/mdx';
 import type { MDXComponents } from 'mdx/types';
-import type { ComponentProps } from 'react';
+import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react';
 
 /** Enough of the button's findings to show each verdict it earns, and a lock on each axis. */
 const SHOWN = ['height', 'background-color', 'padding (right, left)', 'border-width', 'border-color'];
@@ -32,6 +32,30 @@ function CodePre({ children, ...props }: ComponentProps<typeof CodeBlock>) {
   );
 }
 
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children);
+  return Array.isArray(node) ? node.map(textOf).join(' ') : '';
+}
+
+/**
+ * Fumadocs' table, in a box that a keyboard can scroll. Only some browsers let focus into a
+ * scrolling box by themselves. It is named by the table's column headings.
+ */
+function Table({ children, ...props }: ComponentProps<'table'>) {
+  const headings = textOf(Children.toArray(children)[0]).replace(/\s+/g, ' ').trim();
+  return (
+    <div
+      className="table-scroll prose-no-margin relative my-6 overflow-auto"
+      role="region"
+      aria-label={`Table: ${headings}`}
+      tabIndex={0}
+    >
+      <table {...props}>{children}</table>
+    </div>
+  );
+}
+
 /**
  * Components available to every MDX page.
  *
@@ -41,5 +65,5 @@ function CodePre({ children, ...props }: ComponentProps<typeof CodeBlock>) {
  * at 1.63:1.
  */
 export function getMDXComponents(components?: MDXComponents): MDXComponents {
-  return { ...defaultComponents, pre: CodePre, Panel, ...components };
+  return { ...defaultComponents, pre: CodePre, table: Table, Panel, ...components };
 }

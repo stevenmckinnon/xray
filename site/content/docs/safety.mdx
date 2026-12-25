@@ -72,8 +72,8 @@ While a modal dialog, a popover or a fullscreen element is open, that element si
 as its last child. A rule such as `dialog > :last-child` can then stop matching your own last
 element, until you exit xray or close the dialog.
 
-Flipping a theme class from the panel is the exception to all of this. You asked for it, so
-it stays until your app or a reload changes it.
+Switching a theme or density from the panel is the exception to all of this. You asked for it,
+so it stays while xray is active. Exiting puts it back, unless your page has changed it since.
 
 ## How that is checked
 

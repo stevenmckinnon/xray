@@ -54,7 +54,9 @@ xray started. It hears the key first.
 ## Touch
 
 Tap an element to inspect and pin it. In a window under 480px wide the panel is a sheet
-that scrolls inside itself and keeps off the element you tapped when there is room.
+that scrolls inside itself and keeps off the element you tapped when there is room. The
+toolbar, the panel and the list stay in the visible part of the screen when the page is wider
+than the screen or you have zoomed in.
 
 Every control is at least 44 by 44 pixels on a touch screen.
 
@@ -84,7 +86,10 @@ Vite and Next.js. Anywhere else, or if the editor cannot be reached, xray copies
 and says so. See [source links](/docs/reference#source-links).
 
 **The variant chips** switch the page to another theme, density or colour scheme. This is
-the real page, not a preview. See [flipping axes](/docs/how-it-works#flipping-axes).
+the real page, not a preview. There is a row of chips for each theme or density that applies
+to the element. On a page in its default state `base` is selected, and choosing another puts
+its class or attribute on the element your CSS is written for, usually `<html>`. Exiting xray
+puts it back. See [flipping axes](/docs/how-it-works#flipping-axes).
 
 **The variant table** on a locked finding shows what the token is worth in each variant.
 
@@ -101,6 +106,11 @@ token may be what you meant.
 
 The sweep looks at up to three elements per source location and at most 2,000 elements in
 total. The list says so if your page has more.
+
+"No problems found" means the scan covered the page and the page held still for it. Otherwise
+the totals say what was covered: "No problems in the first 2000 elements", or "No problems in
+what xray could read" when an element could not be analysed. "Not scanned" means the page never
+held still for long enough to start.
 
 ## The findings list
 

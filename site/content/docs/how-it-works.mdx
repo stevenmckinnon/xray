@@ -19,6 +19,11 @@ Anything the engine can resolve, xray can read: nested `var()` chains, `calc()`,
 The value is read from the element being inspected, and the probe takes that element's font
 and colour scheme, so every token resolves in its real cascade context.
 
+Some tokens hold only the channels of a colour, such as `--background: 0 0% 100%`. xray reads
+one as a colour when your CSS uses it in one colour function, such as
+`hsl(var(--background))`. A token used in two different functions, or in none that xray can
+read, is not treated as a colour.
+
 ## Axes are discovered, not configured
 
 A token declared once is a constant. A token declared under several selectors with
@@ -34,9 +39,18 @@ the same way. So does one written as `:root:not(.dark)`. A theme and a density o
 two axes. An attribute selector that matches part of a value, such as `[class*=dark]`, does
 not make a variant.
 
-The variants of a component are not a theme. Bootstrap's `.btn-primary` changes several
-tokens, but only the button reads them, so it is not an axis. `diagnose().dismissedAxes` lists
-it with the reason.
+The variants of a component are not a theme. `.callout-info` and `.callout-warn` set tokens
+named after the callout, so they are two callouts and not one callout in two modes. xray takes
+a selector for a theme or density when one of these is true:
+
+- It is on `<html>` or `<body>`.
+- It is named like one, such as `theme`, `density`, `dark` or `compact`.
+- It sets `color-scheme` along with the tokens.
+- It resets most of the palette, or is around most of the page.
+
+When xray cannot tell, it does not make an axis. `diagnose().dismissedAxes` lists what was left
+out and why. If your theme has a name xray cannot recognise, such as `.ocean` on a section,
+[name it in `axes`](/docs/reference#axes).
 
 The playground checks this against `@salt-ds/theme` (1,831 tokens, five densities,
 `[data-mode]`) and a shadcn-style `:root`/`.dark` sheet in `oklch()`. Neither needs any
@@ -160,7 +174,8 @@ the page, not one change for each. `recordAsync()` does the same work in slices 
 The variant chips in the panel are not a preview. For a class or attribute axis, clicking
 one swaps the class or attribute on the owning ancestor, so the page re-renders in that
 variant. This is an edit to the DOM and not to your app's state, so a framework re-render
-can undo it, and it stays in place after you exit xray.
+can undo it. When you exit, xray puts back what you switched, unless the page has changed it
+since.
 
 For the `scheme` axis, clicking one changes the media conditions and `color-scheme` in
 your page's CSS. xray undoes this when it exits. It reaches CSS and nothing else:

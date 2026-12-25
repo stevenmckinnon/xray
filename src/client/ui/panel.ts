@@ -1,5 +1,6 @@
 /** What the panel says about one element. Builds nodes; knows nothing about where they go. */
 
+import { roundColors } from '../../shared/round-colors.js';
 import type { FindingKind } from '../../shared/types.js';
 import type { ElementReport, Finding } from '../analyse.js';
 import { button, h } from './dom.js';
@@ -172,7 +173,7 @@ function renderFinding(f: Finding, view: PanelView, actions: PanelActions): HTML
     : '';
 
   const otherList = () =>
-    h('ul', { class: 'others' }, ...others.map((name) => h('li', {}, candidate(name, id, actions))));
+    h('ul', { class: 'others' }, ...others.map((name) => h('li', {}, candidate(name, codeFor(f, name), id, actions))));
   const count = others.length;
   const summary = `${count} more token${count === 1 ? ' has' : 's have'} this value`;
 
@@ -183,7 +184,7 @@ function renderFinding(f: Finding, view: PanelView, actions: PanelActions): HTML
       'div',
       { class: 'row' },
       h('span', { class: 'prop' }, f.prop),
-      h('span', { class: 'val' }, swatch && swatchOf(swatch), value),
+      h('span', { class: 'val' }, swatch && swatchOf(swatch), roundColors(value)),
       !ok && h('span', { class: isProblem(f) ? `badge ${f.severity}` : 'untokenised' }, LABEL[f.kind]),
     ),
     message && h('p', { class: 'msg' }, message),
@@ -195,8 +196,8 @@ function renderFinding(f: Finding, view: PanelView, actions: PanelActions): HTML
         h('span', { class: 'name' }, best.value && isColour(best.value) && swatchOf(best.value), best.name),
         best.value && !isColour(best.value) && h('span', { class: 'at' }, best.value),
         button(
-          { key: `copy:${id}:${best.name}`, class: 'copy', 'aria-label': `Copy var(${best.name})` },
-          (el) => actions.copy(`var(${best.name})`, el),
+          { key: `copy:${id}:${best.name}`, class: 'copy', 'aria-label': `Copy ${codeFor(f, best.name)}` },
+          (el) => actions.copy(codeFor(f, best.name), el),
           h('span', {}, 'Copy'),
         ),
       ),
@@ -223,10 +224,13 @@ function candidates(f: Finding): { best: { name: string; value: string | null } 
   return { best: null, others: [] };
 }
 
-function candidate(name: string, id: string, actions: PanelActions): HTMLButtonElement {
+/** What to type to use a token: `var(--name)`, unless what it holds is not a value by itself. */
+const codeFor = (f: Finding, name: string) => f.usage?.find(({ token }) => token === name)?.code ?? `var(${name})`;
+
+function candidate(name: string, code: string, id: string, actions: PanelActions): HTMLButtonElement {
   return button(
-    { key: `copy:${id}:${name}`, class: 'copy', 'aria-label': `Copy var(${name})` },
-    (el) => actions.copy(`var(${name})`, el),
+    { key: `copy:${id}:${name}`, class: 'copy', 'aria-label': `Copy ${code}` },
+    (el) => actions.copy(code, el),
     h('span', {}, name),
     h('span', {}, 'Copy'),
   );
@@ -242,7 +246,7 @@ function renderVariants(variants: NonNullable<Finding['variants']>): HTMLElement
         'div',
         { class: [v.active && 'active', v.wrong && 'wrong', v.unset && 'unset'].filter(Boolean).join(' ') },
         h('dt', {}, v.label),
-        h('dd', {}, isColour(v.value) && swatchOf(v.value), v.unset ? 'not set' : v.value),
+        h('dd', {}, isColour(v.value) && swatchOf(v.value), v.unset ? 'not set' : roundColors(v.value)),
       ),
     ),
   );

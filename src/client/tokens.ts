@@ -13,6 +13,7 @@
  * right container.
  */
 
+import { asColor, channelTokens } from './channels.js';
 import { parseColor, type Lab } from './color.js';
 import { collectRules, inlineStyle, native, rightmostCompound, specifiedValue, splitSelectorList, type Collected, type CollectedRule } from './cssom.js';
 import {
@@ -41,6 +42,8 @@ export interface ResolvedToken {
   value: string;
   px?: number;
   lab?: Lab;
+  /** The code that uses this token, where `var(--name)` alone is not a value: `hsl(var(--name))`. */
+  usage?: string;
 }
 
 export interface TokenIndex {
@@ -1618,6 +1621,8 @@ export class TokenResolver {
    */
   private resolutions = new Map<string, Resolution>();
   private overridable: Set<string> | null = null;
+  /** By the rules they were read from, which are replaced and never added to. */
+  private channels = new WeakMap<CollectedRule[], Map<string, string>>();
   /** Axis name, then token: the answers `mayMove` has given. */
   private movable = new Map<string, Map<string, boolean>>();
   /** Root font size and viewport, as of everything remembered below. */
@@ -2123,6 +2128,20 @@ export class TokenResolver {
     return out;
   }
 
+  /** The colour function the page uses `token` in, if what it holds is the channels of a colour. */
+  private wrapperOf(token: string): string | undefined {
+    const { rules } = this.collected;
+    let known = this.channels.get(rules);
+    if (!known) this.channels.set(rules, (known = channelTokens(this.collected)));
+    return known.get(token);
+  }
+
+  /** A token's text as a value of its own, which for channels means as the page would use them. */
+  private valueText(token: string, text: string): string {
+    const fn = this.wrapperOf(token);
+    return (fn && asColor(fn, text)) ?? text;
+  }
+
   /** Whether `index` would answer from memory. */
   hasIndex(el: Element): boolean {
     return this.context(el).index !== null;
@@ -2139,8 +2158,14 @@ export class TokenResolver {
     if (context.index) return context.index;
 
     const cs = getComputedStyle(el);
+    const usages = new Map<string, string>();
     const texts = new Map(
-      tokenNamesInScope(el, this.collected.tokenNames).map((name) => [name, cs.getPropertyValue(name).trim()]),
+      tokenNamesInScope(el, this.collected.tokenNames).map((name) => {
+        const written = cs.getPropertyValue(name).trim();
+        const text = this.valueText(name, written);
+        if (text !== written) usages.set(name, `${this.wrapperOf(name)}(var(${name}))`);
+        return [name, text];
+      }),
     );
     const resolved = this.resolve(texts.values(), el);
 
@@ -2155,7 +2180,8 @@ export class TokenResolver {
     };
     for (const [name, text] of texts) {
       const resolution = resolved.get(text)!;
-      tokens.set(name, { name, ...resolution });
+      const usage = resolution.lab && usages.get(name);
+      tokens.set(name, { name, ...resolution, ...(usage && { usage }) });
       if (this.isMachinery(name)) continue;
       if (resolution.px !== undefined) {
         if (this.isFluidToken(name, text)) push(fluid, text, name);
@@ -2187,11 +2213,13 @@ export class TokenResolver {
     const texts = tokens.map((token) => {
       let text = cs.getPropertyValue(token).trim();
       const own = moving.get(token);
-      if (own) return text === own.now ? own.end : text;
-      for (const [name, { now, end }] of moving) {
-        if (text.includes(now) && this.isBuiltFrom(token, name)) text = text.replaceAll(now, end);
+      if (own) text = text === own.now ? own.end : text;
+      else {
+        for (const [name, { now, end }] of moving) {
+          if (text.includes(now) && this.isBuiltFrom(token, name)) text = text.replaceAll(now, end);
+        }
       }
-      return text;
+      return this.valueText(token, text);
     });
     const resolved = this.resolve(texts, el);
     return new Map(tokens.map((token, i) => [token, resolved.get(texts[i]!)!.value]));

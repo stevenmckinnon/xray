@@ -112,7 +112,7 @@ describe('colorDistance', () => {
 
 describe('forms the parser does not model', () => {
   // Null sends the caller to the browser's computed value. NaN would go into the report.
-  it.each(['rgb(from red r g b)', 'oklch(calc(1 - 0.5) 0.1 20)', 'hsl(0.5turn 50% 50%)', 'rgb(1 2 3 / calc(1/2))'])(
+  it.each(['rgb(from red r g b)', 'oklch(calc(1 - 0.5) 0.1 20)', 'hsl(0.5turn 50% 50%)', 'rgb(1 2 3 / calc(1/2))', 'hsl(from red h s l)', 'hsl(var(--primary))', 'hsla(var(--primary), 0.5)', 'rgb(59 130 246 / var(--tw-bg-opacity))'])(
     'returns null for %s',
     (input) => expect(parseColor(input)).toBeNull(),
   );

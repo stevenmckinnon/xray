@@ -138,6 +138,11 @@ describe.skipIf(!chromium)('verdicts, in a real browser', () => {
     });
   });
 
+  it('is not stopped by a rule that uses channels, or a relative colour, as a hue', async () => {
+    await open(`${CLASS} .a { color: hsl(var(--channels)) } .b { color: hsl(from red h s l) } #t { background: #fff }`, '<p id="t"></p>');
+    expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', tokens: ['--surface'] });
+  });
+
   it('sweeps past what a framework puts in the page while developing', async () => {
     const hosts = ['next-route-announcer', 'nextjs-portal', 'vite-error-overlay', 'astro-dev-toolbar', 'nuxt-devtools-frame'];
     const inner = '<style>.inner { padding: 8px; color: #141414 }</style><div class="inner" id="__inner__"></div>';

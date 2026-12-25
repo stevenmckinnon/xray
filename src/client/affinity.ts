@@ -7,6 +7,8 @@
  * are ranked by how well the token's name fits the property being set.
  */
 
+import type { Lab } from './color.js';
+
 /** Words in a token name that suggest it belongs to a given property. */
 const TYPOGRAPHIC = ['fontsize', 'lineheight', 'letterspacing', 'fontweight'];
 const ROUNDING = ['curve', 'corner', 'radius'];
@@ -25,6 +27,8 @@ interface Affinity {
   short?: RegExp;
   /** A veto like `avoid`, on whole words and the order they come in. Matched against `segmented`. */
   never?: RegExp;
+  /** A name can explain an exact match here, but is no reason to report a near miss. */
+  exactOnly?: boolean;
 }
 
 /** What a design system puts text or a background on: `--md-sys-color-on-primary`. */
@@ -125,9 +129,158 @@ const AFFINITY: Affinity[] = [
     // The offset is the gap inside a ring, and is the colour of the page.
     short: /-ring-(?!offset-)/,
   },
+  {
+    props: /^(fill|stroke|caret-color|text-decoration-color)$/,
+    strong: ['foreground', 'content', 'text', 'icon'],
+    weak: ['color', 'palette'],
+    never: GOES_UNDERNEATH,
+    short: new RegExp(`-fg-|-on-(${ROLES})(?=-)(?!.*-(bg|background|border|outline|stroke)-)`),
+    exactOnly: true,
+  },
 ];
 
 const isColorProp = (prop: string) => /color$|^fill$|^stroke$/.test(prop);
+
+/*
+ * What a name says about a colour property: three answers, not two.
+ *
+ * `--card` says it is for a background and `--foreground` says it is not. `--primary`,
+ * `--muted` and `--blue-600` say nothing either way, and treating that as a no is what made
+ * a hardcoded `--primary` look harmless. So:
+ *
+ *                  background   text, icons   borders, outlines
+ *   --card         fits         contradicts   contradicts
+ *   --foreground   contradicts  fits          contradicts
+ *   --border       contradicts  contradicts   fits
+ *   --shadow       contradicts  contradicts   contradicts
+ *   --input        neutral      contradicts   neutral
+ *   --chart-1      neutral      contradicts   contradicts     (neutral for fill and stroke)
+ *   --primary      neutral      neutral       neutral
+ *
+ * and what an exact match is worth follows from the best answer among the tokens that hold
+ * the value:
+ *
+ *   some token fits     The best of them is what this value is. Wrong where that one changes.
+ *   some are neutral    Wrong only where every one of them changes, since then it does not
+ *                       matter which was meant. Contradicting names do not get a say.
+ *                       Not enough for a colour everybody uses: see `isTelling`.
+ *   all contradict      A coincidence.
+ *
+ * "Fits" is the word lists above. Everything below is about telling the other two apart.
+ */
+
+type Role = 'surface' | 'content' | 'line' | 'effect' | 'field' | 'data';
+
+/**
+ * Words that say what a colour is for. The last one in a name decides, because the last word
+ * says what the token is and the ones before it say where: `--card-border` is a border.
+ */
+const ROLE_WORDS = new Map<string, Role>();
+for (const [role, words] of [
+  ['surface', 'background bg surface container canvas backdrop'],
+  ['content', 'foreground fg text content ink icon link heading title label caption placeholder'],
+  ['line', 'border outline stroke divider separator ring'],
+  // Nothing that is written out as a plain colour is meant to be one of these.
+  ['effect', 'shadow glow elevation overlay scrim offset gradient syntax hljs prism shiki'],
+  ['data', 'chart'],
+] as const) {
+  for (const word of words.split(' ')) ROLE_WORDS.set(word, role);
+}
+
+/** Parts of a page that name a surface on their own, and only the place in `--sidebar-primary`. */
+const NAMED_SURFACE = /-(card|popover|sidebar|panel|page|paper|sheet|dialog|modal|drawer|menu|tooltip|toast|body)(-solid)?-$/;
+/** What `--input` and `--field` are is the edge of a control in one system and its inside in another. */
+const FIELD = /-(input|field)-$/;
+/** `--bs-body-color` and `--accent-contrast`: text, with no word for it. */
+const TEXT_BY_CONVENTION = /-(body|heading|title|link|emphasis)-(hover-)?color-$|[a-z]-contrast-$/;
+
+const roles = new Map<string, Role | null>();
+
+function roleOf(name: string): Role | null {
+  let role = roles.get(name);
+  if (role === undefined) {
+    const words = segmented(name);
+    const last = words.split('-').reduceRight<Role | undefined>((found, word) => found ?? ROLE_WORDS.get(word), undefined);
+    if (GOES_ON_TOP.test(words) || TEXT_BY_CONVENTION.test(words)) role = 'content';
+    else if (last) role = last;
+    else if (NAMED_SURFACE.test(words)) role = 'surface';
+    else role = FIELD.test(words) ? 'field' : null;
+    if (roles.size >= MAX_FLATTENED) roles.clear();
+    roles.set(name, role);
+  }
+  return role;
+}
+
+/** Whether a colour token's name says it is for something other than `prop`. */
+function contradicts(prop: string, name: string): boolean {
+  const role = roleOf(name);
+  if (role === null) return false;
+  if (prop === 'background-color') return role !== 'surface' && role !== 'field' && role !== 'data';
+  if (prop === 'fill') return role !== 'content' && role !== 'data';
+  if (prop === 'stroke') return role !== 'content' && role !== 'line' && role !== 'data';
+  if (/^(border|outline)-/.test(prop)) return role !== 'line' && role !== 'field';
+  return role !== 'content';
+}
+
+/** What a design system calls the colour that goes on `--primary`, after or before its name. */
+const PARTNER = /^(--.+)-(?:foreground|fg|text|contrast|content|ink)$|^(--(?:.+-)?)on-(.+)$/;
+
+/**
+ * Tokens with another made to go on top of them, as `--primary` has `--primary-foreground`
+ * and Material's `--md-sys-color-primary` has `--md-sys-color-on-primary`.
+ *
+ * That makes a surface of a name that says nothing. The systems that work this way use the
+ * same token for borders, outlines and text as well, so it is not made to contradict those.
+ */
+export function pairedSurfaces(names: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const name of names) {
+    const [, under, prefix, rest] = PARTNER.exec(name) ?? [];
+    if (under) out.add(under);
+    else if (rest) out.add(prefix! + rest);
+  }
+  return out;
+}
+
+/**
+ * Whether a colour is unusual enough that equalling a token with a neutral name means
+ * something.
+ *
+ * White, black, and the near-white and near-black that text is set in are on every page for
+ * reasons of their own: the label of a coloured button is white in every theme, and that some
+ * `--muted` is white too says nothing about it. Those need a token named for the property.
+ * The exceptions are where the match is likelier to be meant: a background, which is where a
+ * near-white or near-black token is used, and a line, if the token is known to be a surface.
+ */
+function isTelling(prop: string, name: string, { L, a, b }: Lab, paired: ReadonlySet<string>): boolean {
+  if (Math.hypot(a, b) >= 0.05 || (L > 0.33 && L < 0.9)) return true;
+  const isPure = L > 0.995 || L < 0.02;
+  if (prop === 'background-color') return !isPure || paired.has(name);
+  return !isPure && /^(border|outline)-/.test(prop) && paired.has(name);
+}
+
+/** What tokens holding exactly a value say about it, for one property. */
+export interface Explanation {
+  /** Every token given, best first. */
+  ranked: Ranked[];
+  /**
+   * `named`: a token is named for the property. `neutral`: none is, and there are some whose
+   * names do not say otherwise. `common`: the same, for a colour too common to go by that.
+   * `none`: every name is for something else.
+   */
+  basis: 'named' | 'neutral' | 'common' | 'none';
+  /** The tokens that all have to change before the value is wrong. The first is the one to name. */
+  meant: string[];
+}
+
+export function explainColor(prop: string, names: string[], lab: Lab, paired: ReadonlySet<string>): Explanation {
+  const ranked = rankScored(prop, names);
+  if (isPlausible(ranked)) return { ranked, basis: 'named', meant: [ranked[0]!.name] };
+  const neutral = ranked.filter(({ name }) => !contradicts(prop, name)).map(({ name }) => name);
+  if (!neutral.length) return { ranked, basis: 'none', meant: [] };
+  if (!neutral.some((name) => isTelling(prop, name, lab, paired))) return { ranked, basis: 'common', meant: [] };
+  return { ranked, basis: 'neutral', meant: neutral };
+}
 
 /** `--salt-color-gray-900` is a raw palette entry; `--salt-content-primary-foreground` is the one to use. */
 function primitiveness(name: string): number {
@@ -227,12 +380,27 @@ export function rankScored(prop: string, names: string[]): Ranked[] {
     }
   }
 
+  // A name for something else comes after one that says nothing.
+  if (isColor) {
+    for (const candidate of scored) {
+      if (candidate.affinity < STRONG && contradicts(prop, candidate.name)) candidate.score -= STRONG * 2;
+    }
+  }
+
   scored.sort((a, b) => b.score - a.score || a.length - b.length || alphabetical(a.name, b.name));
   return scored.map(({ name, score, affinity }) => ({ name, score, affinity }));
 }
 
 export function rankTokens(prop: string, names: string[]): string[] {
   return rankScored(prop, names).map((r) => r.name);
+}
+
+/**
+ * Whether being close to one of these is worth reporting. A near miss is weaker evidence than
+ * an exact match, so nothing short of a name for the property will do.
+ */
+export function isWorthNearMiss(prop: string, ranked: Ranked[]): boolean {
+  return isPlausible(ranked) && !AFFINITY.find((a) => a.props.test(prop))?.exactOnly;
 }
 
 /**

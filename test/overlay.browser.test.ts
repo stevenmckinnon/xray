@@ -233,6 +233,26 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
       expect(await swatch.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(10, 90, 200)');
     });
 
+    it('shows a long colour short, and keeps it long in the report', async () => {
+      await open();
+      const noisy = 'lab(96.52 -0.0000298023 0.0000119209)';
+      await page.addStyleTag({ content: `:root { --bg: ${noisy} } .dark { --bg: lab(8.11897 0.811279 -12.254) } .c { background: ${noisy} }` });
+      await page.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin', '<span class="c">c</span>');
+        (window as never as XrayWindow).__xray.refresh();
+      });
+      await page.click('.c');
+      const panel = await page.locator('.panel').innerText();
+      expect(panel).toContain('lab(96.52 0 0) is --bg at base only.');
+      expect(panel).toContain('lab(8.12 0.81 -12.25)');
+      expect(panel).not.toContain('0.0000');
+      const [finding] = await page.evaluate(
+        () => ((window as never as XrayWindow).__xray.inspect(document.querySelector('.c')!) as { findings: { computed: string; message: string }[] }).findings,
+      );
+      expect(finding!.computed).toContain('0.0000');
+      expect(finding!.message).not.toContain('0.0000');
+    });
+
     it('does not call a missing token locked', async () => {
       await open();
       await page.click('.typo');
@@ -262,6 +282,26 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`var(${name})`);
       expect(await page.locator('.live').textContent()).toBe(`Copied var(${name})`);
       await page.waitForFunction((el) => el!.textContent === 'Copy', await copy.elementHandle());
+    });
+
+    it('copies the code that works for a token that holds bare channels', async () => {
+      await open({ permissions: ['clipboard-read', 'clipboard-write'] });
+      await page.addStyleTag({
+        content: `:root { --surface: 0 0% 97%; --panel: 0 0% 97% } .dark { --surface: 0 0% 7%; --panel: 0 0% 7% }
+          .use { background: hsl(var(--surface)); fill: hsl(var(--panel) / 0.5) } .v3 { background: hsl(0 0% 97%) }`,
+      });
+      await page.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin', '<span class="v3">v3</span>');
+        (window as never as XrayWindow).__xray.refresh();
+      });
+      await page.click('.v3');
+      const read = () => page.evaluate(() => navigator.clipboard.readText());
+      await page.getByRole('button', { name: 'Copy hsl(var(--surface))' }).click();
+      await page.waitForFunction(() => document.querySelector('[data-xray=overlay]')!.shadowRoot!.querySelector('.live')!.textContent!.startsWith('Copied'));
+      expect(await read()).toBe('hsl(var(--surface))');
+      await page.locator('.more').click();
+      await page.getByRole('button', { name: 'Copy hsl(var(--panel))' }).click();
+      await vi.waitFor(async () => expect(await read()).toBe('hsl(var(--panel))'));
     });
 
     it('reaches every candidate, and each one copies', async () => {

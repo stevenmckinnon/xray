@@ -7,6 +7,7 @@
  * recording, node reads it back, and both need the same notion of identity.
  */
 
+import { roundColors } from './round-colors.js';
 import { atLeast, severityRank, type FindingKind, type Severity } from './types.js';
 
 /** Bumped when the on-disk shape changes in a way a diff cannot bridge. */
@@ -87,6 +88,9 @@ export interface Recording {
  * property, kind, token and value is specific enough to be meaningful and stable
  * enough to survive editing — the line still travels in the finding, as the place
  * to look rather than as part of its name.
+ *
+ * `computed` is the browser's text to the last digit. Rounding is for showing it, and
+ * doing it here would make every such finding in an existing baseline look new.
  */
 export function findingIdentity(finding: RecordedFinding): string {
   return [
@@ -259,8 +263,11 @@ const SEVERITY_STYLE: Record<Severity, Style> = {
  * style is applied here, where they are shown, and holds for old baselines too.
  */
 export function displayMessage(finding: RecordedFinding): string {
-  return finding.message.replace(/\s*\u2014\s*/g, ': ');
+  return roundColors(finding.message.replace(/\s*\u2014\s*/g, ': '));
 }
+
+/** A finding's value, ready to print. Its own text stays as it was: see `findingIdentity`. */
+export const displayValue = (finding: RecordedFinding): string => roundColors(finding.computed);
 
 export function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -343,7 +350,7 @@ function row(finding: RecordedFinding, paint: Paint): string[] {
   const at = (finding.line === null ? '' : String(finding.line)).padStart(5);
   const label = paint(SEVERITY_STYLE[finding.severity], KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH));
   const count = finding.elements > 1 ? ` ×${finding.elements}` : '';
-  const head = `${at}  ${label}  ${finding.prop}: ${finding.computed}${count}`;
+  const head = `${at}  ${label}  ${finding.prop}: ${displayValue(finding)}${count}`;
 
   const detail: string[] = [];
   if (finding.token && EQUALS_ITS_TOKEN.has(finding.kind)) {
@@ -462,7 +469,7 @@ export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {
     for (const finding of diff.added) {
       const label = KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH);
       out.push(`  + ${paint(SEVERITY_STYLE[finding.severity], label)} ${location(finding)}`);
-      out.push(`      ${finding.prop}: ${finding.computed} - ${displayMessage(finding)}`);
+      out.push(`      ${finding.prop}: ${displayValue(finding)} - ${displayMessage(finding)}`);
     }
   }
 
@@ -478,7 +485,7 @@ export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {
     if (out.length) out.push('');
     out.push(paint('green', `Fixed (${diff.removed.length}):`));
     for (const finding of diff.removed) {
-      out.push(`  - ${location(finding)}  ${finding.prop}: ${finding.computed}`);
+      out.push(`  - ${location(finding)}  ${finding.prop}: ${displayValue(finding)}`);
     }
   }
 

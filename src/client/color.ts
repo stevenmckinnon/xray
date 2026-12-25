@@ -163,6 +163,8 @@ function parse(input: string): Lab | null {
   const fn = s.match(/^([a-z-]+)\((.*)\)$/s);
   if (!fn) return null;
   const name = fn[1]!;
+  // Whatever it comes to, it is not to be read off the text.
+  if (fn[2]!.includes('var(')) return null;
   // A hue in anything but degrees. The browser's own answer is always in degrees.
   if (/\d(?:g?rad|turn)\b/.test(fn[2]!)) return null;
   const args = splitArgs(fn[2]!);
@@ -247,6 +249,7 @@ function fromSrgb(r: number, g: number, b: number, alpha: number): Lab {
 }
 
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (!Number.isFinite(h)) return [NaN, NaN, NaN]; // `hsl(from …)`, which `parseColor` turns down.
   const hue = ((h % 360) + 360) % 360;
   const c = (1 - Math.abs(2 * l - 1)) * s;
   const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));

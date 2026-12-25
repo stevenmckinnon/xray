@@ -63,6 +63,11 @@ export interface XrayFinding {
     wrongIn: string[];
   } | null;
   message: string;
+  /**
+   * How to write the tokens named here that hold the bare channels of a colour, such as
+   * `hsl(var(--primary))`. A token that is not in it is written `var(--name)`.
+   */
+  usage?: { token: string; code: string }[];
 }
 
 export interface XrayElementReport {

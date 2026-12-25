@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isPlausible, rankScored, rankTokens } from "../src/client/affinity";
+import { explainColor, isPlausible, pairedSurfaces, rankScored, rankTokens } from "../src/client/affinity";
+import { parseColor } from "../src/client/color";
 
 /** The real collision set at Salt's medium density: everything below is 8px. */
 const EIGHT_PX = [
@@ -304,5 +305,64 @@ describe('what goes on a surface, and the surface', () => {
     const names = ['--on-surface', '--surface', '--surface-foreground'];
     expect(rankTokens('background-color', names)[0]).toBe('--surface');
     expect(rankTokens('color', names)[0]).not.toBe('--surface');
+  });
+});
+
+describe('what a name says about a colour property', () => {
+  const PLAIN = parseColor('#2255ee')!;
+  const basis = (prop: string, name: string, value = PLAIN, paired: string[] = []) =>
+    explainColor(prop, [name], value, new Set(paired)).basis;
+
+  /** For a background, for text, for a border. */
+  it.each<[string, string, string, string]>([
+    ['--card', 'named', 'none', 'none'],
+    ['--surface-1', 'named', 'none', 'none'],
+    ['--foreground', 'none', 'named', 'none'],
+    ['--primary-foreground', 'none', 'named', 'none'],
+    ['--md-sys-color-on-primary', 'none', 'named', 'none'],
+    ['--accent-contrast', 'none', 'neutral', 'none'],
+    ['--bs-emphasis-color', 'none', 'neutral', 'none'],
+    ['--border', 'none', 'none', 'named'],
+    ['--ring', 'none', 'none', 'neutral'],
+    ['--card-border', 'none', 'none', 'named'],
+    ['--shadow-color', 'none', 'none', 'none'],
+    ['--input', 'neutral', 'none', 'neutral'],
+    ['--chart-1', 'neutral', 'none', 'none'],
+    ['--mantine-color-body', 'neutral', 'none', 'none'],
+    ['--primary', 'neutral', 'neutral', 'neutral'],
+    ['--sidebar-primary', 'neutral', 'neutral', 'neutral'],
+    ['--muted', 'neutral', 'neutral', 'neutral'],
+    ['--color-accent', 'neutral', 'neutral', 'neutral'],
+    ['--accent-9', 'neutral', 'neutral', 'neutral'],
+    ['--blue-600', 'neutral', 'neutral', 'neutral'],
+    ['--md-sys-color-primary', 'neutral', 'neutral', 'neutral'],
+    // Not a role word, only its letters.
+    ['--cardinal', 'neutral', 'neutral', 'neutral'],
+  ])('%s: background %s, text %s, border %s', (name, background, text, border) => {
+    expect([basis('background-color', name), basis('color', name), basis('border-top-color', name)]).toEqual([background, text, border]);
+  });
+
+  it('asks more of the colours every page has', () => {
+    const [white, near, dark] = ['#fff', '#f5f5f5', '#171717'].map((value) => parseColor(value)!);
+    const paired = ['--primary'];
+    expect(basis('background-color', '--primary', white)).toBe('common');
+    expect(basis('background-color', '--primary', white, paired)).toBe('neutral');
+    expect(basis('background-color', '--primary', near)).toBe('neutral');
+    expect(basis('border-top-color', '--primary', dark)).toBe('common');
+    expect(basis('border-top-color', '--primary', dark, paired)).toBe('neutral');
+    expect(basis('border-top-color', '--primary', white, paired)).toBe('common');
+    for (const value of [white, near, dark]) expect(basis('color', '--primary', value, paired)).toBe('common');
+    expect(basis('color', '--foreground', dark)).toBe('named');
+  });
+
+  it('blames every neutral name, none that says otherwise, and one alone if it fits', () => {
+    const names = ['--ring', '--primary', '--brand', '--foreground'];
+    expect(explainColor('background-color', names, PLAIN, new Set())).toMatchObject({ basis: 'neutral', meant: ['--brand', '--primary'] });
+    expect(explainColor('background-color', [...names, '--card'], PLAIN, new Set())).toMatchObject({ basis: 'named', meant: ['--card'] });
+  });
+
+  it('knows a surface by what is made to go on it', () => {
+    const names = ['--primary-foreground', '--color-base-100', '--color-primary-content', '--md-sys-color-on-tertiary', '--on-brand', '--body-bg'];
+    expect([...pairedSurfaces(names)]).toEqual(['--primary', '--color-primary', '--md-sys-color-tertiary', '--brand']);
   });
 });

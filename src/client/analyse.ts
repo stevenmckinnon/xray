@@ -8,11 +8,12 @@
  * are looking at the one variant where it happens to be correct.
  */
 
-import { isPlausible, rankScored, type Ranked } from './affinity.js';
+import { explainColor, isPlausible, isWorthNearMiss, pairedSurfaces, rankScored, type Explanation, type Ranked } from './affinity.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
 import { flowOf, inlineStyle, matchedRules, mayFollowAxis, mayFollowScheme, native, ownTokens, sheetOf, specifiedValue, usuallyPhysical, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
 import { activeVariant, isSchemeAxis, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type RenderWant, type TokenIndex, type TokenResolver } from './tokens.js';
 
+import { roundColors } from '../shared/round-colors.js';
 import type { FindingKind, Severity } from '../shared/types.js';
 
 export type { FindingKind, Severity };
@@ -40,6 +41,8 @@ export interface Finding {
   nearest: { name: string; value: string; delta: number; unit: 'px' | 'ΔE' } | null;
   variants: VariantBreakdown | null;
   message: string;
+  /** Tokens named here that `var()` alone will not use, and the code that will. */
+  usage?: { token: string; code: string }[];
 }
 
 export interface ElementReport {
@@ -386,7 +389,7 @@ export function analyseElement(
     const finding = isColor
       ? analyseColor(prop, computedValue, spec, text, scope, options)
       : analyseLength(prop, computedValue, spec, text, scope, options);
-    if (finding) findings.push(finding);
+    if (finding) findings.push({ ...finding, message: roundColors(finding.message), ...usageOf(finding, index) });
   }
 
   if (wants.length) throw new RenderNeeded(resolver, wants);
@@ -420,6 +423,15 @@ export function analyseElement(
     counts,
     warnings,
   };
+}
+
+/** How to write the tokens a finding names that hold bare channels, as `hsl(var(--primary))`. */
+function usageOf({ tokens, nearest }: Finding, index: TokenIndex): Pick<Finding, 'usage'> {
+  const usage = [...tokens, ...(nearest ? [nearest.name] : [])].flatMap((token) => {
+    const code = index.tokens.get(token)?.usage;
+    return code ? [{ token, code }] : [];
+  });
+  return usage.length ? { usage } : {};
 }
 
 /** Properties whose computed length can differ from the winning declaration's own. */
@@ -726,10 +738,23 @@ function literals(collected: Collected) {
 function likelyTokens(collected: Collected, index: TokenIndex): Set<string> {
   const out = new Set<string>();
   for (const { prop, px, lab } of literals(collected)) {
-    const ranked = px !== null ? lengthMatches(prop, px, index) : colorMatches(prop, lab!, index).ranked;
+    if (px === null) {
+      for (const name of colorMatches(prop, lab!, index).meant) out.add(name);
+      continue;
+    }
+    const ranked = lengthMatches(prop, px, index);
     if (isPlausible(ranked)) out.add(ranked[0]!.name);
   }
   return out;
+}
+
+/** The tokens of a context that have another made to go on them. */
+const pairsIn = new WeakMap<TokenIndex, Set<string>>();
+
+function pairs(index: TokenIndex): Set<string> {
+  let known = pairsIn.get(index);
+  if (!known) pairsIn.set(index, (known = pairedSurfaces(index.tokens.keys())));
+  return known;
 }
 
 /**
@@ -743,7 +768,7 @@ function colorMatches(
   lab: Lab,
   index: TokenIndex,
   own: ReadonlySet<string> = NONE,
-): { ranked: Ranked[]; nearest: { name: string; value: string; delta: number; meant: boolean } | null } {
+): Explanation & { nearest: { name: string; value: string; delta: number; meant: boolean } | null } {
   let closest = Infinity;
   let tied: string[] = [];
   const matches: string[] = [];
@@ -756,16 +781,25 @@ function colorMatches(
       tied = [candidate.name];
     } else if (delta === closest) tied.push(candidate.name);
   }
-  if (matches.length || !tied.length) return { ranked: rankScored(prop, matches), nearest: null };
+  if (matches.length || !tied.length) return { ...explainColor(prop, matches, lab, pairs(index)), nearest: null };
   const near = rankScored(prop, tied);
   const { name } = near[0]!;
-  return { ranked: [], nearest: { name, value: index.tokens.get(name)?.value ?? '', delta: closest, meant: isPlausible(near) } };
+  return {
+    ranked: [],
+    basis: 'none',
+    meant: [],
+    nearest: { name, value: index.tokens.get(name)?.value ?? '', delta: closest, meant: isWorthNearMiss(prop, near) },
+  };
 }
 
 /**
  * Does the token this finding names move along any axis, here?
  *
- * Two things about this are deliberate, and both were wrong before.
+ * Several `tokens` are given only when there is no saying which was meant, and then a variant
+ * counts as wrong where it would be whichever it was: every one of them has changed there.
+ * What is shown is still the first of them, whose value is wrong in each of those too.
+ *
+ * Three things about this are deliberate, and both were wrong before.
  *
  * **Only the named token.** This used to try every exact match and report the first
  * that moved, which let the name and the evidence come from different tokens: `padding:
@@ -792,14 +826,16 @@ function variantBreakdown(
   tokens: string[],
   literal: string,
 ): { variants: VariantBreakdown | null; handled: string } {
-  const named = tokens[0];
   const handled: string[] = [];
-  for (const token of named ? [named] : []) {
+  if (tokens.length) {
     for (const axis of resolver.axes) {
-      const probe = () => resolver.acrossAxis(el, token, axis, () => likelyTokens(collected, index));
-      if (deferProbes && !resolver.hasProbed(el, token, axis)) throw new ProbeNeeded(probe);
-      const resolved = probe();
-      if (new Set(resolved.values()).size < 2) continue;
+      const all = tokens.map((token) => {
+        const probe = () => resolver.acrossAxis(el, token, axis, () => [...likelyTokens(collected, index), ...tokens]);
+        if (deferProbes && !resolver.hasProbed(el, token, axis)) throw new ProbeNeeded(probe);
+        return probe();
+      });
+      if (all.some((resolved) => new Set(resolved.values()).size < 2)) continue;
+      const resolved = all[0]!;
 
       // Another rule may be looking after the other variants. Only then is it worth finding
       // out what the element comes to there, which costs a restyle of the page for each.
@@ -817,18 +853,19 @@ function variantBreakdown(
 
       const active = activeVariant(el, axis);
       const here = rendered?.get(active?.raw ?? '')?.get(prop) ?? null;
-      /** Whether the page leaves the value as it is in `raw`, where the token comes to `value`. */
-      const isLeft = (label: string, raw: string, value: string): boolean => {
+      /** Whether the page leaves the value as it is in `raw`, where the tokens come to `values`. */
+      const isLeft = (label: string, raw: string, values: string[]): boolean => {
         if (!rendered || raw === active?.raw) return true;
         const there = rendered.get(raw)?.get(prop) ?? null;
         if (there === null || here === null) return false; // No telling, so no claim.
-        if (sameValue(there, value)) return false;
+        if (values.some((value) => sameValue(there, value))) return false;
         if (sameValue(there, here)) return true;
         handled.push(` In ${label} the page's own rules make it ${there}, not the token.`);
         return false;
       };
       const values = axis.variants.map((variant) => {
         const value = resolved.get(variant.raw) ?? '';
+        const each = all.map((values) => values.get(variant.raw) ?? '');
         return {
           label: variant.label,
           raw: variant.raw,
@@ -836,7 +873,7 @@ function variantBreakdown(
           // A token the theme never declares for this variant is not evidence of
           // breakage — say "not set" rather than counting it as a wrong value.
           unset: value === '',
-          wrong: value !== '' && !sameValue(literal, value) && isLeft(variant.label, variant.raw, value),
+          wrong: each.every((v) => v !== '' && !sameValue(literal, v)) && isLeft(variant.label, variant.raw, each),
           active: variant.raw === active?.raw,
         };
       });
@@ -846,6 +883,25 @@ function variantBreakdown(
     }
   }
   return { variants: null, handled: handled.join('') };
+}
+
+/**
+ * Which of `tokens` come to something else in another variant, and on which axis.
+ *
+ * Asked once `variantBreakdown` has found nothing sure to say, so that all it costs is
+ * reading what that worked out.
+ */
+function moving({ el, resolver, collected, index, deferProbes }: Scope, tokens: string[], literal: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const axis of resolver.axes) {
+    for (const token of tokens) {
+      if (out.has(token)) continue;
+      const probe = () => resolver.acrossAxis(el, token, axis, () => [...likelyTokens(collected, index), ...tokens]);
+      if (deferProbes && !resolver.hasProbed(el, token, axis)) throw new ProbeNeeded(probe);
+      if ([...probe().values()].some((value) => value !== '' && !sameValue(literal, value))) out.set(token, axis.name);
+    }
+  }
+  return out;
 }
 
 /** Whether a computed value is the one a token resolves to, however each is written. */
@@ -901,7 +957,7 @@ function analyseLength(
 
   if (exact.length) {
     const value = fmtPx(px);
-    const { variants, handled } = variantBreakdown(scope, exact, value);
+    const { variants, handled } = variantBreakdown(scope, exact.slice(0, 1), value);
     if (variants) {
       const correctIn = variants.active ?? 'the current variant';
       return {
@@ -981,6 +1037,17 @@ function analyseLength(
   };
 }
 
+/** Why a colour that equals a token is reported as no worse than that. */
+function unsure(text: string, name: string, basis: Explanation['basis'], moves: Map<string, string>, meant: string[]): string {
+  const [first] = moves;
+  const still = meant.find((token) => !moves.has(token));
+  if (first && still) {
+    return `${text} is exactly ${first[0]}, which changes with ${first[1]}, and also ${still}, which does not. Neither is named for this property, so there is no telling which was meant.`;
+  }
+  const why = basis === 'common' ? ', and a colour this close to white or black is often the same by chance' : '';
+  return `${text} is exactly ${name}, though no token here is named for this property${why}.`;
+}
+
 function analyseColor(
   prop: string,
   computedValue: string,
@@ -997,25 +1064,27 @@ function analyseColor(
   const lab = parseColor(text) ?? parseColor(computedValue);
   if (!lab || lab.alpha === 0) return null;
 
-  const { ranked: candidates, nearest } = colorMatches(prop, lab, index, scope.own);
-  const exact = isPlausible(candidates) ? candidates.map((c) => c.name) : [];
+  const { ranked: candidates, basis, meant, nearest } = colorMatches(prop, lab, index, scope.own);
+  // The ones to blame first, so that the first is the one the message is about.
+  const exact = [...new Set([...meant, ...candidates.map((c) => c.name)])];
+  const breakdown = meant.length ? variantBreakdown(scope, meant, computedValue) : null;
 
-  if (candidates.length && !exact.length) {
+  if (candidates.length && basis !== 'named' && !breakdown?.variants) {
     return {
       prop,
       computed: computedValue,
       specified: spec,
       kind: 'literal',
       severity: 'low',
-      tokens: candidates.slice(0, 3).map((c) => c.name),
+      tokens: exact.slice(0, 3),
       nearest: null,
       variants: null,
-      message: `${text} is exactly ${candidates[0]!.name}, though no token here is named for this property.`,
+      message: unsure(text, exact[0]!, basis, meant.length > 1 ? moving(scope, meant, computedValue) : new Map(), meant) + (breakdown?.handled ?? ''),
     };
   }
 
-  if (exact.length) {
-    const { variants, handled } = variantBreakdown(scope, exact, computedValue);
+  if (breakdown) {
+    const { variants, handled } = breakdown;
     if (variants) {
       const correctIn = variants.active ?? 'the current variant';
       return {

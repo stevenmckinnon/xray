@@ -6,7 +6,7 @@
  * https://docs.github.com/actions/reference/workflow-commands-for-github-actions
  */
 
-import { displayMessage, KIND_LABEL, type RecordedFinding } from '../shared/recording.js';
+import { displayMessage, displayValue, KIND_LABEL, type RecordedFinding } from '../shared/recording.js';
 
 export type AnnotationLevel = 'error' | 'warning' | 'notice';
 
@@ -44,6 +44,6 @@ export function annotation(
     : finding.exact
       ? ''
       : ` (on ${finding.example}, a child of this element)`;
-  const message = `${finding.prop}: ${finding.computed} - ${displayMessage(finding)}${where}`;
+  const message = `${finding.prop}: ${displayValue(finding)} - ${displayMessage(finding)}${where}`;
   return `::${level} ${properties.join(',')}::${escapeData(message)}`;
 }

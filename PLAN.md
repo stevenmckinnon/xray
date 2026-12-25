@@ -350,6 +350,7 @@ size, sweep speed, the Salt sample) are re-measured.
 - Where an app also emits a fixed palette token of the same value (Tailwind 4's `--color-neutral-100` beside `--muted`), a hardcoded value is drift naming both.
 - Deliberate colours cannot be told from forgotten ones, so they need `data-xray-ignore`. A component hardcoded to dark values in a light-first app is drift, not locked, unless it leaves text unreadable.
 - `.ocean.app`, with no theme word and the theme written first, picks the wrong class. `axes` fixes it.
+- On a page that sets the same tokens by `prefers-color-scheme: dark` and by `.dark`, only the class is an axis. With the system in dark and no class set, a card hardcoded to the light values is not locked. `xray record` always runs with a light system and has no option for it.
 - Lengths are not judged from the other variant, and off-scale depends on the variant the page is in.
 - A setting a package leaves unset is only recognised under Vite in development or from a CDN link. In a bundled stylesheet it is high.
 - The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.

@@ -37,8 +37,8 @@ variant where it happens to be correct.
 
 ### Colours are judged against your base theme
 
-Your base theme is the values your tokens have with no theme class or attribute, usually those
-in `:root`. A colour is locked when it equals a token there and that token changes in another
+Your base theme is the values your tokens have with no theme class, attribute or media query,
+usually those in `:root`. A colour is locked when it equals a token there and that token changes in another
 theme. It gets the same verdict whichever theme you are looking at. A white card left on a dark
 page is locked too: "rgb(255, 255, 255) is --background at base. This is dark, where
 --background is rgb(10, 10, 10): the hardcoded value is wrong here."

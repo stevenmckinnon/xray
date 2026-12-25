@@ -88,6 +88,11 @@ conditions back. That happens in one synchronous step, so the other scheme is ne
 painted. `light-dark()` follows the `color-scheme` property, so xray narrows that the same
 way.
 
+On the `scheme` axis the [base theme](/docs/what-it-reports#colours-are-judged-against-your-base-theme)
+is the scheme your tokens describe outside any condition. A page that overrides them for dark
+has light as its base. `light-dark()` counts as light, unless your CSS sets `color-scheme` to
+dark by default and to light under a media query.
+
 If a class or attribute already themes the same tokens, as in a page with a `.dark` switch
 that defaults to the system setting, that class is the axis and there is no `scheme` axis
 for those tokens.

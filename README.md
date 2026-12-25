@@ -101,7 +101,7 @@ A linter that reads source can tell you `28px` is not a `var()`. It cannot tell 
 
 Only values someone wrote are reported. Browser defaults are not. Matching sides collapse, so four equal corners are one `border-radius` row.
 
-Hardcoded colours are judged against your base theme: the values your tokens have with no theme class or attribute, usually those in `:root`. They get the same verdict whichever theme you are looking at.
+Hardcoded colours are judged against your base theme: the values your tokens have with no theme class, attribute or media query, usually those in `:root`. They get the same verdict whichever theme you are looking at.
 
 [More on the verdicts](https://xray-styles.vercel.app/docs/what-it-reports)
 

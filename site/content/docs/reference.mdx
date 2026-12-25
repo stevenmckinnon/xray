@@ -223,7 +223,7 @@ reported against the line where you used the component.
 - `.light` and `.dark` used as a component's modifiers, with token names that do not mention the component, can still look like a theme.
 - xray cannot tell a white card somebody forgot from a QR code that has to stay white. Both equal your background token, so both are locked. The same goes for a dark tooltip that happens to equal your primary colour. Mark the deliberate ones with [`data-xray-ignore`](#ignore).
 - A component hardcoded to dark values, in an app whose [base theme](/docs/what-it-reports#colours-are-judged-against-your-base-theme) is light, is drift and not locked, unless it leaves text that cannot be read.
-{/* SLOT: the scheme axis and the base theme. One bullet goes here once that work lands. */}
+- Where there is no base theme, as with two named themes that are each set by their own class or attribute, a colour that is constant on purpose can still be reported as locked. The same goes for a page that writes light and dark each under its own media query, with nothing outside them.
 - A length is not judged from the other variants. One that is a token only at another density is untokenised, and the message says where it matches.
 - Off-scale compares with the tokens of the variant the page is in, so its count can differ between themes. A colour that is only close to a token outside the base theme is not off-scale.
 - If a fixed token holds the same colour as one that changes, such as Tailwind 4's `--color-neutral-100` beside `--muted`, a hardcoded value is drift and the message names both.
@@ -243,6 +243,7 @@ reported against the line where you used the component.
 
 - Cross-origin stylesheets, theming only inside a shadow root, and tokens that only use system colours are [not modelled](/docs/how-it-works#the-system-colour-scheme-is-an-axis-too).
 - A `.dark` class or similar takes precedence over media rules for the same tokens, so those tokens are only checked along the class.
+- If a page sets its dark values both by a class such as `.dark` and under `prefers-color-scheme: dark`, then with the system in dark and no class set, its base values are the dark ones. A card hardcoded to the light values is not reported as locked there. With the system in light it is. `xray record` always runs with a light system, and has no option to change that.
 - Flipping `scheme` does not reach `matchMedia()`, `<picture media>`, iframes or images. See [flipping axes](/docs/how-it-works#flipping-axes).
 
 **Reports**

@@ -115,6 +115,12 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
   const tag = () => page.locator('.panel .tag').textContent();
   const state = () => page.locator('.toolbar').getAttribute('data-state');
   const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+  /** Pin something by its corner, where it has no child, with the last panel out of the way. */
+  const press = async (selector: string) => {
+    if ((await state()) === 'pinned') await page.keyboard.press('Escape');
+    await page.click(selector, { position: { x: 2, y: 2 } });
+    expect(await state()).toBe('pinned');
+  };
   /** The key inside our shadow root that holds focus, or null when focus is the page's. */
   const focusKey = () =>
     page.evaluate(() => {
@@ -148,16 +154,14 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
         await page.setViewportSize({ width, height });
         await page.waitForTimeout(120);
         for (const selector of ['.a', '.typo', '.deep', '.row', '.tall']) {
-          await page.evaluate((s) => {
-            document.querySelector(s)!.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
-          }, selector);
+          await press(selector);
           const panel = await box('.panel');
           expect(overlaps(panel, await box('.toolbar')), `${selector} at ${width}x${height}`).toBe(false);
           expect(panel.width).toBe(Math.min(420, width - 24));
           expect(panel.y).toBeGreaterThanOrEqual(0);
         }
       }
-    });
+    }, 20_000);
   });
 
   describe('panel', () => {
@@ -170,7 +174,7 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
           await page.locator('.totals').click();
           await page.locator('.entry').first().waitFor();
         } else {
-          await page.evaluate((s) => (document.querySelector(s) as HTMLElement).click(), selector);
+          await press(selector);
         }
         for (const key of ['.more', '.settle']) {
           const toggle = page.locator(`${key}[aria-expanded="false"]`).first();
@@ -313,8 +317,8 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
       expect(pinned[1]).not.toBe(hovering[1]);
       expect(await state()).toBe('pinned');
 
-      await page.evaluate(() => (document.querySelector('.b') as HTMLElement).click());
-      expect(await tag()).toBe('button.b');
+      await page.click('.deep'); // clear of the panel
+      expect(await tag()).toBe('div.deep');
       expect(await state()).toBe('pinned');
 
       await page.locator('.close').click();
@@ -550,10 +554,10 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
 
     it('leaves a pin where it was', async () => {
       await portal();
-      await page.click('.a');
+      await page.click('.deep'); // the panel for .a would be over the button
       await page.click('.next');
       expect(await pressed()).toBe(1);
-      expect(await tag()).toBe('button.a');
+      expect(await tag()).toBe('div.deep');
       expect(await state()).toBe('pinned');
     });
 

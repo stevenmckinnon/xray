@@ -94,9 +94,10 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
     await page?.context().close();
   });
 
-  const open = async (options: BrowserContextOptions = {}, { start = true, html = FIXTURE } = {}) => {
+  const open = async (options: BrowserContextOptions = {}, { start = true, html = FIXTURE, clock = false } = {}) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...options });
     page = await context.newPage();
+    if (clock) await page.clock.install();
     await page.addInitScript(() => {
       const listeners = new Set<string>();
       const timers = new Set<number>();
@@ -503,20 +504,96 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
       expect(await totals()).toEqual(await recorded());
     });
 
-    it('stops obliging a page that never settles', async () => {
-      await open();
-      await page.evaluate(async () => {
-        for (let i = 0; i < 9; i++) {
-          document.head.append(document.createElement('style'));
-          await new Promise((r) => setTimeout(r, 350));
-        }
-      });
-      await page.waitForTimeout(400);
+    /** How many scans have been started, whether or not they finished. */
+    const started = () => page.evaluate(() => (window as never as Tracked).states.filter((s) => s === 'scanning').length);
+    const outOfDate = async () => {
+      expect(await page.locator('.toolbar').getAttribute('data-scan')).toBe('done');
       expect(await page.locator('.rescan').isVisible()).toBe(true);
-      // The one from starting, then five the page asked for. After that it only goes stale.
-      const real = await page.evaluate(() => (window as never as { __xray: { pageScans: number[] } }).__xray.pageScans.length);
-      expect(real).toBe(5);
-    }, 20_000);
+      expect(await page.locator('.totals').getAttribute('aria-label')).toContain('may be out of date');
+    };
+
+    it('stops obliging a page that inserts a stylesheet every 2.2 seconds, until asked', async () => {
+      await open({}, { clock: true });
+      /** Thirty seconds of it, letting each scan finish. */
+      const insert = async (seconds: number) => {
+        for (let at = 0; at < seconds; at += 2.2) {
+          await page.evaluate(() => document.head.append(document.createElement('style')));
+          await page.clock.runFor(2200);
+          await scanned();
+        }
+      };
+      expect(await started()).toBe(1);
+      await insert(30);
+      // The one from starting, then five the page asked for.
+      expect(await started()).toBe(6);
+      await outOfDate();
+
+      // A quiet spell does not start it off again.
+      await page.clock.runFor(60_000);
+      await insert(10);
+      expect(await started()).toBe(6);
+      await outOfDate();
+
+      await page.locator('.rescan').click();
+      await page.clock.runFor(200);
+      await scanned();
+      expect(await started()).toBe(7);
+      expect(await page.locator('.rescan').isVisible()).toBe(false);
+      // Asking for one means the next change is followed again, and as far as the last time.
+      await insert(2);
+      expect(await started()).toBe(8);
+      expect(await page.locator('.rescan').isVisible()).toBe(false);
+      await insert(28);
+      expect(await started()).toBe(12);
+      await outOfDate();
+    }, 30_000);
+
+    it('holds still while a page switches theme every 200ms, and scans when it stops', async () => {
+      await open();
+      const html = () => page.evaluate(() => document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector('.scan')!.innerHTML);
+      await page.evaluate(() => {
+        const w = window as never as { flicking: number };
+        w.flicking = window.setInterval(() => document.body.classList.toggle('dark'), 200);
+      });
+      await page.waitForTimeout(1200);
+      await outOfDate();
+      const [states, before] = [await started(), await html()];
+      for (let i = 0; i < 20; i++) {
+        await page.waitForTimeout(70);
+        expect(await html()).toBe(before);
+      }
+      expect(await started()).toBe(states);
+      expect(states).toBeLessThanOrEqual(3);
+
+      await page.evaluate(() => clearInterval((window as never as { flicking: number }).flicking));
+      await page.waitForFunction((n) => (window as never as Tracked).states.filter((s) => s === 'scanning').length > n, states);
+      await scanned();
+      expect(await page.locator('.rescan').isVisible()).toBe(false);
+      expect(await totals()).toEqual(await recorded());
+    });
+
+    it('says it has not scanned, and offers to, when the page was never still enough to start', async () => {
+      const busy = `<script>setInterval(() => document.body.classList.toggle('dark'), 15)</script>`;
+      await open({}, { start: false, html: FIXTURE.replace('</body>', `${busy}</body>`) });
+      await begin();
+      await page.locator('.toolbar[data-scan="idle"]').waitFor();
+      const states = await started();
+      await page.waitForTimeout(600);
+      expect(await started()).toBe(states);
+      expect(await page.locator('.totals').innerText()).toBe('Not scanned');
+      expect(await page.locator('.rescan').isVisible()).toBe(true);
+    });
+
+    it('scans by itself after one change, however long after the last', async () => {
+      await open({}, { clock: true });
+      for (let i = 1; i <= 3; i++) {
+        await page.evaluate(() => document.body.classList.toggle('dark'));
+        await page.clock.runFor(60_000);
+        await scanned();
+        expect(await started()).toBe(1 + i);
+        expect(await page.locator('.rescan').isVisible()).toBe(false);
+      }
+    });
 
     it('leaves nothing behind when stopped halfway', async () => {
       await open({}, { start: false });

@@ -505,7 +505,8 @@ describe.skipIf(!chromium)('where the overlay lives', () => {
     const read = async (html: string) => {
       await open(html);
       await page.waitForFunction(() => document.querySelector('[data-xray]')!.shadowRoot!.querySelector('[data-scan="done"]'));
-      await page.evaluate(() => document.getElementById('c')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      const { x, y } = await box('#c');
+      await page.mouse.click(x + 2, y + 2);
       const panel = await painted();
       await page.locator('.totals').click();
       const all = [...panel, ...(await painted())];

@@ -41,6 +41,8 @@ export const CSS = `
      accent alone all but disappears. */
   box-shadow: 0 0 0 1px rgba(11, 14, 20, 0.6);
 }
+/* Under everything else here, and over the page's frames. */
+.shield { position: fixed; z-index: 2147483644; pointer-events: auto; }
 .box.glide { transition: transform 60ms linear; }
 .box[data-pinned='true'] {
   border-width: 2px;
@@ -270,28 +272,46 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 @media not all and (pointer: coarse) {
   .back, .shut, .notice button, .toolbar button { min-height: 24px; }
 }
+/* 44px is the least a finger can be sure of hitting, for what answers and not only for what
+   shows. So nothing here may overlap a neighbour that also answers. */
 @media (pointer: coarse) {
-  button { min-height: 40px; padding: 8px 10px; }
+  button { min-width: 44px; min-height: 44px; padding: 8px 10px; }
+  /* These have a background to be seen by, which stays 36px high inside the 44. Important,
+     because every rule that colours one resets the clip. */
+  .chip, .toolbar button {
+    border-block: 4px solid transparent; border-radius: 5px / 9px; background-clip: padding-box !important;
+    padding-block: 6px;
+  }
   .head { padding-block: 4px; }
   .title { align-items: center; }
   .title .close { margin-right: -10px; }
-  .title button { min-height: 44px; }
-  .moves button { width: 36px; padding-inline: 0; font-size: 16px; }
+  .moves button { width: 44px; padding-inline: 0; font-size: 16px; }
   .facts { margin-top: 0; min-height: 30px; }
-  .src { margin: -4px -10px 0; }
+  .src { margin: 0 -10px; }
   .more { margin-left: -10px; }
+  .token + .more { margin-top: 11px; }
   .settle { margin-left: 0; }
-  .chip { min-height: 36px; padding-block: 6px; }
-  .copy { margin-block: -9px; margin-right: -10px; }
+  .chip { text-align: center; }
+  .copy { margin-block: -11px; margin-right: -10px; }
   .others .copy { margin-block: 0; align-items: center; }
   .token { align-items: center; }
-  .toolbar button { min-height: 36px; }
+  .toolbar { padding-block: 1px; }
+  .toolbar button { text-align: center; }
   /* Two lines of counts, held from the start so that a scan ending moves nothing. */
-  .toolbar[data-rows='two'] .totals { min-height: 40px; }
+  .toolbar[data-rows='two'] .totals { min-height: 44px; }
+  .toolbar[data-rows='two'] { row-gap: 1px; padding-top: 3px; }
+  .toolbar[data-rows='two'] .scan { padding-bottom: 1px; }
   .back { margin-left: -10px; margin-bottom: 0; }
   .list-head { align-items: center; padding-block: 2px; }
-  .shut { min-height: 44px; }
-  .entry { min-height: 44px; padding-inline: 12px; }
+  .notice { padding-block: 0; }
+  .entry { padding-inline: 12px; }
+}
+/* With no room for the arrows beside it, the element's name goes above them. */
+@media (pointer: coarse) and (max-width: 359px) {
+  .title { flex-wrap: wrap; row-gap: 0; }
+  .tag { flex-basis: 100%; }
+  .moves { margin-left: -12px; }
+  .title .close { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .box, .box.glide, .panel, .list, .toolbar, button { transition: none; animation: none; }

@@ -21,8 +21,9 @@ import { createOverlay, type OverlayHost } from './overlay.js';
 import { recordPage, recordPageAsync, type RecordAsyncOptions, type RecordDeps, type RecordOptions } from './record.js';
 import { classify } from './ui/changes.js';
 import { groupFindings } from './ui/findings.js';
-import type { ScanResult } from './ui/list.js';
+import type { Scan, ScanResult } from './ui/list.js';
 import { stepFrom, type Step } from './ui/navigate.js';
+import { Shields } from './ui/shields.js';
 import { tally, type Tally } from './ui/verdicts.js';
 import {
   activeVariant,
@@ -76,33 +77,50 @@ const STEP_KEYS: Record<string, Step> = {
 /** Long enough for a burst of changes to finish, short enough to feel like the same event. */
 const SETTLE_MS = 120;
 /**
- * How many scans the page may cause before xray stops obliging it.
+ * How many scans the page may cause before xray waits to be asked.
  *
- * Switching theme a few times is someone looking around. A page that inserts a stylesheet
- * every second would otherwise be scanned for as long as xray is open.
+ * Each waits for twice as long a quiet spell as the one before, starting from `SETTLE_MS`.
+ * There is no earning them back: a page that inserts a stylesheet every few seconds would
+ * otherwise be scanned for as long as xray is open, however slowly it went about it.
  */
 const PAGE_SCANS = 5;
-const PAGE_SCANS_WITHIN_MS = 10_000;
+/** How far off a scan the page caused can be before the totals admit to being out of date. */
+const PATIENCE_MS = 500;
 /** How much of the progress shown is the sweep. The rest is tying findings to elements. */
 const SWEEP_SHARE = 80;
 
 /** Who asked for a scan. The page's own requests are rationed. */
 type Cause = 'person' | 'page';
 
-/** Everything a press is made of besides the click. See `onPress`. */
-const PRESS_EVENTS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'] as const;
+/**
+ * Everything a press is made of besides the click. See `onPress`.
+ *
+ * These, the click and the keys are heard on the window, on the way down. The document is
+ * where libraries listen, and `stopPropagation()` does not reach a listener on the same node:
+ * a menu that watches for an outside press or for Esc would hear every one of xray's.
+ */
+const PRESS_EVENTS = [
+  'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'dblclick', 'auxclick', 'contextmenu',
+] as const;
 
 class Xray {
   /** One rule model per style root; shadow roots scope their own selectors. */
   private roots = new Map<StyleRoot, Collected>();
   private resolver: TokenResolver | null = null;
   private overlay: OverlayHost | null = null;
+  private shields: Shields | null = null;
   private observer: MutationObserver | null = null;
   private current: Element | null = null;
   private pinned = false;
   /** What the mouse is over, tracked while pinned too, so unpinning can resume there. */
   private under: Element | null = null;
   private touching = false;
+  /** What the pointer went down on, while it may still turn into a press. */
+  private pressed: EventTarget | null = null;
+  /** That press has been answered without waiting for its click. */
+  private answered = false;
+  /** Keys whose press xray used, and so whose release is not the page's either. */
+  private held = new Set<string>();
   /** Whether Tab has already been used to come in from the page since xray started, or since the last pin. */
   private entered = false;
   /** Weak, so a report never keeps an element the page has thrown away. */
@@ -115,8 +133,12 @@ class Xray {
   private sweeps = new Set<AbortController>();
   private scanTimer = 0;
   private scanCause: Cause = 'page';
-  /** When the page last caused a scan. */
-  private pageScans: number[] = [];
+  /** Scans the page has caused since anybody last asked for one. */
+  private pageScans = 0;
+  /** When the page first asked for the scan now waiting. */
+  private waitingSince = 0;
+  /** What the toolbar says about the scan. */
+  private said: Scan | null = null;
   private result: ScanResult | null = null;
   /** The page has changed since the running or last scan started. */
   private stale = false;
@@ -202,11 +224,13 @@ class Xray {
       onExit: () => this.stop(),
     });
 
+    this.shields = new Shields(this.overlay.root.querySelector('.layer')!, isOffLimits);
     document.addEventListener('mousemove', this.onMove, true);
-    document.addEventListener('click', this.onClick, true);
-    document.addEventListener('keydown', this.onKey, true);
+    window.addEventListener('click', this.onClick, true);
+    window.addEventListener('keydown', this.onKey, true);
+    window.addEventListener('keyup', this.onKeyUp, true);
     for (const type of PRESS_EVENTS) {
-      document.addEventListener(type, this.onPress, { capture: true, passive: type.startsWith('touch') });
+      window.addEventListener(type, this.onPress, { capture: true, passive: type.startsWith('touch') });
     }
     window.addEventListener('scroll', this.onReposition, true);
     // A resize can change which media queries match, and collection baked the
@@ -234,13 +258,17 @@ class Xray {
     for (const root of new Set<Node>([document, ...this.roots.keys()])) {
       this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter });
     }
+    this.shields?.sync([document, ...this.roots.keys()]);
   }
 
   private onMutations(records: MutationRecord[], cause: Cause = 'page'): void {
     if (!records.length) return;
     const change = classify(records, this.resolver?.axes ?? []);
     // The page may have moved the element we are pointing at, or removed it.
-    if (change.moved) this.onReposition();
+    if (change.moved) {
+      this.onReposition();
+      this.shields?.sync();
+    }
     if (change.sheets) this.scheduleRefresh(cause);
     if (change.theme) {
       this.abortSweeps();
@@ -248,7 +276,7 @@ class Xray {
     } else if (change.content && !this.stale) {
       this.stale = true;
       // One in flight finds out when it finishes.
-      if (this.result) this.overlay?.setScan({ state: 'done', result: this.result, stale: true });
+      if (this.said?.state === 'done') this.say({ ...this.said, stale: true });
     }
   }
 
@@ -273,16 +301,22 @@ class Xray {
     this.abortSweeps();
     this.result = null;
     this.stale = false;
-    this.pageScans = [];
+    this.pageScans = 0;
+    this.said = null;
     document.removeEventListener('mousemove', this.onMove, true);
-    document.removeEventListener('click', this.onClick, true);
-    document.removeEventListener('keydown', this.onKey, true);
-    for (const type of PRESS_EVENTS) document.removeEventListener(type, this.onPress, true);
+    window.removeEventListener('click', this.onClick, true);
+    window.removeEventListener('keydown', this.onKey, true);
+    window.removeEventListener('keyup', this.onKeyUp, true);
+    this.held.clear();
+    this.pressed = null;
+    for (const type of PRESS_EVENTS) window.removeEventListener(type, this.onPress, true);
     window.removeEventListener('scroll', this.onReposition, true);
     window.removeEventListener('resize', this.onResize);
     COLOUR_SCHEME.removeEventListener('change', this.onResize);
     this.observer?.disconnect();
     this.observer = null;
+    this.shields?.destroy();
+    this.shields = null;
     this.overlay?.destroy();
     this.overlay = null;
     this.resolver?.release();
@@ -412,40 +446,60 @@ class Xray {
     this.sweeps.clear();
   }
 
+  private say(scan: Scan): void {
+    const { said } = this;
+    // A page can be out of date many times over. Saying so again would redraw the list.
+    if (scan.state !== 'scanning' && scan.state === said?.state) {
+      if (scan.state !== 'done' || said.state !== 'done') return;
+      if (scan.result === said.result && scan.stale === said.stale) return;
+    }
+    this.said = scan;
+    this.overlay?.setScan(scan);
+  }
+
   /** Scan once things settle. However many times this is called before then, once. */
   private scheduleScan(cause: Cause, delay = SETTLE_MS): void {
     if (!this.active || !this.overlay) return;
-    if (cause === 'person') this.scanCause = cause;
+    if (cause === 'person') {
+      this.scanCause = cause;
+      this.pageScans = 0;
+      this.say({ state: 'scanning', percent: null });
+    } else {
+      // One that somebody asked for is on its way, and the page does not get to put it off.
+      if (this.scanTimer && this.scanCause === 'person') return;
+      if (this.pageScans >= PAGE_SCANS) return this.goStale();
+      delay = SETTLE_MS * 2 ** this.pageScans;
+      const now = performance.now();
+      if (!this.scanTimer) this.waitingSince = now;
+      if (now + delay - this.waitingSince > PATIENCE_MS) this.goStale();
+    }
     clearTimeout(this.scanTimer);
     this.scanTimer = setTimeout(() => this.startScan(), delay) as unknown as number;
-    this.overlay.setScan({ state: 'scanning', percent: null });
   }
 
   private startScan(): void {
-    const { scanCause } = this;
+    if (this.scanCause === 'page') this.pageScans++;
     this.scanTimer = 0;
     this.scanCause = 'page';
-    if (scanCause === 'page' && !this.pageMayScan()) {
-      this.stale = true;
-      this.overlay?.setScan(this.result ? { state: 'done', result: this.result, stale: true } : { state: 'idle' });
-      return;
-    }
-    // The panel may be describing the element as it was before all this.
-    if (this.current && this.reports.has(this.current) && !this.isFresh(this.current)) this.render(this.current);
+    this.say({ state: 'scanning', percent: null });
+    this.freshen();
     void this.scan();
   }
 
-  private pageMayScan(): boolean {
-    const now = performance.now();
-    this.pageScans = this.pageScans.filter((at) => now - at < PAGE_SCANS_WITHIN_MS);
-    if (this.pageScans.length >= PAGE_SCANS) return false;
-    this.pageScans.push(now);
-    return true;
+  /** The page has moved on, and no scan is about to catch up with it. */
+  private goStale(): void {
+    this.stale = true;
+    this.say(this.result ? { state: 'done', result: this.result, stale: true } : { state: 'idle' });
+    this.freshen();
+  }
+
+  /** The panel may be describing the element as it was before the page changed. */
+  private freshen(): void {
+    if (this.current && this.reports.has(this.current) && !this.isFresh(this.current)) this.render(this.current);
   }
 
   /** Someone asked, so start from nothing: whatever the page did may have moved anything. */
   private rescan(): void {
-    this.pageScans = [];
     this.rebuild('person');
   }
 
@@ -457,7 +511,7 @@ class Xray {
     const { signal } = controller;
     this.sweeps.add(controller);
     const progress = (from: number, share: number) => (done: number, total: number) => {
-      if (!signal.aborted) this.overlay?.setScan({ state: 'scanning', percent: Math.floor(from + (share * done) / Math.max(total, 1)) });
+      if (!signal.aborted) this.say({ state: 'scanning', percent: Math.floor(from + (share * done) / Math.max(total, 1)) });
     };
     try {
       const analysed = new Set<Element>();
@@ -479,13 +533,13 @@ class Xray {
         // Written for someone looking at one element, and no news on a whole page.
         warnings: recording.warnings.filter((w) => !w.startsWith('This element')),
       };
-      this.overlay.setScan({ state: 'done', result: this.result, stale: this.stale });
+      this.say({ state: 'done', result: this.result, stale: this.stale });
       // Shadow roots are found by scanning, and changes inside them count too.
       this.watch();
     } catch (error) {
       if (signal.aborted) return;
       this.result = null;
-      this.overlay?.setScan({ state: 'failed' });
+      this.say({ state: 'failed' });
       console.error('[xray] failed to scan the page', error);
     } finally {
       this.sweeps.delete(controller);
@@ -597,10 +651,17 @@ class Xray {
 
   // ---------------------------------------------------------------- events
 
-  private onMove = (event: MouseEvent): void => {
-    // composedPath sees through shadow boundaries; event.target would be
-    // retargeted to the host and every web component would read as one box.
+  /**
+   * What an event is about. `composedPath` sees through shadow boundaries; `event.target`
+   * would be retargeted to the host and every web component would read as one box.
+   */
+  private targetOf(event: Event): EventTarget | null {
     const target = event.composedPath()[0] ?? event.target;
+    return (target && this.shields?.under(event, target)) ?? target;
+  }
+
+  private onMove = (event: MouseEvent): void => {
+    const target = this.targetOf(event);
     if (!(target instanceof Element)) return;
     this.under = isOffLimits(target) ? null : target;
     if (this.pinned || !this.under) return;
@@ -618,42 +679,68 @@ class Xray {
    * Blocking only the click let the page act on the rest of it: menus that open on
    * pointerdown opened, native selects dropped down, and focus moved. Touch
    * listeners stay passive, so the page still scrolls under a finger.
+   *
+   * Only what a person does is xray's. An app that presses its own button, to download a
+   * file or to ask for one, is not somebody pointing at it, and has to go on working.
    */
   private onPress = (event: Event): void => {
+    if (!event.isTrusted) return;
     if (event.type === 'pointerdown') {
       this.touching = (event as PointerEvent).pointerType === 'touch';
       this.overlay?.setTouch(this.touching);
     }
-    const target = event.composedPath()[0] ?? event.target;
+    const target = this.targetOf(event);
+    if (event.type === 'pointerdown') {
+      this.pressed = (event as PointerEvent).button === 0 ? target : null;
+      this.answered = false;
+    }
     if (target instanceof Element && isOffLimits(target)) return;
-    event.stopPropagation();
+    event.stopImmediatePropagation();
+    // A disabled control is sent no click, so its press is over when the pointer lifts.
+    if (event.type === 'pointerup' && (event as PointerEvent).button === 0 && target === this.pressed) {
+      if (target instanceof Element && isDisabled(target)) {
+        this.answered = true;
+        this.choose(target);
+      }
+    }
+    // A middle click opens a link in a tab. The browser's own menu stays, for Inspect.
+    if (event.type === 'auxclick') event.preventDefault();
     if (event.type !== 'mousedown' || (event as MouseEvent).button !== 0) return;
     event.preventDefault();
     // Preventing the default also keeps focus where it was. Pressing elsewhere
     // would have taken it out of a field, and arrow keys belong to the field
     // for as long as it has focus.
     const focused = deepActiveElement();
-    if (focused instanceof HTMLElement && isEditable(focused)) focused.blur();
+    // A frame that already had it would keep it, and every key with it.
+    if (focused instanceof HTMLElement && (isEditable(focused) || focused.localName === 'iframe')) focused.blur();
   };
 
   private onClick = (event: MouseEvent): void => {
-    const target = event.composedPath()[0] ?? event.target;
+    if (!event.isTrusted) return; // see `onPress`
+    const target = this.targetOf(event);
     if (target instanceof Element && isOffLimits(target)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!(target instanceof Element)) return;
-    if (this.pinned && target === this.current) this.unpin(this.touching ? null : target);
-    else this.pin(target);
+    consume(event);
+    // In a browser that does send one for a disabled control. A click with no detail is the
+    // keyboard's, and no pointer went before it.
+    if (this.answered && event.detail) return;
+    if (target instanceof Element) this.choose(target);
   };
 
+  /** An element was pressed: pin it, or let it go if it was pinned already. */
+  private choose(target: Element): void {
+    if (this.pinned && target === this.current) this.unpin(this.touching ? null : target);
+    else this.pin(target);
+  }
+
   private onKey = (event: KeyboardEvent): void => {
+    if (!event.isTrusted) return; // see `onPress`
     this.overlay?.setTouch(false); // there is a keyboard after all
     if (event.key === 'Escape') {
       if (this.overlay?.back()) {
         // Out of the list, or back to it. The pin and xray itself are further out.
       } else if (this.pinned) this.unpin(this.touching ? null : this.under);
       else this.stop();
-      event.stopPropagation();
+      this.take(event);
       return;
     }
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -661,14 +748,12 @@ class Xray {
     if (isEditable(target)) return;
 
     if (this.overlay?.listKey(event.key)) {
-      event.preventDefault();
-      event.stopPropagation();
+      this.take(event);
       return;
     }
     const step = STEP_KEYS[event.key];
     if (step && this.pinned) {
-      event.preventDefault();
-      event.stopPropagation();
+      this.take(event);
       this.step(step);
       return;
     }
@@ -682,9 +767,18 @@ class Xray {
       if (!this.pinned) this.overlay.focusTotals();
       else if (!this.overlay.focusPanel()) return;
       this.entered = true;
-      event.preventDefault();
-      event.stopPropagation();
+      this.take(event);
     }
+  };
+
+  /** The page hears nothing of a key that did something here: not the press, and not the release. */
+  private take(event: KeyboardEvent): void {
+    consume(event);
+    if (this.active) this.held.add(event.code);
+  }
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    if (this.held.delete(event.code)) consume(event);
   };
 
   /** Scrolling moves the element, it does not change its styles. Do not re-analyse. */
@@ -726,6 +820,25 @@ function isOffLimits(el: Element): boolean {
 function isOurs(el: Element): boolean {
   for (let node: Element | null = el; node; node = parentOf(node)) {
     if (node.hasAttribute('data-xray')) return true;
+  }
+  return false;
+}
+
+/**
+ * Keep an event from the page and from the browser.
+ *
+ * The browser has uses of its own for the keys: Esc closes a dialog or a popover, which would
+ * take away the very thing being inspected.
+ */
+function consume(event: Event): void {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+/** In a disabled control. A disabled fieldset only counts through the controls it holds. */
+function isDisabled(el: Element): boolean {
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    if (node.matches(':disabled:not(fieldset)')) return true;
   }
   return false;
 }
@@ -827,6 +940,7 @@ export function start(input: ClientConfig = {}): Xray {
       // overlay is up it owns input anyway, so the binding still gets you out.
       if (!xray.active && isEditable(event.target)) return;
       if (shouldPreventDefault(chord)) event.preventDefault();
+      event.stopImmediatePropagation();
       xray.toggle();
     },
     true,

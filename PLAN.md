@@ -73,6 +73,8 @@ Status: pending, running, review, done, blocked.
 | T13 | Fixes before release, found by T7 and T12 | `src/cli/**`, engine tie-break, `release.yml`, site code blocks and sample data | T7, T12 | running |
 | T14 | Engine fixes from the review (three workers: variant swap, axis discovery, cascade and values) | `src/client/{tokens,cssom,analyse,color,affinity,scheme,record}.ts`, their tests | review | running |
 | T15 | Overlay and integration fixes from the review (three workers: integrations, overlay host, overlay events) | `src/index.ts`, `src/plugin/**`, `src/next/**`, `src/client/{index,overlay,placement}.ts`, `src/client/ui/**`, their tests | review | running |
+| T16 | CLI, packaging and site fixes from the review (two workers) | `src/cli/**`, `src/shared/recording.ts`, `package.json`, `playground/package.json`, `site/src/**` | review | running |
+| T17 | Final docs and changeset pass after the fix round | `README.md`, `site/content/**`, `.changeset/**` | T14, T15, T16 | pending |
 | T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | running |
 | T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
 | T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
@@ -242,6 +244,25 @@ The overlay review found two blockers that are already in the published version.
    receive blocked clicks; double-click and right-click are blocked; disabled controls
    can be pinned; scripted clicks pass through.
 6. A page that keeps changing stops being rescanned; touch targets are 44px.
+
+### T16 CLI, packaging and site fixes from the review
+
+The packaging review installed the tarball into fresh apps. Criteria:
+
+1. `npm install -D @stevenmckinnon/xray` works in a new Vite app (Vite 8 in the peer
+   range, and the playground runs on it so the claim is tested).
+2. `withXray(nextConfig)` type-checks with a config typed as `NextConfig` (handled by
+   the integrations worker in T15, listed here because the packaging review found it).
+3. An HTTP error page exits 2 and never becomes a baseline; `record` cannot hang; a
+   corrupt baseline gives a plain message.
+4. On a phone with the 0.4.2 client, a visitor to the site can always stop inspecting.
+5. Code samples are not cut off, the copy button does not cover text, axe is clean.
+
+### T17 Final docs and changeset pass
+
+Every limit or behaviour the fix round changed is reflected in the README, the docs
+and the changeset; the changeset's closing line is true; the README's figures (client
+size, sweep speed, the Salt sample) are re-measured.
 
 ### T13 Fixes before release
 

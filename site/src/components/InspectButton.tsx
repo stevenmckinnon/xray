@@ -59,20 +59,20 @@ export function InspectButton() {
     }
   };
 
-  // The overlay takes every click on the page while it is up, this one included. Listening on
-  // the window gets there first, so the button that opened it can also close it. 0.4 has no
-  // Exit control of its own, which on a phone would otherwise leave no way out.
+  // The overlay takes every click on the page while it is up, this one included. A listener that
+  // was on the window before the overlay started still gets there first, so this one is always
+  // on, and the button that opened the overlay can also close it. Where the panel can cover this
+  // button and has no Exit, `ExitControl` is the way out.
   useEffect(() => {
-    if (!inspecting) return;
     const onClick = (event: MouseEvent) => {
-      if (!button.current?.contains(event.target as Node)) return;
+      if (!window.__xray?.active || !button.current?.contains(event.target as Node)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      window.__xray?.stop();
+      window.__xray.stop();
     };
     window.addEventListener('click', onClick, true);
     return () => window.removeEventListener('click', onClick, true);
-  }, [inspecting]);
+  }, []);
 
   return (
     <div className="action">

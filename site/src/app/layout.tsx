@@ -3,6 +3,7 @@ import { IBM_Plex_Mono } from 'next/font/google';
 import localFont from 'next/font/local';
 
 import './globals.css';
+import { ExitControl } from '@/components/ExitControl';
 import { XrayClient } from '@/components/XrayClient';
 import { ORIGIN } from '@/lib/site';
 
@@ -127,6 +128,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </a>
         {children}
         <XrayClient />
+        <ExitControl />
       </body>
     </html>
   );

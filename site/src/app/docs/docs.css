@@ -113,6 +113,17 @@
   min-height: 1lh;
 }
 
+/* The longest sample in the docs is 34 lines and fits. Past the limit the last line is cut
+   through the middle, which says there is more where scrollbars are hidden. */
+#nd-docs-layout .code-scroll {
+  --code-lines: 36.5;
+  --code-padding: calc(var(--spacing) * 3.5);
+
+  max-height: calc(var(--code-padding) + var(--code-lines) * 1lh);
+  padding-block: var(--code-padding);
+  font-size: var(--text-size-label);
+}
+
 /* The nav wordmark, matching the landing page's.
 
    Not scoped to the sidebar: the notebook layout puts the nav title in
@@ -134,7 +145,7 @@
 }
 
 /* These two are flush with a clipped or full-width edge, so the ring goes inside them. */
-#nd-docs-layout [role='region']:focus-visible,
+#nd-docs-layout .code-scroll:focus-visible,
 #nd-docs-layout [data-toc-popover-trigger]:focus-visible {
   outline-offset: -2px;
 }

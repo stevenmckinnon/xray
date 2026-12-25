@@ -42,6 +42,8 @@ XRAY_CLIENT=../dist/client.js pnpm build
 | `src/lib/site.ts` | The canonical origin and the share tags every page uses |
 | `src/lib/appearance.ts` | The theme and density switches, which store their state on `<html>` |
 | `src/lib/xray-client.ts` | Loading the client, and knowing when its overlay is on the page |
+| `src/components/ExitControl.tsx` | "Stop inspecting" on a phone, only for a client with no Exit of its own (0.4) |
+| `src/components/CodeBlock.tsx` | The docs' code block: Fumadocs' own, without a landmark for every sample |
 
 ## The page is the fixture
 

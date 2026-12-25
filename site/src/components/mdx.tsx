@@ -1,6 +1,7 @@
+import { CodeBlock } from '@/components/CodeBlock';
 import { PanelView, type PanelReport } from '@/components/PanelView';
 import report from '@/data/report.json';
-import { CodeBlock, Pre } from 'fumadocs-ui/components/codeblock';
+import { Pre } from 'fumadocs-ui/components/codeblock';
 import defaultComponents from 'fumadocs-ui/mdx';
 import type { MDXComponents } from 'mdx/types';
 import type { ComponentProps } from 'react';
@@ -23,11 +24,9 @@ function Panel() {
   );
 }
 
-/** The default code block, with a name on the scrollable region it creates. */
 function CodePre({ children, ...props }: ComponentProps<typeof CodeBlock>) {
-  const label = typeof props.title === 'string' ? props.title : 'Code example';
   return (
-    <CodeBlock {...props} viewportProps={{ 'aria-label': label }}>
+    <CodeBlock {...props}>
       <Pre>{children}</Pre>
     </CodeBlock>
   );

@@ -43,19 +43,19 @@ export function Experiment() {
     return () => observer.disconnect();
   }, []);
 
-  // On the window, because the overlay stops clicks at the document.
   useEffect(() => {
-    if (!inspecting) {
-      setStep(null);
-      return;
-    }
-    setStep('find');
+    setStep(inspecting ? 'find' : null);
+  }, [inspecting]);
+
+  // On the window and always on, because the overlay lets no click past the listener it adds
+  // there when it starts. This one was there before it.
+  useEffect(() => {
     const onClick = (event: MouseEvent) => {
       if (forked.current?.contains(event.target as Node)) setStep((now) => (now === 'find' ? 'switch' : now));
     };
     window.addEventListener('click', onClick, true);
     return () => window.removeEventListener('click', onClick, true);
-  }, [inspecting]);
+  }, []);
 
   useEffect(() => {
     setStep((now) => (now === 'switch' ? 'explore' : now));

@@ -551,6 +551,29 @@ html[data-booting] *::after {
   font-size: var(--text-size-subtitle);
 }
 
+/* The way out of an overlay with no Exit of its own. Only where its panel can cover the button
+   that opened it: elsewhere there is that button, and a keyboard. */
+.exit-control {
+  display: none;
+  position: fixed;
+  bottom: var(--spacing-page);
+  right: var(--spacing-page);
+  /* The panel's own, which is the most there is. This comes later in the document. */
+  z-index: 2147483647;
+  min-height: var(--touch-height);
+}
+
+@media (pointer: coarse), (max-width: 639px) {
+  .exit-control {
+    display: inline-flex;
+  }
+
+  /* 0.4's opening hint lands in the same place, and is about keys and hovering. */
+  [data-xray='banner'] {
+    display: none;
+  }
+}
+
 /* Single-choice controls, so each behaves like a radio group. */
 .instruments {
   display: flex;

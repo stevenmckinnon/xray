@@ -23,6 +23,8 @@ export interface XrayApi {
   readonly active: boolean;
   start(): void;
   stop(): void;
+  /** From 0.5. */
+  pin?(el: Element): void;
 }
 
 let loading: Promise<XrayApi> | null = null;
@@ -59,11 +61,16 @@ export function whenIdle(callback: () => void): () => void {
   return () => clearTimeout(id);
 }
 
-/** Both the published 0.4 client and 0.5 mark their host this way, as a child of the body. */
-const overlayIsUp = () => document.querySelector('body > [data-xray="overlay"]') !== null;
+/** Both clients mark their host this way. 0.4 puts it in the body, and 0.5 beside it. */
+const overlay = () => document.querySelector('[data-xray="overlay"]');
+const overlayIsUp = () => overlay() !== null;
+
+/** 0.5 keeps its Exit in a toolbar. An overlay without one has no exit of its own. */
+const overlayHasNoExit = () => overlayIsUp() && !overlay()?.shadowRoot?.querySelector('.toolbar');
 
 function subscribe(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { childList: true });
   observer.observe(document.body, { childList: true });
   return () => observer.disconnect();
 }
@@ -73,15 +80,22 @@ export function useInspecting(): boolean {
   return useSyncExternalStore(subscribe, overlayIsUp, () => false);
 }
 
+/** True while an overlay is up that the visitor could be stuck in. */
+export function useStranded(): boolean {
+  return useSyncExternalStore(subscribe, overlayHasNoExit, () => false);
+}
+
 /**
- * Pin the overlay to an element, the way a person would: point at it, then click.
+ * Pin the overlay to an element.
  *
- * Real events rather than a private method, so it works with any version of the client. 0.4
- * pins whatever the pointer last moved over, and 0.5 pins what was clicked.
+ * 0.5 has a method for it, and ignores events no person made. 0.4 has no method, and pins
+ * whatever the pointer last moved over when it sees a click. The click is sent either way,
+ * because the experiment follows it too.
  */
 export function pin(el: Element): void {
   const { left, top, width, height } = el.getBoundingClientRect();
   const at = { bubbles: true, composed: true, cancelable: true, clientX: left + width / 2, clientY: top + height / 2 };
   el.dispatchEvent(new MouseEvent('mousemove', at));
   el.dispatchEvent(new MouseEvent('click', at));
+  if (typeof window.__xray?.pin === 'function') window.__xray.pin(el);
 }

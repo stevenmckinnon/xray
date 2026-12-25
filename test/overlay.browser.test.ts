@@ -529,10 +529,13 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
       await open(PHONE);
       await page.evaluate(() => (document.body.style.minWidth = '700px'));
       await page.tap('.a');
+      // Nothing in its viewport tag keeps this page from being shown small, to fit it all in.
+      const scale = await page.evaluate(() => visualViewport!.scale);
+      expect(scale).toBeLessThan(1);
       for (const part of ['.panel', '.toolbar']) {
         const { x, width } = await box(part);
-        expect(x, part).toBeCloseTo(12, 0);
-        expect(width, part).toBe(366);
+        expect(x * scale, part).toBeCloseTo(12, 0);
+        expect(width * scale, part).toBeCloseTo(366, 0);
       }
     });
 

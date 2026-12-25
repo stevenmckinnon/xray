@@ -187,24 +187,30 @@ export function wearVariant(owner: HTMLElement, axis: Axis, variant: Variant): v
   const node = bare(owner);
   const known = spellings.get(owner) ?? new Map<string, string | null>();
   spellings.set(owner, known);
-  const attributes = new Set(axis.variants.flatMap((v) => (v.kind === 'class' ? ['class'] : v.kind === 'attr' ? [v.name] : [])));
-  const presence = new Set(axis.variants.filter((v) => v.kind === 'attr' && v.value === null).map((v) => v.name));
-  const meaning = (name: string) => {
-    const value = node.getAttribute(name);
-    if (name === 'class') return `class ${[...node.classList].sort().join(' ')}`;
-    return presence.has(name) ? `${name} ${value !== null}` : `${name}=${value}`;
-  };
-  for (const name of attributes) known.set(meaning(name), node.getAttribute(name));
+  const worn = axis.variants.find((v) => matchesVariant(owner, v)) ?? BASE_VARIANT;
 
-  for (const other of axis.variants) clearVariant(owner, other);
-  applyVariant(owner, variant);
-
-  for (const name of attributes) {
-    const before = known.get(meaning(name));
-    if (before === undefined || before === node.getAttribute(name)) continue;
-    if (before === null) node.removeAttribute(name);
-    else node.setAttribute(name, before);
+  // An attribute goes by the variant it was seen in. `data-theme="light"` is one that no rule
+  // need mention, and is what to go back to all the same.
+  for (const name of new Set(axis.variants.flatMap((v) => (v.kind === 'attr' ? [v.name] : [])))) {
+    const now = node.getAttribute(name);
+    known.set(`${worn.raw} ${name}`, now);
+    const before = known.get(`${variant.raw} ${name}`);
+    const next = before !== undefined ? before : variant.kind === 'attr' && variant.name === name ? (variant.value ?? '') : null;
+    if (next === now) continue;
+    if (next === null) node.removeAttribute(name);
+    else node.setAttribute(name, next);
   }
+
+  const classes = axis.variants.filter((v) => v.kind === 'class');
+  if (!classes.length) return;
+  const meaning = () => `class ${[...node.classList].sort().join(' ')}`;
+  known.set(meaning(), node.getAttribute('class'));
+  for (const other of classes) if (other.name !== variant.name) clearVariant(owner, other);
+  if (variant.kind === 'class') applyVariant(owner, variant);
+  const before = known.get(meaning());
+  if (before === undefined || before === node.getAttribute('class')) return;
+  if (before === null) node.removeAttribute('class');
+  else node.setAttribute('class', before);
 }
 
 export function matchesVariant(el: Element, variant: Variant): boolean {
@@ -2464,11 +2470,16 @@ export class TokenResolver {
     return { containers, anchors };
   }
 
+  private carrierFor(el: Element, axis: Axis): HTMLElement {
+    return this.axisHome(el, axis) ?? document.documentElement;
+  }
+
   /**
    * Where a variant of `axis` would go on a page showing the base one, which nothing
    * carries: on `<body>` for `body.dark`, and on `<html>` for a selector that does not say.
+   * Null when it says, and there is nothing like that around `el`.
    */
-  private carrierFor(el: Element, axis: Axis): HTMLElement {
+  axisHome(el: Element, axis: Axis): HTMLElement | null {
     let asked = this.carriers.get(axis.name);
     if (!asked) {
       const counts = new Map<string, number>();
@@ -2493,9 +2504,9 @@ export class TokenResolver {
         }
       }
       if (found) return found as HTMLElement;
-      if (selector === '*') break;
+      if (selector === '*') return document.documentElement;
     }
-    return document.documentElement;
+    return asked.length ? null : document.documentElement;
   }
 
   /**

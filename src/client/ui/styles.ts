@@ -30,7 +30,10 @@ export const CSS = `
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
-.box, .panel, .list, .toolbar { position: fixed; left: 0; top: 0; }
+.box { position: fixed; left: 0; top: 0; }
+/* What can be seen of the page, which on a phone is not what "fixed" goes by. See "look". */
+.stage { position: fixed; z-index: 2147483647; transform-origin: 0 0; pointer-events: none; }
+.panel, .list, .toolbar { position: absolute; left: 0; top: 0; pointer-events: auto; }
 .box {
   z-index: 2147483645;
   pointer-events: none;
@@ -62,7 +65,7 @@ export const CSS = `
 
 .panel, .list {
   z-index: 2147483646;
-  width: min(420px, calc(100vw - 24px));
+  width: min(420px, calc(100% - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -217,10 +220,9 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 
 .toolbar {
   z-index: 2147483647;
-  /* vw rather than %, which on a phone measures whatever overflows the page. */
-  left: 50vw; top: auto; bottom: max(12px, env(safe-area-inset-bottom));
+  left: 50%; top: auto; bottom: max(12px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
+  max-width: calc(100% - 24px);
   display: flex; align-items: center; gap: 10px;
   padding: 5px 5px 5px 12px;
   white-space: nowrap;
@@ -245,7 +247,7 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 .totals[aria-expanded='true'] .chevron::after { margin: 0 2px 3px; transform: rotate(225deg); }
 .toolbar button:focus-visible { outline-offset: 2px; }
 
-.toolbar[data-rows='two'] { flex-wrap: wrap; row-gap: 5px; width: min(460px, calc(100vw - 24px)); }
+.toolbar[data-rows='two'] { flex-wrap: wrap; row-gap: 5px; width: min(460px, calc(100% - 24px)); }
 .toolbar[data-rows='two'] .scan { order: -1; flex: 1 0 100%; min-width: 0; margin-left: -7px; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
 .toolbar[data-rows='two'] .totals { flex: 1; min-width: 0; flex-wrap: wrap; gap: 2px 6px; padding-block: 0; }
 .toolbar[data-layout='sheet'] .hint { display: none; }

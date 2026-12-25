@@ -26,7 +26,7 @@ import { groupFindings } from './ui/findings.js';
 import type { Scan, ScanResult } from './ui/list.js';
 import { stepFrom, type Step } from './ui/navigate.js';
 import { Shields } from './ui/shields.js';
-import { tally, type Tally } from './ui/verdicts.js';
+import { isProblem, tally, type Tally } from './ui/verdicts.js';
 import {
   activeVariant,
   bare,
@@ -598,10 +598,17 @@ class Xray implements XrayApi {
       const counts = tally(recording.findings);
       const said = (list: Tally[]) => list.map((c) => c.text).join();
       if (said(page.counts) !== said(counts)) this.stale = true;
+      // Something that was there to be read may be gone by its turn, along with what is wrong
+      // with it. Findings are still findings, but finding nothing says nothing.
+      if (!counts.some(isProblem)) {
+        if (this.refreshTimer) return; // which scans again
+        if (this.stale) return this.scheduleScan('page');
+      }
       this.result = {
         ...page,
         counts,
         cappedAt: recording.scanned.truncated ? recording.scanned.elements : null,
+        unread: recording.warnings.some((w) => w.startsWith('Failed to analyse')),
         // Written for someone looking at one element, and no news on a whole page.
         warnings: recording.warnings.filter((w) => !w.startsWith('This element')),
       };

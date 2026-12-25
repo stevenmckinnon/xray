@@ -185,8 +185,6 @@ describe.skipIf(!chromium)('a form whose controls are named after its properties
         for (let proto = HTMLFormElement.prototype; proto; proto = Object.getPrototypeOf(proto)) {
           for (const name of Object.getOwnPropertyNames(proto)) all.add(name);
         }
-        // Read in `collectedFor`, which is the engine's. Take this out once that is safe.
-        all.delete('getRootNode');
         return [...all];
       });
       expect(names.length).toBeGreaterThan(250);

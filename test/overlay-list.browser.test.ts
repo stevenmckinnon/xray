@@ -593,6 +593,81 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
       expect(await page.locator('.rescan').isVisible()).toBe(true);
     });
 
+    /** An element with two locked values, thrown away and made again every `ms`. */
+    const remade = (ms: number, css = '.hard { background: #fff; color: #111; padding: 8px; }') => `<!doctype html><style>
+      :root { --bg: #fff; --fg: #111; --line: #ddd; } html.dark { --bg: #111; --fg: #eee; --line: #333; }
+      body { margin: 0; background: var(--bg); color: var(--fg); } ${css}
+    </style><div id="root"></div><script>
+      let n = 0;
+      window.tick = () => { document.querySelector('#root').innerHTML = '<div class="hard">tick ' + ++n + '</div>'; };
+      tick();
+      setInterval(tick, ${ms});
+    </script>`;
+
+    it('never calls a page clean when what it went to look at was gone', async () => {
+      await open({}, { start: false, html: remade(100) });
+      await begin();
+      const said = await page.evaluate(async () => {
+        const totals = document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector<HTMLElement>('.totals')!;
+        const seen: string[] = [];
+        // Every reading a person could have made, and not only the ones on the beat.
+        new MutationObserver(() => seen.push(totals.innerText)).observe(totals, { childList: true, subtree: true });
+        for (let i = 0; i < 200; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          seen.push(totals.innerText);
+          if (i % 5 === 0) (window as never as Tracked).__xray.refresh();
+        }
+        return seen;
+      });
+      expect(said.filter((text) => /No problems/.test(text))).toEqual([]);
+      expect(said.some((text) => text.startsWith('2 locked'))).toBe(true);
+    }, 40_000);
+
+    it('looks again at a page that changed under it, and calls it clean only once it has seen it whole', async () => {
+      const clean = remade(60_000, '.hard { color: var(--fg); } p { margin: 0; }');
+      await open({}, { start: false, html: clean });
+      await begin();
+      // Something changes in the course of every scan, however quick.
+      await page.evaluate(() => {
+        const w = window as never as { tick(): void; busy: boolean };
+        w.busy = true;
+        const root = document.querySelector('[data-xray="overlay"]')!.shadowRoot!;
+        const totals = root.querySelector('.totals')!;
+        new MutationObserver(() => w.busy && /%/.test(totals.textContent!) && w.tick()).observe(totals, { childList: true, subtree: true });
+      });
+      // As often as any page may ask for, and then it says that it does not know.
+      // The longest it waits between two of them is two seconds.
+      for (let before = -1, now = 0; before !== now; before = now, now = await started()) await page.waitForTimeout(2500);
+      expect(await page.locator('.toolbar').getAttribute('data-scan')).toBe('idle');
+      expect(await page.locator('.totals').innerText()).toBe('Not scanned');
+      expect(await page.locator('.rescan').isVisible()).toBe(true);
+      expect(await scans()).toBe(0);
+
+      await page.evaluate(() => ((window as never as { busy: boolean }).busy = false));
+      await page.locator('.rescan').click();
+      await scanned();
+      expect(await page.locator('.totals').innerText()).toBe('No problems found');
+      expect(await page.locator('.rescan').isVisible()).toBe(false);
+    });
+
+    it('says how far it got, where it did not get to the end of a page', async () => {
+      const long = `<!doctype html><style>p { margin: 0; }</style>${Array.from({ length: 2100 }, (_, i) => `<p class="p${i}">${i}</p>`).join('')}`;
+      await open({}, { html: long });
+      expect(await page.locator('.totals').innerText()).toBe('No problems in the first 2000 elements');
+      expect(await page.locator('.totals').getAttribute('aria-label')).toBe('Page findings: no problems in the first 2000 elements');
+      await page.locator('.totals').click();
+      expect(await page.locator('.list').innerText()).not.toContain('No problems found');
+    });
+
+    it('does not vouch for an element that it could not read', async () => {
+      const html = `<!doctype html><p>fine</p><p class="odd">not</p><script>
+        const real = window.getComputedStyle;
+        window.getComputedStyle = (el, pseudo) => { if (el.className === 'odd') throw new Error('no'); return real(el, pseudo); };
+      </script>`;
+      await open({}, { html });
+      expect(await page.locator('.totals').innerText()).toBe('No problems in what xray could read');
+    });
+
     it('scans by itself after one change, however long after the last', async () => {
       await open({}, { clock: true });
       for (let i = 1; i <= 3; i++) {

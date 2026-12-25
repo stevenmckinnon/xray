@@ -2,7 +2,7 @@
 
 import type { ElementReport, Finding } from './analyse.js';
 import { fitPanel, placeList, placeSheet, type Side, type Size, type Slot } from './placement.js';
-import { activeVariant, bare, parentOf, wearVariant, type Axis, type TokenResolver } from './tokens.js';
+import { activeVariant, bare, BASE_VARIANT, isSchemeAxis, matchesVariant, parentOf, wearVariant, type Axis, type TokenResolver, type Variant } from './tokens.js';
 import { copyText } from './ui/clipboard.js';
 import { button, focus, h } from './ui/dom.js';
 import { openInEditor } from './ui/editor.js';
@@ -111,8 +111,9 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     scanned,
   );
   const live = h('div', { class: 'live', role: 'status' });
+  const stage = h('div', { class: 'stage' }, list, panel, toolbar);
   // Without popovers it is a plain box, and the z-indexes do what they can.
-  const layer = h('div', { class: 'layer', popover: 'showPopover' in HTMLElement.prototype && 'manual' }, box, list, panel, toolbar);
+  const layer = h('div', { class: 'layer', popover: 'showPopover' in HTMLElement.prototype && 'manual' }, box, stage);
   root.append(layer, live);
 
   const contain = (event: Event) => event.stopPropagation();
@@ -122,6 +123,8 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   const open = new Set<string>();
   /** Who last owned each axis. See `axesFor`. */
   const owners = new Map<string, HTMLElement>();
+  /** Elements showing another variant because of a switch in the panel. */
+  let flips: { owner: HTMLElement; axis: Axis; from: Variant; to: string }[] = [];
   const timers = new Set<number>();
   let touch = !matchMedia('(any-pointer: fine)').matches;
   let shown: Element | null = null;
@@ -151,18 +154,49 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   let isSheet = false;
   let slot: Slot | null = null;
 
-  /**
-   * Not `innerWidth` alone: that includes the scrollbar, and on a phone it grows to
-   * fit whatever overflows the page, which made a 390px screen claim to be wider.
-   */
-  const viewportWidth = () =>
-    Math.min(window.innerWidth, document.documentElement.clientWidth || window.innerWidth);
+  /** The part of the page that can be seen, as laid out, and how far it is zoomed. */
+  let view = { left: 0, top: 0, width: 0, height: 0, scale: 1 };
 
-  /** The part of the viewport the toolbar does not occupy, and how far down it starts. */
+  /**
+   * Fit the stage to what can be seen. True when there is more or less room on it.
+   *
+   * `position: fixed` goes by the layout viewport. On a phone that grows to take in whatever
+   * overflows the page, upwards and sideways, and pinching in shows only a piece of it. So the
+   * panel, the list and the toolbar stand on a stage laid over the visible piece, and scaled
+   * to undo the zoom: they keep their size on the glass, and always have all of it for room.
+   */
+  const look = (): boolean => {
+    const seen = window.visualViewport;
+    const { clientWidth, clientHeight } = document.documentElement;
+    const before = view;
+    const scale = seen?.scale ?? 1;
+    view = {
+      left: seen?.offsetLeft ?? 0,
+      top: seen?.offsetTop ?? 0,
+      // Neither counts a scrollbar, which `innerWidth` does.
+      width: (seen?.width ?? Math.min(innerWidth, clientWidth || innerWidth)) * scale,
+      height: (seen?.height ?? Math.min(innerHeight, clientHeight || innerHeight)) * scale,
+      scale,
+    };
+    Object.assign(stage.style, {
+      left: `${view.left}px`,
+      top: `${view.top}px`,
+      width: `${view.width}px`,
+      height: `${view.height}px`,
+      transform: scale !== 1 ? `scale(${1 / scale})` : '',
+    });
+    return view.width !== before.width || view.height !== before.height;
+  };
+
+  /** A rectangle on the page, as measured on the stage. */
+  const onStage = ({ left, top, width, height }: DOMRect) =>
+    new DOMRect((left - view.left) * view.scale, (top - view.top) * view.scale, width * view.scale, height * view.scale);
+
+  /** The part of the stage the toolbar does not occupy, and how far down it starts. */
   const area = (): Size & { top: number } => {
-    const bar = toolbar.getBoundingClientRect();
+    const bar = onStage(toolbar.getBoundingClientRect());
     const top = toolbar.dataset.dock === 'top' ? bar.bottom : 0;
-    return { width: viewportWidth(), height: Math.max(0, top ? window.innerHeight - top : bar.top), top };
+    return { width: view.width, height: Math.max(0, top ? view.height - top : bar.top), top };
   };
 
   /** Placement is worked out as if the free part of the window were all of it. */
@@ -173,7 +207,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     bottom: rect.bottom - top,
   });
 
-  const together = () => viewportWidth() >= TOGETHER_FROM;
+  const together = () => view.width >= TOGETHER_FROM;
   const listShowing = () => listOpen && (together() || !pinnedNow || front === 'list');
 
   /** What the panel may use: all of it, or what is left beside the list. */
@@ -196,13 +230,14 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     const close = panel.querySelector<HTMLElement>('.close');
     if (close) close.hidden = instead;
     totals.setAttribute('aria-expanded', String(showing));
-    const narrow = viewportWidth() < TWO_ROWS_BELOW;
+    const narrow = view.width < TWO_ROWS_BELOW;
     toolbar.dataset.rows = narrow ? 'two' : 'one';
     setHint();
   };
 
   const measure = () => {
-    isSheet = viewportWidth() < SHEET_BELOW;
+    look();
+    isSheet = view.width < SHEET_BELOW;
     const layout = isSheet ? 'sheet' : 'panel';
     panel.dataset.layout = layout;
     list.dataset.layout = layout;
@@ -213,7 +248,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     const { height } = area();
     const cap = isSheet
       ? Math.min(height * 0.68, height - SHEET_GAP * 2)
-      : Math.min(window.innerHeight * 0.7, height - MARGIN * 2);
+      : Math.min(view.height * 0.7, height - MARGIN * 2);
     panel.style.maxHeight = `${Math.max(0, cap)}px`;
     size = { width: panel.offsetWidth, height: panel.offsetHeight };
   };
@@ -266,9 +301,10 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   };
 
   /** The rectangle the list has to keep off, if any. */
-  const avoid = () => (pinnedNow && shown && hasBox(shown) ? bare(shown).getBoundingClientRect() : null);
+  const avoid = () => (pinnedNow && shown && hasBox(shown) ? onStage(bare(shown).getBoundingClientRect()) : null);
 
-  const place = (rect: DOMRect) => {
+  const place = (on: DOMRect) => {
+    const rect = onStage(on);
     placeDock(avoid());
     if (panel.hidden) return;
     const viewport = area();
@@ -398,9 +434,9 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     if (!scroller?.contains(el)) return;
     // The first entry of a place brings the place's heading with it.
     const top = (el.closest('.place')?.querySelector('.entry') === el ? el.closest('.place')! : el).getBoundingClientRect().top;
-    const view = scroller.getBoundingClientRect();
-    if (top < view.top) scroller.scrollTop += top - view.top;
-    else scroller.scrollTop += Math.max(0, Math.min(el.getBoundingClientRect().bottom - view.bottom + 4, top - view.top));
+    const seen = scroller.getBoundingClientRect();
+    const by = top < seen.top ? top - seen.top : Math.max(0, Math.min(el.getBoundingClientRect().bottom - seen.bottom + 4, top - seen.top));
+    scroller.scrollTop += by * view.scale;
   };
 
   const markCurrent = () => {
@@ -478,16 +514,18 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     if (!hasBox(el)) return;
     // Out of any scroller inside the page first, moving as little as possible.
     bare(el).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    look();
     const { height } = area();
-    const rect = bare(el).getBoundingClientRect();
+    const rect = onStage(bare(el).getBoundingClientRect());
     const floor = isSheet ? height * 0.45 : height - MARGIN;
     if (rect.top >= MARGIN && rect.bottom <= floor) return;
     const tall = rect.height > height * (isSheet ? 0.3 : 0.5);
     bare(el).scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
     // The end of the page only scrolls so far. If that leaves the element under the
     // toolbar and there is room at the top, it is the toolbar that has to move.
-    const at = bare(el).getBoundingClientRect();
-    const bar = toolbar.getBoundingClientRect();
+    look();
+    const at = onStage(bare(el).getBoundingClientRect());
+    const bar = onStage(toolbar.getBoundingClientRect());
     if (at.bottom > bar.top && at.top > bar.height + MARGIN * 2) toolbar.dataset.dock = 'top';
   };
 
@@ -501,11 +539,11 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   // ------------------------------------------------------------------ axes
 
   /**
-   * The element carrying an axis, remembering the last one that did.
+   * The element carrying an axis: whatever does now, or the last one that did.
    *
-   * Switching to the base variant removes the class that made its owner findable,
-   * so the switch would otherwise disappear the moment it was used and leave no
-   * way back.
+   * Switching to the base variant removes the class that made its owner findable, so the
+   * switch would otherwise disappear the moment it was used and leave no way back. And a page
+   * that opens in its base variant has nothing carrying it yet, only somewhere it would go.
    */
   const ownerOf = (el: Element, axis: Axis): HTMLElement | null => {
     const owner = options.resolver().axisOwner(el, axis);
@@ -514,9 +552,8 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
       return owner;
     }
     const last = owners.get(axis.name);
-    if (!last) return null;
-    for (let node: Element | null = el; node; node = parentOf(node)) if (node === last) return last;
-    return null;
+    for (let node: Element | null = last ? el : null; node; node = parentOf(node)) if (node === last) return last;
+    return axis.variants.some((v) => v.kind === 'base') ? options.resolver().axisHome(el, axis) : null;
   };
 
   const axesFor = (el: Element): AxisView[] =>
@@ -531,17 +568,37 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
         };
       });
 
+  /** What `owner` itself is wearing. Not what is above it, which is not ours to put back. */
+  const wornBy = (owner: Element, axis: Axis) => axis.variants.find((v) => matchesVariant(owner, v)) ?? BASE_VARIANT;
+
+  /** Forget the switches that the page has since made its own. */
+  const recheck = () => {
+    flips = flips.filter(({ owner, axis, to }) => wornBy(owner, axis).raw === to);
+  };
+
   const flip = (el: Element, name: string, raw: string): boolean => {
     const resolver = options.resolver();
     const axis = resolver.axes.find((a) => a.name === name);
     const variant = axis?.variants.find((v) => v.raw === raw);
     if (!axis || !variant) return false;
-    if (resolver.flip(el, axis, variant)) return true;
+    if (isSchemeAxis(axis)) return resolver.flip(el, axis, variant);
     const owner = ownerOf(el, axis);
     if (!owner) return false;
+    recheck();
+    const from = flips.find((f) => f.owner === owner && f.axis.name === name)?.from ?? wornBy(owner, axis);
+    flips = flips.filter((f) => f.owner !== owner || f.axis.name !== name);
+    owners.set(name, owner);
     wearVariant(owner, axis, variant);
+    if (from.raw !== variant.raw) flips.push({ owner, axis, from, to: variant.raw });
     resolver.invalidate();
     return true;
+  };
+
+  /** Put every element that was switched here back to what the page had it in. */
+  const unflip = () => {
+    recheck();
+    for (const { owner, axis, from } of flips.reverse()) wearVariant(owner, axis, from);
+    flips = [];
   };
 
   // ------------------------------------------------------------------ rendering
@@ -625,7 +682,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     const { name, nodes } = renderTotals(scan);
     toolbar.dataset.scan = scan.state;
     // Held at the width it had, so scanning again does not make the toolbar twitch.
-    const held = scan.state === 'scanning' && totals.offsetWidth ? totals.getBoundingClientRect() : null;
+    const held = scan.state === 'scanning' && totals.offsetWidth ? onStage(totals.getBoundingClientRect()) : null;
     totals.style.minWidth = held ? `${held.width}px` : '';
     totals.style.minHeight = held ? `${held.height}px` : '';
     totals.setAttribute('aria-label', name);
@@ -637,6 +694,21 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     rescan.hidden = !offer;
   };
 
+  let viewFrame = 0;
+  /** The page was pinched, or panned while pinched, or a keyboard came up. */
+  const onView = () => {
+    cancelAnimationFrame(viewFrame);
+    viewFrame = requestAnimationFrame(() => {
+      if (look()) settle();
+      if (!shown) return;
+      const rect = bare(shown).getBoundingClientRect();
+      outline(rect, false);
+      if (!isSheet) place(rect);
+    });
+  };
+  for (const type of ['resize', 'scroll']) window.visualViewport?.addEventListener(type, onView);
+
+  look();
   showScan();
   setState(false);
   const mount = mountHost({
@@ -683,6 +755,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     reposition(el) {
       if (!shown) return;
       mount.syncZoom();
+      look();
       const rect = bare(el).getBoundingClientRect();
       outline(rect, false);
       if (!isSheet) place(rect);
@@ -715,6 +788,8 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     setScan(next) {
       const before = scan;
       scan = next;
+      // The page changing its theme is what starts most scans.
+      recheck();
       // A scan reports often, and only the number it is at has changed.
       if (next.state === 'scanning' && before.state === 'scanning') {
         if (next.percent === before.percent) return;
@@ -770,6 +845,9 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     destroy() {
       leave(root);
       for (const id of timers) clearTimeout(id);
+      cancelAnimationFrame(viewFrame);
+      for (const type of ['resize', 'scroll']) window.visualViewport?.removeEventListener(type, onView);
+      unflip();
       owners.clear();
       mount.destroy();
     },

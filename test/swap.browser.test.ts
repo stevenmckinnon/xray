@@ -583,8 +583,9 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
         'recorded, stopped': [],
         'recorded in slices': ours,
         'recorded in slices, invalidated': [],
-        // The overlay's own, for where it draws the outline, and the engine's two.
-        running: ['scroll', ...ours],
+        // The overlay's own, for where it draws the outline and for what a phone shows of the
+        // page, and the engine's two.
+        running: ['scroll', 'scroll', ...ours],
         'started, stopped': [],
         'started and stopped at once': [],
       });

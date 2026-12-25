@@ -10,6 +10,8 @@ import { isProblem, renderClear, renderCounts, spokenCounts } from './verdicts.j
 export interface ScanResult extends PageFindings {
   /** Elements the sweep stopped at, or null when it reached the end of the page. */
   cappedAt: number | null;
+  /** Whether there was an element that could not be analysed. */
+  unread: boolean;
   /** What limits how far this can be trusted. */
   warnings: string[];
 }
@@ -25,6 +27,14 @@ export type Scan =
 
 const progress = (percent: number | null) => (percent === null ? 'Scanning' : `Scanning ${percent}%`);
 
+/** What finding no problem comes to, which is only the whole page's word if all of it was read. */
+const clear = ({ cappedAt, unread }: ScanResult) =>
+  cappedAt !== null
+    ? `No problems in the first ${cappedAt} elements`
+    : unread
+      ? 'No problems in what xray could read'
+      : 'No problems found';
+
 /** What the scan says for itself: in a sentence for speech, and as nodes for the toolbar. */
 export function renderTotals(scan: Scan): { name: string; nodes: Node[] } {
   if (scan.state !== 'done') {
@@ -33,10 +43,11 @@ export function renderTotals(scan: Scan): { name: string; nodes: Node[] } {
     return { name: `Page findings: ${text.toLowerCase()}`, nodes: [h('span', { class: 'progress' }, text)] };
   }
   const { counts } = scan.result;
+  const none = clear(scan.result);
   const late = scan.stale ? ', may be out of date' : '';
   return {
-    name: `Page findings: ${spokenCounts(counts, 'no problems found')}${late}`,
-    nodes: renderCounts(counts, 'No problems found'),
+    name: `Page findings: ${spokenCounts(counts, none.replace('No', 'no'))}${late}`,
+    nodes: renderCounts(counts, none),
   };
 }
 
@@ -89,7 +100,7 @@ function renderResult(result: ScanResult, problems: number, actions: ListActions
       h(
         'p',
         { class: 'aside' },
-        problems === 0 && renderClear('No problems found'),
+        problems === 0 && renderClear(clear(result)),
         loose
           ? `${loose.text}: ${loose.count === 1 ? 'a value that matches' : 'values that match'} no token, which may be what you meant.`
           : 'Every spacing and colour value xray checked is a token.',

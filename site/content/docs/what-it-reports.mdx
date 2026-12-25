@@ -1,40 +1,82 @@
 ---
 title: What it reports
-description: Five verdicts, ranked by whether they can actually hurt you.
+description: Each verdict, ranked by whether it can hurt you.
 ---
 
-The interesting question is never "is this value in the scale". It is "would this
-value still be right in another theme, another density, another mode".
+A useful question to ask of a hardcoded value is whether it would still be right in
+another theme, another density or another mode. The verdicts are ordered by the answer.
 
-| Verdict | What it means |
-| --- | --- |
-| **locked** | The literal equals a token that _varies_ across a theme, mode or density axis. Correct in the variant you are viewing, wrong in the others. |
-| **off-scale** | Within a pixel, or perceptually within ΔE 0.02, of a token, but not equal to it. Close enough that nobody sees it, far enough to escape every theme. |
-| **drift** | Equals a token that never varies. Nothing breaks; it just will not follow the token when the token moves. |
-| **unresolved** | A `var()` pointing at a custom property that is not in scope at this element. The declaration is silently dropped, or the fallback renders. |
-| **ok** | Tokenised. |
+| Verdict | Severity | What it means |
+| --- | --- | --- |
+| **Locked** | high | The literal equals a token that _varies_ across a theme, mode or density axis. Correct in the variant you are viewing, wrong in the others it lists. |
+| **Missing token** | high or medium | A `var()` names a custom property that is not in scope at this element. High when the declaration is dropped, medium when a fallback value renders. |
+| **Off-scale** | medium | Within a pixel, or perceptually within ΔE 0.02, of a token, but not equal to it. |
+| **Drift** | low | Equals a token, and renders correctly in every variant today. It will not follow the token when the token changes. |
+| **Untokenised** | low | Matches no token named for this property. It may be what you meant. |
+| **Tokenised** | ok | The value comes from a token. |
+
+The same verdict has a different name in some places. The toolbar shortens "Missing token"
+to "missing". The CLI and the JSON use these:
+
+| Panel | CLI label | JSON `kind` |
+| --- | --- | --- |
+| Locked | `LOCKED` | `variant-locked` |
+| Missing token | `UNRESOLVED` | `unresolved` |
+| Off-scale | `OFF-SCALE` | `off-scale` |
+| Drift | `DRIFT` | `literal` |
+| Untokenised | `UNTOKENISED` | `untokenized` |
+| Tokenised | not listed | `tokenized` |
+
+Counts are always of verdicts, because two verdicts can share a severity.
 
 ## Locked is the one that matters
 
 A literal that happens to equal a *constant* token is untidy. A literal that equals
-a token which *varies* is a bug that is currently invisible, because you are looking
-at the one variant where it happens to be correct.
+a token which *varies* is a bug you cannot see, because you are looking at the one
+variant where it happens to be correct.
 
-That is the whole reason this runs in a browser rather than over source text.
+If your own CSS already gives the element the right value in the other variant, nothing
+is broken, so xray calls it drift:
+
+```css
+.card { background-color: #ffffff; }
+.dark .card { background-color: #161616; } /* equals the token's dark value */
+```
+
+## Missing tokens and fallbacks
+
+A `var()` with a fallback is often deliberate, so xray follows the chain to what renders:
+
+| Declaration | When `--a` is not in scope |
+| --- | --- |
+| `var(--a, var(--b))`, with `--b` in scope | Tokenised, as `--b` |
+| `var(--a, 8px)` | Missing token, medium: the typed fallback renders |
+| `var(--a, var(--c))`, with `--c` not in scope either | Missing token, high: nothing renders |
+| `var(--a)` | Missing token, high: nothing renders |
 
 ## What it leaves alone
 
-Findings only appear for properties the author actually set. Browser defaults are
-not your problem, and reporting them is how a tool teaches people to ignore it.
+Findings only appear for properties the author set. Browser defaults are not your
+problem.
 
-Per-side longhands collapse: four identical corners are one `border-radius` row,
-and `padding: 8px 16px` is two rows rather than four.
+Matching sides collapse. Four identical corners are one `border-radius` row, and
+`padding: 8px 16px` is two rows, not four.
+
+Keywords such as `auto` and `none`, zero, percentages and `calc()` are skipped. So are
+colours that already follow something: `light-dark()`, `currentcolor` and the system
+colours.
+
+A sweep of the whole page skips what dev servers add to it: Next's route announcer and
+portal, Vite's error overlay, and the Astro and Nuxt dev tools.
 
 ## It refuses to guess
 
-Between 1px and 48px there are enough values that every literal collides with some
-token. `padding: 13px` equalling a `lineHeight` token is arithmetic, not intent.
+Between 1px and 48px there are enough values that nearly every literal equals some token.
+`padding: 13px` equalling a line height token is arithmetic, not intent.
 
-A match whose name has nothing to do with the property is reported as untokenised
-rather than as a bug, so `padding: 13px` equalling a `lineHeight` token stays
-quiet.
+- A length that only matches tokens with unrelated names is reported as untokenised. The
+  same goes for a near miss: it is off-scale only if the token is named for the property.
+- A colour that only matches tokens with unrelated names is reported as drift, and the
+  message says that no token is named for the property.
+- A rule's own variables are never offered as the token it should have used.
+- A token sized by the viewport, such as `100vh`, never explains a fixed length.

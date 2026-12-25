@@ -64,7 +64,7 @@ export default function xray(options: XrayOptions = {}): Plugin {
     configureServer(server) {
       const shown = resolved.hotkeys.length
         ? resolved.hotkeys.map((chord) => formatHotkey(chord, process.platform === 'darwin')).join(' or ')
-        : 'disabled — call __xray.start()';
+        : 'disabled. Run __xray.start() in the browser console';
       server.config.logger.info(`  \x1b[36m➜\x1b[0m  \x1b[1mxray\x1b[0m:    ${shown}`);
     },
 

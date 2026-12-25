@@ -3,14 +3,14 @@ title: How it works
 description: No adapter for your design system, and no token manifest to maintain.
 ---
 
-There is no configuration because nothing here is configured. Four mechanisms do
-the work.
+xray reads your stylesheets and asks the browser about the rest, so there is nothing to
+configure. This page explains how each part works.
 
 ## Tokens resolve by asking the browser
 
 The computed value of an unregistered custom property is the substituted token
-stream: `calc(0.5 * 8px)`, not `4px`. So instead of writing a calc evaluator and a
-unit resolver, xray hands the value back to the engine: a probe element declares
+stream: `calc(0.5 * 8px)`, not `4px`. So xray has no calc evaluator and no unit resolver.
+It hands the value back to the engine: a probe element declares
 `letter-spacing: var(--token)` and the computed length is read back.
 
 Anything the engine can resolve, xray can read: nested `var()` chains, `calc()`,
@@ -25,21 +25,53 @@ A token declared once is a constant. A token declared under several selectors wi
 _different_ values varies, and the conditions those selectors disagree on **are**
 the axis.
 
-- `.salt-theme.salt-density-high` vs `.salt-theme.salt-density-medium` → a **density** axis. `.salt-theme` is common to both, so it is context, not axis.
-- `.salt-theme[data-mode=light]` vs `[data-mode=dark]` → a **mode** axis, from an attribute rather than a class.
-- `:root` vs `.dark` → a **dark** axis, where the bare `:root` block is the base variant.
+- `.salt-theme.salt-density-high` and `.salt-theme.salt-density-medium` give a **density** axis. `.salt-theme` is common to both, so it is context, not axis.
+- `.salt-theme[data-mode=light]` and `[data-mode=dark]` give a **mode** axis, from an attribute and not a class.
+- `:root` and `.dark` give a **dark** axis, where the bare `:root` block is the base variant.
 
-Verified against `@salt-ds/theme` (1,831 tokens, five densities, `[data-mode]`)
-and a shadcn-style `:root`/`.dark` sheet in `oklch()`. Neither needed a line of
+The playground checks this against `@salt-ds/theme` (1,831 tokens, five densities,
+`[data-mode]`) and a shadcn-style `:root`/`.dark` sheet in `oklch()`. Neither needs any
 config.
 
 <Callout type="warn" title="A small axis can be missed">
-  A selector has to move at least three tokens to count as an axis rather than a
-  state class, and nothing in a stylesheet distinguishes a `.dark` block that moves
+  A selector has to move at least three tokens to count as an axis and not a
+  state class. Nothing in a stylesheet distinguishes a `.dark` block that moves
   two tokens from a `.promo` modifier that moves two. See
   [`axisMinTokens`](/docs/reference#axismintokens) and
   `diagnose().dismissedAxes`, which says what the threshold discarded.
 </Callout>
+
+## The system colour scheme is an axis too
+
+A page can theme itself with no class at all:
+
+```css
+:root { --surface: #ffffff; }
+@media (prefers-color-scheme: dark) {
+  :root { --surface: #161616; }
+}
+```
+
+Tokens that differ under `prefers-color-scheme`, or that use `light-dark()`, give a
+**scheme** axis with the variants `light` and `dark`. One token is enough, because nothing
+but a theme is written that way.
+
+A page cannot change the system setting, so to read the other scheme xray exchanges
+`light` and `dark` in your page's own media conditions, reads the values, and puts the
+conditions back. That happens in one synchronous step, so the other scheme is never
+painted. `light-dark()` follows the `color-scheme` property, so xray narrows that the same
+way.
+
+If a class or attribute already themes the same tokens, as in a page with a `.dark` switch
+that defaults to the system setting, that class is the axis and there is no `scheme` axis
+for those tokens.
+
+xray does not model the scheme in these cases:
+
+- The rules are in a cross-origin stylesheet. `diagnose().unmodelledScheme` names the sheet.
+- Only a shadow root themes that way, and the document does not. The panel warns you when you inspect something inside it.
+- A closed shadow root, which xray cannot see into at all.
+- A token whose value is a system colour, such as `Canvas`, with no `light-dark()` or media query. It does not create the axis, and xray says nothing about it.
 
 ## Whether a value is locked is measured, not looked up
 
@@ -52,20 +84,16 @@ That distinction matters twice.
 
 A token can vary without any two selectors disagreeing about it. Salt declares
 `--salt-spacing-100` once, as a multiple of a density unit, so no density selector
-contradicts another, yet it resolves to 4px at high and 8px at medium. Reading the
-declarations would call it constant; probing it does not.
+contradicts another. It still resolves to 4px at high and 8px at medium. Reading the
+declarations would call it constant. Probing it does not.
 
-And a token can stop varying. The component override hook every design system ships,
-`.my-card { --spacing-100: 20px }`, pins the token to a literal for everything in that
+And a token can stop varying. A component override such as
+`.my-card { --spacing-100: 20px }` pins the token to a literal for everything in that
 subtree, so a hardcoded `20px` inside it renders identically at every density. It is
-drift, not a lock. Probing at the element sees that; the axis's token list cannot.
+drift, not a lock. Probing at the element sees that, and the axis's token list cannot.
 
-<Callout type="info" title="Only the token in the message is measured">
-  Several tokens often hold one value, and the finding names the best-fitting one.
-  Earlier versions took the variant table from whichever token happened to vary, so the
-  name and the "renders wrong at …" list could describe two different tokens. Both halves
-  now come from the same place.
-</Callout>
+When other rules also style the element in the other variants, xray checks what it renders
+there as well, and only lists the variants that come out wrong.
 
 ## The cascade is modelled, not guessed
 
@@ -73,33 +101,55 @@ drift, not a lock. Probing at the element sees that; the axis's token list canno
 `var(--spacing-100)`, because it has already erased the difference.
 
 So xray collects every readable style rule, matches them against the element
-itself, and sorts by importance, origin, `@layer`, specificity and document order,
-which is the only way to recover what was actually authored.
+itself, and sorts by importance, origin, `@layer`, specificity and document order.
+That is how it recovers what was authored.
+
+It understands CSS nesting, `@media`, `@supports`, `@layer`, `@scope`, `@import` and
+escaped class names such as Tailwind's `.p-\[13px\]`. A rule inside `@container` is
+checked against what the browser computed, and set aside when the two disagree. That check
+is not possible for sizes, margins and offsets, because layout changes them.
 
 Matching is bucketed by the rightmost compound selector, the way a browser does it,
 so hovering an element does not test it against every rule in the document. That
-matters the moment you point this at a Tailwind dev build.
+matters on a Tailwind dev build.
 
-## The token universe comes from the browser too
+## The token list comes from the browser too
 
 `getComputedStyle` enumerates every custom property in scope for an element. That
 is stricter than harvesting names from parsed rules: it sees tokens declared in
-stylesheets xray is not allowed to read, tokens declared inside a shadow root, and
-it lists what is in scope *here* rather than everything declared anywhere.
+stylesheets xray is not allowed to read and tokens declared inside a shadow root, and
+it lists what is in scope *here*, not everything declared anywhere.
 
-Engines that do not enumerate custom properties fall back to parsed names;
-`__xray.diagnose()` tells you which happened.
+In a browser that does not enumerate custom properties, xray falls back to the names in
+the rules it parsed.
 
 ## Naming the right token
 
 At medium density `8px` is `--salt-spacing-100`, `--salt-curve-200`,
-`--salt-size-unit` and a dozen others. Listing all of them is useless, so
-candidates are ranked by how well the name fits the property, and a match that
-fails the bar is reported as untokenised rather than as a wrong answer.
+`--salt-size-unit` and several others. Candidates are ranked by how well the name fits
+the property, and the panel offers the best one with the rest behind a button. A length
+whose matches all fail the bar is reported as untokenised.
+
+## Sweeping a page
+
+`record()` and the toolbar's totals run the same analysis on the whole page. Elements are
+sampled per source location, because the fiftieth row of a list is the same JSX line as
+the first. Token values are cached per theme context.
+
+On the benchmark page of 3,000 elements and 1,500 tokens, a sweep takes about half a
+second, around eight times faster than in 0.4.2. `recordAsync()` does the same work in
+slices of about 10ms. Run `pnpm bench` in the repo to measure it on your machine.
 
 ## Flipping axes
 
-The variant chips in the panel are not a preview. Clicking one swaps the class or
-attribute on the owning ancestor, so the page genuinely re-renders in that variant.
-A framework re-render will snap it back, because it is a DOM-level override rather
-than state.
+The variant chips in the panel are not a preview. For a class or attribute axis, clicking
+one swaps the class or attribute on the owning ancestor, so the page re-renders in that
+variant. This is an edit to the DOM and not to your app's state, so a framework re-render
+can undo it, and it stays in place after you exit xray.
+
+For the `scheme` axis, clicking one changes the media conditions and `color-scheme` in
+your page's CSS. xray undoes this when it exits. It reaches CSS and nothing else:
+
+- `matchMedia()` still reports the system setting.
+- `<picture media>`, iframes and images, including SVG files, do not change.
+- An element that gets `color-scheme` from its own `style` attribute or from a variable keeps following the system.

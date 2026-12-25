@@ -47,7 +47,7 @@ async function launch(): Promise<BrowserLike> {
   } catch (cause) {
     throw new CliError(
       'This command needs Playwright, which is not installed.\n' +
-        'Run: pnpm add -D playwright && pnpm exec playwright install chromium',
+        'Add `playwright` to your dev dependencies, then run: npx playwright install chromium',
       { cause },
     );
   }

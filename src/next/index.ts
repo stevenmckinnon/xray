@@ -81,7 +81,7 @@ export function withXray(nextConfig: NextConfigLike = {}, options: WithXrayOptio
     announced = true;
     const shown = hotkeys.length
       ? hotkeys.map((chord) => formatHotkey(chord, process.platform === 'darwin')).join(' or ')
-      : 'disabled — call __xray.start()';
+      : 'disabled. Run __xray.start() in the browser console';
     console.log(`  \x1b[36m➜\x1b[0m  \x1b[1mxray\x1b[0m:    ${shown}`);
   }
 

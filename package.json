@@ -1,7 +1,7 @@
 {
   "name": "@stevenmckinnon/xray",
   "version": "0.4.2",
-  "description": "Hover any element in your running app and see which design tokens its computed styles map to — and which of them are locked to a single theme or density.",
+  "description": "See which design token each computed style in your running app comes from, and which hardcoded values only work in one theme or density.",
   "type": "module",
   "license": "MIT",
   "author": "Steven McKinnon",
@@ -50,11 +50,13 @@
   },
   "keywords": [
     "vite-plugin",
+    "nextjs",
     "design-tokens",
     "design-system",
     "css-custom-properties",
     "devtools",
-    "theming"
+    "theming",
+    "dark-mode"
   ],
   "peerDependencies": {
     "next": ">=15.0.0",
@@ -102,7 +104,7 @@
   "bugs": {
     "url": "https://github.com/stevenmckinnon/xray/issues"
   },
-  "homepage": "https://github.com/stevenmckinnon/xray#readme",
+  "homepage": "https://xray-styles.vercel.app",
   "publishConfig": {
     "access": "public"
   },

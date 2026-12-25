@@ -5,7 +5,7 @@
  *
  * Render it once, in the root layout. It renders nothing.
  *
- * The guard below is what keeps the 86kB client out of the consumer's production
+ * The guard below is what keeps the client out of the consumer's production
  * build, which is the same promise the Vite plugin keeps by being `apply: 'serve'`.
  * Two things about it are load-bearing, and each bundler cares about a different one.
  * Measured against `playground-next`, by grepping the build output for strings only
@@ -36,7 +36,7 @@ import type { XrayOptions } from '../shared/types.js';
 
 export interface XrayProps {
   /**
-   * What toggles the overlay. Default `'mod+shift+x'` — Cmd on macOS, Ctrl
+   * What toggles the overlay. Default `'mod+shift+x'`: Cmd on macOS, Ctrl
    * elsewhere. `false` disables it; use `__xray.start()` from the console.
    */
   hotkey?: XrayOptions['hotkey'];

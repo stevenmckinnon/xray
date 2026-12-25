@@ -3,65 +3,226 @@ title: In CI
 description: Sweep a whole page, compare against a baseline, and fail on new findings.
 ---
 
-The overlay answers "what is wrong with this element". `xray record` answers "what
-is wrong with this app, and is it getting worse", which is the question a build can
-act on.
+`xray record` opens a page in headless Chromium, sweeps it and prints what it found. Give
+it a baseline and it reports only what is new, which is what a build can act on.
+
+## Install Playwright
+
+The analysis needs a resolved cascade, so it needs a real browser. Only this command does,
+so Playwright is an optional peer dependency.
 
 ```bash
-xray record http://localhost:5173 --baseline xray.baseline.json
+npm install -D playwright
+npx playwright install chromium
 ```
 
-Exit `0` when nothing new appeared, `1` when it did, `2` when the sweep could not
-run at all.
+## Record a baseline
 
-Create the baseline with `--update-baseline`, commit it, and every run afterwards
-compares against it:
+With your dev server running:
+
+```bash
+npx xray record http://localhost:5173 --baseline xray.baseline.json --update-baseline
+```
+
+```
+http://localhost:5173/
+5 of 5 elements · 5 locations · 15ms
+density  base high low medium·
+scheme   light· dark
+
+1 locked · 1 drift
+
+src/Card.tsx  (2)
+    3  LOCKED       background-color: rgb(255, 255, 255)
+         is --surface · wrong at dark
+    3  DRIFT        border-width: 1px
+         is --border-thin
+
+Wrote xray.baseline.json: 2 findings, 2 tracked for comparison.
+```
+
+A dot marks the variant the page was in. Commit the file.
+
+The two numbers on the last line can differ. The same mistake on four lines of one file is
+four findings to fix, and one thing to compare.
+
+## Compare against it
+
+```bash
+npx xray record http://localhost:5173 --baseline xray.baseline.json
+```
+
+After someone adds `style={{ marginTop: 8 }}` to an element, that prints this and exits
+with `1`:
 
 ```
 New (1):
-  + LOCKED      src/Card.tsx:36
-      padding: 8px - 8px is --salt-spacing-100 at medium only.
+  + LOCKED      src/Card.tsx:5
+      margin-top: 8px - 8px is --spacing-100 at medium only. This element is locked to one density: it renders wrong at high, low.
 
 Failing: 1 new finding. Fix it, or re-record with --update-baseline.
 ```
 
-## Playwright is optional
+Findings that have gone are listed under `Fixed`. Findings that are now on more elements are
+listed under `Spread to more elements`. Neither fails the run.
 
-The analysis needs a resolved cascade, so it needs a real browser. Only this
-command does, so Playwright is an optional peer dependency rather than a
-dependency.
+## Exit codes
 
-```bash
-pnpm add -D playwright && pnpm exec playwright install chromium
+| Code | Meaning |
+| --- | --- |
+| `0` | No new findings at or above `--fail-on`. Also every completed run without a baseline, and every `--update-baseline` run |
+| `1` | New findings at or above `--fail-on`, which is `high` by default |
+| `2` | The run could not happen: a bad option, an unreachable page, no Playwright or Chromium, a `--wait` that timed out, or a baseline that is missing or unreadable |
+
+At the default, a new locked value or a `var()` that resolves to nothing fails the build.
+`--fail-on medium` adds off-scale values and missing tokens with a fallback.
+`--fail-on low` adds drift and untokenised values.
+
+## GitHub Actions
+
+```yaml title=".github/workflows/xray.yml"
+name: xray
+on: pull_request
+
+jobs:
+  xray:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Start the dev server
+        run: |
+          npm run dev -- --port 5173 &
+          timeout 60 bash -c 'until curl -sf http://localhost:5173 > /dev/null; do sleep 1; done'
+      - name: Check for new findings
+        run: npx xray record http://localhost:5173 --wait "#root > *" --baseline xray.baseline.json --format github
 ```
 
-Point it at a dev server running the plugin and it reuses the client already on the
-page; point it at a preview build or a static page and it injects the same bundle
-itself, so both paths report identically.
+The `curl` loop waits for the server, because xray does not retry a page that is not up yet.
+`--wait` waits for your app to render. `#root > *` suits a Vite React app, so use a selector
+from your own page.
 
-## A baseline survives editing the files it describes
+In a monorepo, run the command in the app's own folder. xray then turns its file paths into
+paths from the root of the repository, which is what GitHub needs.
 
-Findings are compared by file, property, kind, token and value, deliberately not
-by line number.
+## Output formats
 
-A baseline keyed on lines goes stale the moment someone adds an import, and a diff
-that reports every finding in a reformatted file as both removed and added is a diff
-nobody reads. Line numbers still travel in the report, as the place to look rather
-than as part of a finding's name.
+### text
 
-## Flags
+The default. Colour is on at a terminal and off when piped. `NO_COLOR` turns it off
+anywhere, and `FORCE_COLOR` turns it on.
 
-| Flag | What it does |
+A report without a baseline shows ten findings per file. `--full` lists them all, and with
+a baseline it prints the whole report before the comparison.
+
+### github
+
+One annotation on stdout for each new finding at or above `--fail-on`, which GitHub shows
+on that line of the pull request. A summary goes to stderr, so it appears in the log.
+
+```
+::error file=src/Card.tsx,line=5,col=7,title=LOCKED margin-top::margin-top: 8px - 8px is --spacing-100 at medium only. This element is locked to one density: it renders wrong at high, low.
+```
+
+Without a baseline, every finding at or above `--fail-on` gets an annotation, and the run
+still exits `0`.
+
+### json
+
+stdout carries JSON and nothing else. With a baseline, it is the comparison:
+
+```json
+{
+  "version": 1,
+  "url": "http://localhost:5173/",
+  "createdAt": "2026-12-25T03:05:07.042Z",
+  "baseline": "xray.baseline.json",
+  "failOn": "high",
+  "failed": true,
+  "added": [
+    {
+      "file": "src/Card.tsx",
+      "line": 5,
+      "column": 7,
+      "exact": true,
+      "prop": "margin-top",
+      "kind": "variant-locked",
+      "severity": "high",
+      "computed": "8px",
+      "authored": "8px",
+      "token": "--spacing-100",
+      "nearest": null,
+      "axis": "density",
+      "wrongIn": ["high", "low"],
+      "message": "8px is --spacing-100 at medium only. This element is locked to one density: it renders wrong at high, low.",
+      "elements": 1,
+      "example": "p.body"
+    }
+  ],
+  "removed": [],
+  "spread": [],
+  "unchanged": 2,
+  "warnings": []
+}
+```
+
+`failed` is true exactly when the exit code is `1`. `--full` adds the whole sweep as
+`recording`. Without a baseline, or with `--update-baseline`, stdout is the recording
+itself, the same JSON that `--out` writes.
+
+## Options
+
+| Option | What it does |
 | --- | --- |
 | `--baseline <file>` | Compare against a recorded baseline and fail on new findings |
-| `--update-baseline` | Write the baseline from this run and exit successfully |
+| `--update-baseline` | Write the baseline from this run and exit successfully. Needs `--baseline` |
 | `--out <file>` | Write the recording as JSON |
 | `--fail-on <severity>` | `high`, `medium` or `low`. Default `high` |
 | `--per-source <n>` | Elements to analyse per source location. Default 3 |
 | `--max-elements <n>` | Cap on elements swept. Default 2000 |
-| `--wait <selector>` | Wait for this selector before sweeping |
-| `--timeout <ms>` | How long to wait for the page. Default 30000 |
-| `--full` | Print the whole report as well as the diff |
+| `--wait <selector>` | Wait for this selector to be visible before sweeping |
+| `--timeout <ms>` | How long to wait for the page, and then for `--wait`. Default 30000 |
+| `--full` | List every finding, and print the whole report as well as the comparison |
+| `--format <format>` | `text`, `json` or `github`. Default `text` |
+| `--debug` | Print the full underlying error when a run fails. `XRAY_DEBUG=1` does the same |
+| `-v`, `--version` | Print the version |
+| `-h`, `--help` | Print the options |
+
+Options take a space, not an equals sign: `--format json`.
+
+## A baseline survives editing the files it describes
+
+Findings are compared by file, property, kind, token and value, and not by line number. A
+baseline keyed on lines would go stale the moment someone adds an import. Line numbers
+still travel in the report, as the place to look.
+
+A baseline describes the page in one state, so record and compare in the same one. The
+command uses a 1280 by 720 window with the system colour scheme set to light, and the theme
+and density your page starts in. To cover another theme, give the page a url that starts in
+it and keep a second baseline.
+
+<Callout title="Upgrading from 0.4">
+  Baselines from 0.4 still load. Some verdicts are different in 0.5.0, so the first
+  comparison can list findings your code did not cause. Read them, then record the baseline
+  again with `--update-baseline`.
+</Callout>
+
+## Which client it uses
+
+Point the command at a dev server running the plugin and it uses the client already on the
+page. Point it at a preview build or a static page and it injects the same bundle itself.
+Without the plugin there are no source locations, so findings are listed under
+`<no source>`.
+
+The command does not wait for the page's own client. In Next.js `<Xray />` loads it after the
+page renders, so it may not be there yet, most often with `next dev --webpack`. The command
+then injects its own with the default options, and any you set on `<Xray />`, such as
+`axisMinTokens`, do not apply to that run.
 
 ## From the console
 
@@ -69,15 +230,15 @@ The same sweep is available without the CLI:
 
 ```js
 __xray.record(); // aggregated by source location
-__xray.report(); // the same thing as text
+await __xray.recordAsync(); // the same, without blocking the page
+__xray.report(); // the same, as text
 ```
 
-Elements are sampled per source location (the fiftieth row of a list is the same
-JSX line as the first) and token resolution is cached per theme context, which is
-what keeps a full sweep in the tens of milliseconds.
-
 <Callout type="warn" title="Element counts are a sample">
-  Because reporting is per source location, a value hardcoded in a shared component
-  appears once against the component rather than once per usage. That is usually
-  what you want, but it means a finding's element count is a sample, not a census.
+  Up to three elements are analysed per source location, so a finding's element count is a
+  sample and not a census. A value hardcoded in a shared component appears once against the
+  component, not once per usage.
 </Callout>
+
+A page with more elements than `--max-elements` is only swept in part. The report says so,
+but a comparison does not, so raise the cap if your page is that large.

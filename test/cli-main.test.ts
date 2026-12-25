@@ -76,7 +76,7 @@ describe('xray', () => {
     expect(status).toBe(2);
     expect(stderr).toBe(
       'xray: This command needs Playwright, which is not installed.\n' +
-        'Run: pnpm add -D playwright && pnpm exec playwright install chromium\n',
+        'Add `playwright` to your dev dependencies, then run: npx playwright install chromium\n',
     );
     expect(xray(['record', 'http://a.test', '--debug'], {}, bare).stderr).toContain('ERR_MODULE_NOT_FOUND');
     expect(xray(['record', 'http://a.test'], { XRAY_DEBUG: '1' }, bare).stderr).toContain('ERR_MODULE_NOT_FOUND');
@@ -86,7 +86,7 @@ describe('xray', () => {
     const { status, stderr } = xray(['record', 'http://a.test'], { PLAYWRIGHT_BROWSERS_PATH: scratch });
     expect(status).toBe(2);
     expect(stderr).toBe(
-      'xray: Playwright is installed but its Chromium is not.\nRun: pnpm exec playwright install chromium\n',
+      'xray: Playwright is installed but its Chromium is not.\nRun: npx playwright install chromium\n',
     );
   });
 });

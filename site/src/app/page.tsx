@@ -58,8 +58,10 @@ export default function Home() {
 
         <section className="section shell">
           <div className="section-head">
-            <h2 className="section-title">Four verdicts, worst first.</h2>
-            <p className="section-intro">Each example is a real element on this page, so you can inspect it too.</p>
+            <h2 className="section-title">What it reports, worst first.</h2>
+            <p className="section-intro">
+              Four of the six verdicts. Each example is a real element on this page, so you can inspect it too.
+            </p>
           </div>
 
           <ol className="verdicts">
@@ -271,8 +273,8 @@ import { Xray } from '@stevenmckinnon/xray/next/client';
             <div>
               <dt className="note-title">Cross-origin stylesheets</dt>
               <dd>
-                The browser will not let xray read their rules, so a value they set can look untokenised. The panel warns
-                you when a page has one.
+                The browser will not let xray read their rules, so the values they set are not checked. The panel warns you
+                when a page has one.
               </dd>
             </div>
             <div>

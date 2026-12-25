@@ -1,0 +1,94 @@
+---
+title: Using the overlay
+description: The toolbar, pinning, the keyboard, touch, the findings list and Copy.
+---
+
+Press `⇧⌘X` (`Ctrl+Shift+X` off Apple) to start. Point at an element and a panel lists
+what xray found on it, worst first.
+
+While xray is active, clicks and taps go to xray and not to your page. Scrolling still
+works.
+
+## The toolbar
+
+A toolbar stays on screen for as long as xray is active. It shows:
+
+- The page totals, counted by verdict.
+- Whether you are inspecting or have an element pinned.
+- The key that exits, and an Exit button.
+
+## Pinning
+
+Click an element to pin it. The panel stays put, so you can scroll, read and use its
+buttons. Click another element to move the pin. Click the same element, or press `Esc`,
+to release it.
+
+## The keyboard
+
+| Key | What it does |
+| --- | --- |
+| `↑` | Pin the parent element |
+| `↓` | Pin the first child |
+| `←` and `→` | Pin the previous or next sibling |
+| `Tab` | Move focus into the panel, or to the page totals when nothing is pinned |
+| `Esc` | Go back one step |
+
+The arrow keys need an element to be pinned. They step into open shadow roots and out
+again. The panel has a button for each of them.
+
+`Esc` closes the findings list if it is open, then unpins, then exits. On a narrow screen
+there is only room for the panel or the list, so `Esc` goes from the panel back to the
+list.
+
+xray leaves arrow keys alone while you are typing in a field, and the hotkey does not start
+it from there.
+
+## Touch
+
+Tap an element to inspect and pin it. In a window under 480px wide the panel is a sheet
+that scrolls inside itself and keeps off the element you tapped when there is room.
+
+A phone has no hotkey, so run `__xray.start()` from remote dev tools, or call it from a
+button of your own in development.
+
+## In the panel
+
+**Copy** puts `var(--token)` on the clipboard. When several tokens hold the same value,
+the best fit is offered first and the rest are one press away. An untokenised or missing
+value has no Copy, because xray has nothing to recommend.
+
+**The source line** opens your editor at that line, through the dev server. That works on
+Vite and Next.js. Anywhere else, or if the editor cannot be reached, xray copies the path
+and says so. See [source links](/docs/reference#source-links).
+
+**The variant chips** switch the page to another theme, density or colour scheme. This is
+the real page, not a preview. See [flipping axes](/docs/how-it-works#flipping-axes).
+
+**The variant table** on a locked finding shows what the token is worth in each variant.
+
+**Tokenised values** are folded into one line at the end.
+
+## The page totals
+
+xray sweeps the page when you start it, a few milliseconds at a time so the page stays
+responsive. The toolbar then counts findings by verdict: locked, missing, off-scale, drift
+and untokenised. "Missing" is short for missing token.
+
+Untokenised values are shown more quietly than the others, because a value that matches no
+token may be what you meant.
+
+The sweep looks at up to three elements per source location and at most 2,000 elements in
+total. The list says so if your page has more.
+
+## The findings list
+
+Select the totals to open the list. It is grouped by source location with the worst
+first. Where there is no source location, it is grouped by CSS rule.
+
+Choose an entry to scroll to that element and pin it. In the list, `↑` and `↓` move
+between entries, `Home` and `End` go to the first and last, and `Enter` chooses one.
+
+xray scans again when you flip an axis, when the page changes its own theme, and when
+stylesheets change. When the content of the page changes, it marks the totals as out of
+date and shows a Rescan button. It stops scanning on its own if a page keeps changing its
+styles.

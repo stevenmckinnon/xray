@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "setup",
+    "overlay",
     "what-it-reports",
     "how-it-works",
     "safety",

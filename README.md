@@ -1,43 +1,8 @@
 # xray
 
-A dev-time overlay that maps an element's **computed** styles back to your design tokens, and flags the values that only work in the theme you happen to be looking at.
+xray is an overlay for your dev server that maps an element's **computed** styles back to your design tokens. It flags the hardcoded values that are only right in the theme or density you are looking at.
 
-```
-button.hand-button                                    6 locked · 2 drift
-src/App.tsx:36:13
-
-mode     [dark] [light·]
-density  [high] [low] [medium·] [mobile] [touch]
-
-background-color  rgb(255, 255, 255)                            LOCKED
-  is --salt-container-primary-background at light only. That token
-  changes with mode — hardcoding it breaks dark.
-      dark    rgb(36, 37, 38)
-      light · rgb(255, 255, 255)
-
-height            28px                                          LOCKED
-  28px is --salt-size-base at medium only. This element is locked to
-  one density — it renders wrong at high, low, mobile, touch.
-      high     20px
-      low      36px
-      medium · 28px
-      mobile   44px
-      touch    44px
-
-padding (right, left)  8px                                      LOCKED
-  8px is --salt-spacing-100 at medium only.
-      high 4px · low 12px · medium · 8px · mobile 16px · touch 16px
-
-border-width      1px                                            DRIFT
-  1px is exactly --salt-size-divider-strokeWidth. Same value today,
-  but it will not follow the token.
-```
-
-Every other token linter works on source text, so it can tell you that `padding: 8px` isn't a `var()`. None of them can tell you that `8px` **is** `--salt-spacing-100`, that the token resolves to four different values across four densities, and that this element is therefore correct at exactly one of them. That needs the cascade resolved, which needs a browser.
-
-**[xray-styles.vercel.app](https://xray-styles.vercel.app)** runs xray on itself — the page has its own theme and density axes, so you can inspect it and watch it find them.
-
-📖 **[Documentation](https://xray-styles.vercel.app/docs)** — setup, the five verdicts, how discovery works, the CLI, and the changelog.
+**[Live demo](https://xray-styles.vercel.app)** · **[Documentation](https://xray-styles.vercel.app/docs)** · **[Changelog](CHANGELOG.md)**
 
 ## Install
 
@@ -45,23 +10,26 @@ Every other token linter works on source text, so it can tell you that `padding:
 npm install -D @stevenmckinnon/xray
 ```
 
-**Vite:**
+## Start in 30 seconds
+
+**Vite** (5, 6 or 7):
 
 ```ts
 // vite.config.ts
-import xray from "@stevenmckinnon/xray";
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import xray from '@stevenmckinnon/xray';
 
 export default defineConfig({
   plugins: [xray(), react()],
 });
 ```
 
-**Next.js** takes two lines, because Next has no hook for injecting a script into
-the document the way Vite does:
+**Next.js** (15 or later) takes two pieces:
 
 ```ts
 // next.config.ts
-import { withXray } from "@stevenmckinnon/xray/next";
+import { withXray } from '@stevenmckinnon/xray/next';
 
 export default withXray({
   // your config
@@ -70,97 +38,220 @@ export default withXray({
 
 ```tsx
 // app/layout.tsx
-import { Xray } from "@stevenmckinnon/xray/next/client";
+import { Xray } from '@stevenmckinnon/xray/next/client';
 
-// ...inside <body>, once:
-<Xray />;
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        {children}
+        <Xray />
+      </body>
+    </html>
+  );
+}
 ```
 
-`withXray` wires up the source transform so findings link back to the line of JSX
-that produced them; `<Xray />` boots the overlay and renders nothing. Options live
-on the component (`<Xray hotkey="alt+f8" />`).
+Start your dev server and press `⇧⌘X` (`Ctrl+Shift+X` on Windows and Linux). Point at an element to inspect it. Click to pin it.
 
-Verified on Next 16.3 with **both** dev bundlers — Turbopack, which is the default,
-and `next dev --webpack`. Requires Next 15 or later.
+There is no token list to write. xray reads your stylesheets, finds your tokens and works out which themes and densities you have.
 
-`⇧⌘X` (`Ctrl+Shift+X` off Apple) to toggle. Hover to inspect, click to pin, `Esc` to release. The dev server prints the binding on start, so you never have to guess:
+## What you see
+
+This is what the panel says about a hand-written button in [`playground/`](playground), with three of its eight findings shown:
 
 ```
-  ➜  Local:   http://localhost:5173/
-  ➜  xray:    ⇧⌘X
+button.hand-button                6 locked · 1 drift · 1 untokenised
+src/App.tsx:36:13
+
+mode     dark  [light]
+density  high  low  [medium]  mobile  touch
+
+background-color   rgb(255, 255, 255)                         Locked
+  rgb(255, 255, 255) is --salt-container-primary-background at light
+  only. That token changes with mode: hardcoding it breaks dark.
+  --salt-container-primary-background                           Copy
+  dark rgb(36, 37, 38) · light rgb(255, 255, 255)
+
+height             28px                                       Locked
+  28px is --salt-size-base at medium only. This element is locked to
+  one density: it renders wrong at high, low, mobile, touch.
+  --salt-size-base                                              Copy
+  high 20px · low 36px · medium 28px · mobile 44px · touch 44px
+
+border-width       1px                                         Drift
+  1px is exactly --salt-size-divider-strokeWidth. Same value today,
+  but it will not follow the token.
+  --salt-size-divider-strokeWidth                               Copy
 ```
 
-Neither integration exists in a production build. The Vite plugin is
-`apply: 'serve'`; `withXray` returns your config untouched outside development, and
-`<Xray />` loads the client through a dynamic import inside a `NODE_ENV` guard, so the
-86kB behind it is never emitted. CI builds
-[`playground-next/`](playground-next) on both bundlers and searches the output for it,
-because an unfetched chunk is otherwise invisible.
+A linter that reads source can tell you `28px` is not a `var()`. It cannot tell you that `28px` is `--salt-size-base`, or that the token has five values across five densities. That needs a resolved cascade, so xray asks the browser.
 
-## What it reports
+## What the verdicts mean
 
-|                |                                                                                                                                                       |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **locked**     | The literal equals a token that _varies_ across a theme, mode or density axis. Correct in the variant you are viewing, wrong in the others.           |
-| **off-scale**  | Within a pixel, or perceptually within ΔE 0.02, of a token — but not equal to it. Close enough that nobody sees it, far enough to escape every theme. |
-| **drift**      | Equals a token that never varies. Nothing breaks; it just won't follow the token when the token moves.                                                |
-| **unresolved** | A `var()` pointing at a custom property that is not in scope at this element. The declaration is silently dropped, or the fallback renders.                                 |
-| **ok**         | Tokenised.                                                                                                                                            |
+| Panel | CLI | JSON `kind` | Severity | Meaning |
+| --- | --- | --- | --- | --- |
+| **Locked** | `LOCKED` | `variant-locked` | high | Equals a token that changes with a theme, mode or density. Right in the variant you are viewing, wrong in the ones listed. |
+| **Missing token** | `UNRESOLVED` | `unresolved` | high or medium | A `var()` names a token that is not in scope here. High when the declaration is dropped, medium when a fallback value renders. |
+| **Off-scale** | `OFF-SCALE` | `off-scale` | medium | Close to a token but not equal to it: within 1px, or within ΔE 0.02 for a colour. |
+| **Drift** | `DRIFT` | `literal` | low | Equals a token, and nothing is wrong today. It will not follow the token when the token changes. |
+| **Untokenised** | `UNTOKENISED` | `untokenized` | low | Matches no token named for this property. This may be what you meant. |
+| **Tokenised** | not listed | `tokenized` | ok | The value comes from a token. |
 
-Findings only appear for properties the author actually set — browser defaults are not your problem. Per-side longhands collapse: four identical corners are one `border-radius` row, and `padding: 8px 16px` is two rows, not four.
+Only values someone wrote are reported. Browser defaults are not. Matching sides collapse, so four equal corners are one `border-radius` row.
 
-## Everything else is in the docs
+[More on the verdicts](https://xray-styles.vercel.app/docs/what-it-reports)
 
-The interesting parts are too long for a README, so they live at
-**[xray-styles.vercel.app/docs](https://xray-styles.vercel.app/docs)**:
+## Using the overlay
 
-| | |
+**The toolbar** stays on screen while xray is active. It shows the page totals, whether you are inspecting or have an element pinned, and an Exit button. While xray is active, clicks go to xray and not to your page.
+
+| Input | What it does |
 | --- | --- |
-| [How it works](https://xray-styles.vercel.app/docs/how-it-works) | Why there is no adapter for your design system: tokens resolved by probing the browser, axes discovered from stylesheet disagreement, the cascade modelled rather than guessed. |
-| [Not breaking your app](https://xray-styles.vercel.app/docs/safety) | What gets inserted into your DOM and how it is unwound, plus what xray admits it cannot see. |
-| [In CI](https://xray-styles.vercel.app/docs/ci) | `xray record`, baselines that survive editing, and exit codes. |
-| [Reference](https://xray-styles.vercel.app/docs/reference) | Every option, the console API, and the honest list of limitations. |
-| [Changelog](https://xray-styles.vercel.app/docs/changelog) | Generated from `CHANGELOG.md`. |
+| `⇧⌘X` / `Ctrl+Shift+X` | Start or exit |
+| Click | Pin an element. Click another to move the pin, or the same one to release it |
+| `↑` `↓` | With an element pinned, go to its parent or first child |
+| `←` `→` | With an element pinned, go to its previous or next sibling |
+| `Tab` | Move focus into the panel, or to the page totals when nothing is pinned |
+| `Esc` | Close the findings list, then unpin, then exit |
+| Tap | On a touch screen, inspect and pin. Below 480px wide, the panel is a sheet at the edge of the screen |
 
-## The hotkey
+**Copy** puts `var(--token)` on your clipboard. **The source line** opens your editor at that line, on Vite and Next.js dev servers. Anywhere else it copies the path. **The variant chips** switch the page itself to another theme or density.
 
-`⇧⌘X` toggles the overlay — `Ctrl+Shift+X` off Apple. Hover to inspect, click to
-pin, `Esc` to release. The dev server prints the binding on start:
+**The page totals** count every finding by verdict: locked, missing, off-scale, drift and untokenised. Select them to open the findings list, grouped by source location with the worst first. Choosing an entry scrolls to that element and pins it. When the page changes after a scan, the toolbar offers a rescan.
 
+[More on the overlay](https://xray-styles.vercel.app/docs/overlay)
+
+## Themes and densities
+
+xray calls each thing that varies an axis. It finds them by reading which selectors give one token different values:
+
+- A class, such as `.dark`, or a set of density classes.
+- An attribute, such as `[data-mode='dark']`.
+- The system colour scheme, from `@media (prefers-color-scheme)` or `light-dark()`. This is the `scheme` axis, with the variants `light` and `dark`.
+
+A class or attribute has to change at least three tokens to count. If your dark mode changes only two, set `axisMinTokens: 2`. `__xray.diagnose().dismissedAxes` lists what the threshold left out.
+
+## Options
+
+```ts
+xray({
+  hotkey: 'mod+shift+x', // a string, an array of strings, or false
+  source: true, // link findings to the line of JSX
+  lengthTolerance: 1, // px within which a length is off-scale
+  colorTolerance: 0.02, // the same for colours, as OKLab distance
+  axisMinTokens: 3, // tokens a selector must change to count as an axis
+  // axes: [['[data-mode=light]', '[data-mode=dark]']], // only if discovery misses one
+});
 ```
-  ➜  Local:   http://localhost:5173/
-  ➜  xray:    ⇧⌘X
-```
 
-Rebind it with `hotkey`, disable it with `hotkey: false`, or bind several at once.
-Bindings are parsed when the server starts, so a typo is an error you can see rather
-than a key that quietly does nothing — see
-[Setup](https://xray-styles.vercel.app/docs/setup#the-hotkey).
+In Next.js, pass them as props to `<Xray />`, except `source`, which goes in the second argument to `withXray`.
 
-## In CI, briefly
+`mod` is Cmd on a Mac and Ctrl elsewhere. `'shift shift'` means tap Shift twice. The dev server prints the binding when it starts, and a binding it cannot parse is an error at startup.
+
+## In CI
+
+`xray record` opens a page in headless Chromium, sweeps it, and compares the result with a baseline you commit. It needs [Playwright](https://playwright.dev), an optional peer dependency that nothing else in xray uses.
 
 ```bash
-xray record http://localhost:5173 --baseline xray.baseline.json
+npm install -D playwright
+npx playwright install chromium
 ```
 
-Exit `0` when nothing new appeared, `1` when it did, `2` when the sweep could not
-run. Playwright is an optional peer dependency, needed only by this command.
-[Full guide](https://xray-styles.vercel.app/docs/ci).
+With your dev server running, record the baseline once and commit it:
+
+```bash
+npx xray record http://localhost:5173 --baseline xray.baseline.json --update-baseline
+```
+
+After that, compare against it:
+
+```bash
+npx xray record http://localhost:5173 --baseline xray.baseline.json
+```
+
+```
+New (1):
+  + LOCKED      src/Card.tsx:5
+      margin-top: 8px - 8px is --spacing-100 at medium only. This element is locked to one density: it renders wrong at high, low.
+
+Failing: 1 new finding. Fix it, or re-record with --update-baseline.
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | No new findings at or above `--fail-on`, which is `high` by default. Also every run without a baseline |
+| `1` | New findings at or above `--fail-on` |
+| `2` | The run could not happen: a bad option, an unreachable page, no browser, an unreadable baseline |
+
+`--format json` prints JSON for a script. `--format github` prints annotations that GitHub shows on the lines of a pull request. A workflow that uses it:
+
+```yaml
+name: xray
+on: pull_request
+
+jobs:
+  xray:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Start the dev server
+        run: |
+          npm run dev -- --port 5173 &
+          timeout 60 bash -c 'until curl -sf http://localhost:5173 > /dev/null; do sleep 1; done'
+      - name: Check for new findings
+        run: npx xray record http://localhost:5173 --wait "#root > *" --baseline xray.baseline.json --format github
+```
+
+`--wait` takes a selector that exists once your app has rendered. Run `npx xray --help` for every option, or read the [CI guide](https://xray-styles.vercel.app/docs/ci).
 
 ## Console API
 
+`window.__xray` works with the overlay open or closed:
+
 ```js
-__xray.inspect(document.querySelector('.card')); // one element, no overlay needed
-__xray.record(); // sweep the page, aggregated by source location
-__xray.report(); // the same thing as text
+__xray.start(); // open the overlay
+__xray.stop(); // close it
+__xray.inspect(document.querySelector('.card')); // one element
+__xray.record(); // the whole page, aggregated by source location
+await __xray.recordAsync(); // the same recording, without blocking the page
+__xray.report(); // record(), as text
 __xray.diagnose(); // what xray can and cannot see
+__xray.refresh(); // read the stylesheets again
 ```
 
-## The repo
+`recordAsync` also takes `onProgress(done, total)` and an `AbortSignal` as `signal`. [Every option](https://xray-styles.vercel.app/docs/reference#console-api)
 
-- [`site/`](site) is the marketing page and the docs, and it is also a fixture: it declares two real variant axes, loads this exact client bundle, and leaves one component hardcoded on purpose. Press `⇧⌘X` on it and you are inspecting the page with the tool it documents.
-- [`playground/`](playground) is where the engine is exercised against `@salt-ds/theme`, a shadcn-style `oklch()` sheet, a shadow root, and a cross-origin stylesheet.
-- [`playground-next/`](playground-next) is the same idea for App Router, and the only place `withXray` and `<Xray />` are exercised the way a consumer writes them. It found three engine bugs the unit tests did not.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) covers the release flow and the one-time setup behind it.
+## Limits
+
+- **Vite and Next.js only.** Anywhere else, load `dist/client.js` yourself and call `__xrayClient.start()`.
+- **Lengths and colours only.** Shadows, gradients, transitions and font stacks are not checked. Neither are hardcoded `calc()` expressions and percentages.
+- **Cross-origin stylesheets** cannot be read, so values they set are not checked. The panel warns you when a page has one.
+- **Closed shadow roots** cannot be entered.
+- **Container query conditions** are not evaluated. A finding that depends on one carries a warning.
+- **The system colour scheme** is not modelled when it is handled by a cross-origin stylesheet, or only inside a shadow root. The panel warns you about both. When a page also has a `.dark` class or similar, that is the axis xray checks.
+- **Switching `scheme` in the panel** changes the page's own CSS. It does not reach `matchMedia()`, `<picture media>`, iframes or images.
+- **Switching a class or attribute** in the panel edits the DOM. Your framework may undo it on the next render, and exiting xray does not.
+
+[The full list](https://xray-styles.vercel.app/docs/reference#limitations)
+
+## Nothing reaches production
+
+The Vite plugin only applies to the dev server. `withXray` returns your config untouched outside development, and `<Xray />` loads the client behind a `NODE_ENV` check that both Next bundlers remove from a production build. CI builds [`playground-next/`](playground-next) with Turbopack and webpack and searches the output to confirm it.
+
+In development the client is about 220 kB (59 kB gzipped). It is not minified, so a stack trace through it can be read.
+
+## This repo
+
+- [`playground/`](playground): a Vite app with Salt's theme, an `oklch()` theme, a shadow root and a cross-origin stylesheet.
+- [`playground-next/`](playground-next): the same idea for the Next.js App Router.
+- [`site/`](site): the landing page and docs, which run xray on themselves.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): setup, checks and releases.
 
 MIT

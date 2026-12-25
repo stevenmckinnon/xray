@@ -18,7 +18,7 @@ export function stripAnsi(text: string): string {
   return text.replace(/\u001b\[[0-9;]*m/g, '');
 }
 
-const INSTALL_BROWSER = 'pnpm exec playwright install chromium';
+const INSTALL_BROWSER = 'npx playwright install chromium';
 
 export function describeFailure(raw: string, context: FailureContext): string {
   // Everything from the call log on describes Playwright's internals.
@@ -29,7 +29,7 @@ export function describeFailure(raw: string, context: FailureContext): string {
     return `Playwright is installed but its Chromium is not.\nRun: ${INSTALL_BROWSER}`;
   }
   if (/missing dependencies|error while loading shared libraries/i.test(message)) {
-    return `Chromium is installed but this system lacks libraries it needs.\nRun: pnpm exec playwright install --with-deps chromium`;
+    return `Chromium is installed but this system lacks libraries it needs.\nRun: npx playwright install --with-deps chromium`;
   }
 
   const net = /net::(ERR_[A-Z0-9_]+)/.exec(message)?.[1];

@@ -72,7 +72,7 @@ describe('describeFailure', () => {
     ['page.goto: Timeout 5000ms exceeded.', 'did not finish loading within 5000ms. Raise --timeout'],
     ['page.waitForSelector: Timeout 5000ms exceeded.', 'Nothing matching ".ready" became visible within 5000ms. Check the --wait selector'],
     ["page.waitForSelector: SyntaxError: The string '..x[' is not a valid XPath expression.\n    at Object.queryAll", 'is not a selector the browser understands'],
-    ["browserType.launch: Executable doesn't exist at /x/chrome\n╔════╗\n║ npx playwright install ║\n╚════╝", 'pnpm exec playwright install chromium'],
+    ["browserType.launch: Executable doesn't exist at /x/chrome\n╔════╗\n║ npx playwright install ║\n╚════╝", 'npx playwright install chromium'],
     ['browserType.launch: Host system is missing dependencies to run browsers.', '--with-deps'],
     ["page.addScriptTag: Executing inline script violates the following Content Security Policy directive", 'Content Security Policy'],
     ['page.evaluate: Execution context was destroyed, most likely because of a navigation', 'navigated away'],

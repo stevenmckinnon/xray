@@ -165,6 +165,12 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
         if (w.states.at(-1) !== bar.dataset.scan) w.states.push(bar.dataset.scan!);
       }).observe(bar, { attributes: true, attributeFilter: ['data-scan'] });
     });
+  /** Never let the page be still, so that the totals stay out of date. */
+  const keepChanging = () =>
+    page.evaluate(() => {
+      const extra = Object.assign(document.createElement('div'), { hidden: true });
+      setInterval(() => (extra.isConnected ? extra.remove() : document.body.append(extra)), 50);
+    });
   const scanned = () => page.locator('.toolbar[data-scan="done"]').waitFor();
   /** How many scans have finished. */
   const scans = () => page.evaluate(() => (window as never as Tracked).states.filter((s) => s === 'done').length);
@@ -328,7 +334,7 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
 
     it('fits a 320px screen with every control showing, clear of the list and the panel', async () => {
       await open({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
-      await page.evaluate(() => document.body.append(document.createElement('div')));
+      await keepChanging();
       await page.locator('.rescan').waitFor();
       const bar = await box('.toolbar');
       expect(bar.x).toBeGreaterThanOrEqual(0);
@@ -483,9 +489,10 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
       expect(await totals()).toEqual(await recorded());
     });
 
-    it('marks churn as stale and waits to be asked', async () => {
+    it('scans again after a burst of new content, and not for an animation or a clock', async () => {
       await open();
-      // An animation, a clock, and our own probing: none of them changes a finding.
+      const before = await totals();
+      // Nor for our own probing: none of them changes a finding.
       await page.evaluate(async () => {
         const el = document.querySelector<HTMLElement>('.b')!;
         for (let i = 0; i < 5; i++) {
@@ -494,6 +501,8 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
           await new Promise((r) => setTimeout(r, 10));
         }
       });
+      await page.waitForTimeout(400);
+      expect(await scans()).toBe(1);
       expect(await page.locator('.rescan').isVisible()).toBe(false);
 
       await page.evaluate(async () => {
@@ -502,12 +511,9 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
           await new Promise((r) => setTimeout(r, 10));
         }
       });
-      await page.waitForTimeout(400);
-      expect(await scans()).toBe(1);
-      expect(await page.locator('.totals').getAttribute('aria-label')).toContain('may be out of date');
-      const before = await totals();
-      await page.locator('.rescan').click();
       await page.waitForFunction(() => (window as never as Tracked).states.filter((s) => s === 'done').length === 2);
+      await page.waitForTimeout(400);
+      expect(await scans()).toBe(2);
       expect(await page.locator('.rescan').isVisible()).toBe(false);
       expect(await totals()).not.toEqual(before);
       expect(await totals()).toEqual(await recorded());
@@ -556,6 +562,95 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
       expect(await started()).toBe(12);
       await outOfDate();
     }, 30_000);
+
+    it('stops obliging a page that puts something new on it every 2.2 seconds, until asked', async () => {
+      await open({}, { clock: true });
+      const add = async (times: number) => {
+        for (let i = 0; i < times; i++) {
+          await page.evaluate(() => document.body.append(Object.assign(document.createElement('div'), { className: 'b' })));
+          await page.clock.runFor(2200);
+          await scanned();
+        }
+      };
+      await add(5);
+      expect(await started()).toBe(6);
+      expect(await page.locator('.rescan').isVisible()).toBe(false);
+      await add(8);
+      expect(await started()).toBe(6);
+      await outOfDate();
+      await page.locator('.rescan').click();
+      await page.clock.runFor(200);
+      await scanned();
+      expect(await started()).toBe(7);
+      expect(await page.locator('.rescan').isVisible()).toBe(false);
+    }, 30_000);
+
+    /** Every reading of the toolbar for `ms`, without repeats. */
+    const readings = (ms: number) =>
+      page.evaluate(async (ms) => {
+        const bar = document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector<HTMLElement>('.toolbar')!;
+        const seen: string[] = [];
+        const read = () => {
+          const now = `${bar.dataset.scan}${bar.querySelector<HTMLElement>('.rescan')!.hidden ? '' : ' rescan'}`;
+          if (seen.at(-1) !== now) seen.push(now);
+        };
+        read();
+        const watch = new MutationObserver(read);
+        watch.observe(bar, { subtree: true, childList: true, attributes: true });
+        await new Promise((r) => setTimeout(r, ms));
+        watch.disconnect();
+        return seen;
+      }, ms);
+
+    it('settles after one more scan when the page answers xray starting', async () => {
+      await open({}, { start: false });
+      // As React does on a page with a button for xray: once the first scan is under way.
+      await page.evaluate(() => {
+        const up = new MutationObserver(() => {
+          const bar = document.querySelector('[data-xray="overlay"]')?.shadowRoot?.querySelector('.totals');
+          if (!bar) return;
+          up.disconnect();
+          const scanning = new MutationObserver(() => {
+            if (!/%/.test(bar.textContent!)) return;
+            scanning.disconnect();
+            document.body.append(Object.assign(document.createElement('div'), { className: 'b', textContent: 'Stop inspecting' }));
+          });
+          scanning.observe(bar, { subtree: true, childList: true });
+        });
+        up.observe(document.documentElement, { childList: true, subtree: true });
+      });
+      await begin();
+      expect(await readings(2500)).toEqual(['scanning', 'done', 'scanning', 'done']);
+      expect(await started()).toBe(2);
+      expect(await totals()).toEqual(await recorded());
+    });
+
+    it('takes no notice of a page that copies its theme into the document, while xray looks at others', async () => {
+      const mirror = `<output class="now"><b>light</b></output><script>
+        window.told = 0;
+        const now = document.querySelector('.now');
+        const say = () => {
+          told++;
+          const theme = document.body.className + ' ' + document.body.getAttribute('data-density');
+          if (now.dataset.theme !== theme) { now.dataset.theme = theme; now.innerHTML = '<b>' + theme + '</b>'; }
+        };
+        say();
+        new MutationObserver(say).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-density'] });
+      </script>`;
+      await open({}, { start: false, html: FIXTURE.replace('</body>', `${mirror}</body>`) });
+      await begin();
+      expect(await readings(1500)).toEqual(['scanning', 'done']);
+      // It did hear of them, or this would show nothing.
+      expect(await page.evaluate(() => (window as never as { told: number }).told)).toBeGreaterThan(1);
+      await page.evaluate(() => window.__xray!.pin(document.querySelector('.b')!));
+      expect(await readings(600)).toEqual(['done']);
+
+      // A real switch is answered by the page, and both are one change.
+      await page.evaluate(() => document.body.classList.toggle('dark'));
+      expect(await readings(2000)).toEqual(['done', 'scanning', 'done']);
+      expect(await started()).toBe(2);
+      expect(await page.locator('.now').textContent()).toContain('dark');
+    });
 
     it('holds still while a page switches theme every 200ms, and scans when it stops', async () => {
       await open();
@@ -815,7 +910,7 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
 
     it('is headings, lists and named buttons', async () => {
       await open();
-      await page.evaluate(() => document.body.append(document.createElement('div')));
+      await keepChanging();
       await page.locator('.rescan').waitFor();
       await openList();
       expect(await page.getByRole('region', { name: 'Page findings' }).count()).toBe(1);

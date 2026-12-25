@@ -89,12 +89,11 @@ describe.skipIf(!chromium)('leaving out what is deliberate', () => {
     expect(await count()).toHaveLength(4);
   }, 40_000);
 
-  it('offers to scan again when the attribute changes', async () => {
+  it('scans again when the attribute changes', async () => {
     page = await openPage(browser, HTML);
     await count();
     expect(await page.locator('.rescan').isVisible()).toBe(false);
     await mark('qr');
-    await page.locator('.rescan').click();
     await expect.poll(() => page.locator('.totals').textContent()).toContain('2 locked');
   }, 30_000);
 
@@ -169,7 +168,6 @@ describe.skipIf(!chromium)('leaving out what is deliberate', () => {
     expect(await page.locator('.panel').innerText()).toContain('locked');
     await mark('qr', null);
     // As for a class that changes, the panel catches up with the next scan.
-    await page.locator('.rescan').click();
     await line.waitFor({ state: 'detached' });
   }, 30_000);
 });

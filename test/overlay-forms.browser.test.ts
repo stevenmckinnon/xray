@@ -78,17 +78,20 @@ describe.skipIf(!chromium)('a form whose controls are named after its properties
       await page.keyboard.press(key);
       await note(key);
     }
-    // Another like it arrives, and changes, which xray has to read to know that it is out of date.
-    await page.evaluate(() => {
+    // Another like it arrives, and changes, which xray has to read to know that a scan is due.
+    await page.evaluate(async () => {
+      const bar = document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector<HTMLElement>('.toolbar')!;
+      // Observed, because on a page this small it can be over within a frame.
+      const again = new Promise<void>((resolve) => {
+        new MutationObserver(() => bar.dataset.scan === 'done' && resolve()).observe(bar, { attributeFilter: ['data-scan'] });
+      });
       const second = document.importNode(document.querySelector('.frm')!, true);
       document.querySelector('main')!.append(second);
       Element.prototype.setAttribute.call(second, 'class', 'other dark');
+      await again;
     });
-    await page.locator('.toolbar .rescan').waitFor();
     await press(page, '.panel .chip[aria-pressed="false"]');
     await note('flip');
-    // Scanned again, that is: it stops offering to.
-    await page.locator('.toolbar[data-scan="done"] .rescan').waitFor({ state: 'hidden' });
     await scanned(page);
     await page.keyboard.press('Escape');
     await note('unpin');

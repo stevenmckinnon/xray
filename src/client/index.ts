@@ -169,7 +169,7 @@ class Xray implements XrayApi {
   /** What the toolbar says about the scan. */
   private said: Scan | null = null;
   private result: ScanResult | null = null;
-  /** The page has changed since the running or last scan started. */
+  /** The page has changed since the running scan started, or since the last one with no other due soon. */
   private stale = false;
   private reportedError = false;
   active = false;
@@ -330,10 +330,12 @@ class Xray implements XrayApi {
         records.some(({ type, target }) => type === 'attributes' && axis.variants.filter((v) => matchesVariant(target as Element, v)).length > 1),
       );
       if (mixed) this.scheduleRefresh(cause);
-    } else if (change.content && !this.stale) {
-      this.stale = true;
-      // One in flight finds out when it finishes.
-      if (this.said?.state === 'done') this.say({ ...this.said, stale: true });
+    } else if (change.content) {
+      // Findings so far are still findings, so a scan that is under way may finish, and then
+      // looks again. Many pages change as xray starts, if only to say that it has.
+      if (this.said?.state === 'scanning' && !this.scanTimer) this.stale = true;
+      // With none left to give, saying so once is enough.
+      else if (!this.stale || this.pageScans < PAGE_SCANS) this.scheduleScan(cause);
     }
   }
 
@@ -629,6 +631,10 @@ class Xray implements XrayApi {
         // Written for someone looking at one element, and no news on a whole page.
         warnings: recording.warnings.filter((w) => !w.startsWith('This element')),
       };
+      // Out of date only where that is not about to be put right.
+      const moved = this.stale;
+      this.stale = false;
+      if (moved) this.scheduleScan('page');
       this.say({ state: 'done', result: this.result, stale: this.stale });
       // Shadow roots are found by scanning, and changes inside them count too.
       this.watch();

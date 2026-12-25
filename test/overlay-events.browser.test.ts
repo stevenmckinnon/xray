@@ -670,7 +670,11 @@ describe.skipIf(!chromium)('the page and xray sharing input, in a real browser',
     it.each([[320, 568], [390, 844], [768, 1024]])('are at least 44px both ways on a %i by %i screen', async (width, height) => {
       await open(FINDINGS, { ...PHONE, viewport: { width, height } });
       await page.locator('.toolbar[data-scan="done"]').waitFor();
-      await page.evaluate(() => document.body.append(document.createElement('div')));
+      // A page that is never still, which is what it takes to be offered a rescan.
+      await page.evaluate(() => {
+        const extra = Object.assign(document.createElement('div'), { hidden: true });
+        setInterval(() => (extra.isConnected ? extra.remove() : document.body.append(extra)), 50);
+      });
       await page.locator('.toolbar .rescan').waitFor();
       expect(await small()).toEqual([]);
 

@@ -121,7 +121,7 @@ Hardcoded colours are judged against your base theme: the values your tokens hav
 
 **Copy** puts `var(--token)` on your clipboard. **The source line** opens your editor at that line, on Vite and Next.js dev servers. Anywhere else it copies the path. **The variant chips** switch the page itself to another theme or density.
 
-**The page totals** count every finding by verdict: locked, missing, off-scale, drift and untokenised. Select them to open the findings list, grouped by source location with the worst first. Choosing an entry scrolls to that element and pins it. When the page changes after a scan, the toolbar offers a rescan.
+**The page totals** count every finding by verdict: locked, missing, off-scale, drift and untokenised. Select them to open the findings list, grouped by source location with the worst first. Choosing an entry scrolls to that element and pins it. When the page changes, xray scans again. If it keeps changing, the toolbar offers a rescan instead.
 
 [More on the overlay](https://xray-styles.vercel.app/docs/overlay)
 

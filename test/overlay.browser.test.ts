@@ -581,18 +581,17 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
       await scanned();
       await flip();
       await scanned();
-      await page.evaluate(() => document.body.append(document.createElement('p')));
-      await page.locator('.toolbar .rescan').click();
-      await scanned();
-      // One the page brings about, which starts in its own time and can be over in a few frames.
-      await page.evaluate(() => {
-        const w = window as never as { scans: string[] };
-        w.scans = [];
-        const toolbar = document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector<HTMLElement>('.toolbar')!;
-        new MutationObserver(() => w.scans.push(toolbar.dataset.scan!)).observe(toolbar, { attributeFilter: ['data-scan'] });
-        document.head.append(document.createElement('style'));
-      });
-      await expect.poll(() => page.evaluate(() => (window as never as { scans: string[] }).scans.at(-1))).toBe('done');
+      // Two the page brings about, which start in their own time and can be over in a few frames.
+      for (const name of ['p', 'style']) {
+        await page.evaluate((name) => {
+          const w = window as never as { scans: string[] };
+          w.scans = [];
+          const toolbar = document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector<HTMLElement>('.toolbar')!;
+          new MutationObserver(() => w.scans.push(toolbar.dataset.scan!)).observe(toolbar, { attributeFilter: ['data-scan'] });
+          (name === 'p' ? document.body : document.head).append(document.createElement(name));
+        }, name);
+        await expect.poll(() => page.evaluate(() => (window as never as { scans: string[] }).scans.at(-1))).toBe('done');
+      }
       expect(await tag()).toBe('button.a');
       expect(await spoken()).toEqual([PINNED]);
     });

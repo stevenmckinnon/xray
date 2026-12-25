@@ -27,10 +27,12 @@ describe('the Vite peer range', () => {
 });
 
 describe('the tarball', () => {
-  // Built by `pretest`. npm 10 and 11 both print this list as JSON.
-  const packed = JSON.parse(
+  // Built by `pretest`. npm 10 and 11 print a list with one entry. npm 12 prints an object keyed by
+  // package name, and the release workflow runs the newest npm, so both are read.
+  const report = JSON.parse(
     execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: root, encoding: 'utf8' }),
-  )[0].files.map((file: { path: string }) => file.path) as string[];
+  ) as Record<string, { files: { path: string }[] }>;
+  const packed = Object.values(report)[0]!.files.map((file) => file.path);
 
   it('holds the build and nothing else', () => {
     expect(packed.filter((path) => !path.startsWith('dist/')).sort()).toEqual(['LICENSE', 'README.md', 'package.json']);

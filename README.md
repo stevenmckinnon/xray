@@ -247,7 +247,7 @@ __xray.refresh(); // read the stylesheets again
 
 The Vite plugin only applies to the dev server. `withXray` returns your config untouched outside development, and `<Xray />` loads the client behind a `NODE_ENV` check that both Next bundlers remove from a production build. CI builds [`playground-next/`](playground-next) with Turbopack and webpack and searches the output to confirm it.
 
-In development the client is about 290 kB (79 kB gzipped). It is not minified, so a stack trace through it can be read.
+In development the client is about 300 kB (81 kB gzipped). It is not minified, so a stack trace through it can be read.
 
 ## This repo
 

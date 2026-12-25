@@ -53,9 +53,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 that produced them. `<Xray />` boots the overlay and renders nothing. Options go on
 the component: `<Xray hotkey="alt+f8" />`.
 
-It works with both dev bundlers: Turbopack, which is the default, and
-`next dev --webpack`. Requires Next 15 or later, and is tested on Next 16.3. On Next 15.0 to
-15.2, source links [need webpack](/docs/reference#limitations).
+Requires Next.js 15 or later, with Turbopack or webpack. Tested on Next 15.0 to 15.3, 15.5,
+16.0 and 16.5. On 15.0 to 15.2 with Turbopack, Next lists `turbo` under Experiments when it
+starts. That is the only key those versions read loader rules from, so xray has to set it.
 
 `withXray` takes a config object, a function or an async function, and returns the same
 type. If you have your own Turbopack or webpack loaders for `.tsx` and `.jsx` files, they
@@ -77,7 +77,7 @@ at build time, so it drops the import and the client is never emitted.
 This is checked in CI. `playground-next` is built on both bundlers and the output is
 searched for strings that only the client contains.
 
-In development the client is about 290 kB, or 79 kB gzipped. It is not minified, so a
+In development the client is about 300 kB, or 81 kB gzipped. It is not minified, so a
 stack trace through it can be read.
 
 <Callout type="info" title="Running it on a deployed site, or with another bundler">

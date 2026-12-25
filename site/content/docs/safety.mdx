@@ -43,6 +43,25 @@ No frame is painted in the other theme. Your page can still notice:
 - A custom element that observes the attribute gets `attributeChangedCallback` twice.
 - A `MutationObserver` sees the changes.
 
+Opening xray, `inspect()` and `record()` do not move your page's scroll position. On a page
+with size containers (`container-type`) or anchor positioning, the browser has to lay the page
+out before it can say how anything is styled. A shorter layout in the other theme can then
+move what you have scrolled. xray puts it back exactly before anything is painted. The most
+your page can notice is a `scroll` or `scrollend` event for a scroller that has not moved.
+
+When xray cannot be sure of putting it back, it does not look at other themes, and
+[says so in a warning](/docs/reference#limitations). It cannot see a scroller inside a closed
+shadow root, so one of those could lose its place.
+
+## What it listens to
+
+Until you use it, xray registers one listener, for its hotkey. The first time you start it or
+ask it something, it adds two passive listeners, for `scroll` and `scrollend`, to know whether
+the page is being scrolled. `stop()` removes them. If you only use the console, they stay
+until you call `__xray.stop()` or `__xray.invalidate()`.
+
+The overlay adds the rest of its listeners when it opens, and removes them when you exit.
+
 ## While the overlay is open
 
 xray adds one element at the end of `<html>`, after `<body>`, with its panel and toolbar in a

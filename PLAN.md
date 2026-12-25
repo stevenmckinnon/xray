@@ -324,11 +324,11 @@ size, sweep speed, the Salt sample) are re-measured.
 
 - Wider framework support: Astro, SvelteKit, Nuxt, Remix, and plain webpack or Rspack.
 - Only run in Chromium. Firefox and Safari are not tested, including the overlay's `z-index` fallback for browsers without the Popover API.
-- Vite 5 and 6 are claimed and not run in CI, which covers 7 and 8. Next is only run on 16.3.
-- Next 15.0 to 15.2 do not know the `turbopack` config key, so there are no source links with Turbopack.
+- Vite 5 and 6 are claimed and not run in CI, which covers 7 and 8. CI runs Next 16.3 only; 15.0 to 15.3, 15.5, 16.0 and 16.5 were run by hand.
 - Source links are stamped relative to the Vite root, while Vite's open-in-editor resolves from the working directory. `vite some-folder` gives links that do not open.
 - Next has no HMR hook like Vite's, so a console `inspect()` can be stale after a CSS edit while xray is off.
 - xray cannot see inside iframes or closed shadow roots.
 - Pinch zoom and real screen readers are not tested.
-- The type of `diagnose().dismissedAxes` lacks the `why` that is returned.
+- With `"moduleResolution": "node"`, TypeScript does not find the types of the `next`, `next/client` and `client` exports.
+- On a page with size containers or anchors, a scroller inside a closed shadow root can lose its place.
 - The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.

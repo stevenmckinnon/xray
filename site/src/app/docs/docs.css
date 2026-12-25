@@ -144,6 +144,12 @@
   overflow-wrap: anywhere;
 }
 
+/* In a table they stay whole: the column would shrink to a few letters, and a flag would split
+   at its hyphens. The table scrolls sideways in Fumadocs' own box when it has to. */
+#nd-docs-layout :is(td, th) code {
+  white-space: nowrap;
+}
+
 /* These two are flush with a clipped or full-width edge, so the ring goes inside them. */
 #nd-docs-layout .code-scroll:focus-visible,
 #nd-docs-layout [data-toc-popover-trigger]:focus-visible {

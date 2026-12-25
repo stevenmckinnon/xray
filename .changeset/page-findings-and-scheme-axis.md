@@ -40,6 +40,7 @@ Existing options and exit codes keep their meaning. Recordings gain optional fie
 
 - Works with Vite 8, with any Vite `base`, and when a backend serves the HTML.
 - `withXray` takes a config function as well as an object, and keeps your own Turbopack and webpack loaders for `.tsx` and `.jsx`.
+- Next 15.0 to 15.2 no longer warn about the config, and get source links with Turbopack.
 - Elements that are not DOM elements, such as React Three Fiber's `<mesh>`, are no longer stamped with a source attribute.
 
 **Fixed: overlay**
@@ -47,6 +48,8 @@ Existing options and exit codes keep their meaning. Recordings gain optional fie
 - Works while a modal dialog, popover or fullscreen element is open, and after the page replaces `<body>`.
 - Placed correctly under `transform`, `filter` and `zoom`, and on right-to-left pages.
 - Double, right and middle clicks and the keys xray uses no longer reach your page. Disabled controls can be pinned.
+- Forms with controls named after element properties, such as `<input name="parentNode">`, no longer hang or break xray.
+- Screen readers hear a change once.
 
 **Fixed: engine**
 
@@ -55,6 +58,7 @@ Existing options and exit codes keep their meaning. Recordings gain optional fie
 - CSS nesting, `@scope`, `@layer` order, `!important` in layers, logical properties and escaped Tailwind class names are read correctly.
 - Every declaration xray names is checked against what the browser computed, where layout allows it.
 - `var(--a, var(--b))` is tokenised when `--b` is in scope, and coincidental matches are no longer suggested.
+- A scrolled page is not moved, and gets the same verdicts as at the top.
 - Sweeps are faster on large pages, and skip what dev servers add to the page.
 
 **Fixed: CLI**

@@ -89,10 +89,16 @@ The `./client` export is a script for a `<script>` tag, not a module to import a
 
 ```js
 const report = __xray.inspect(document.querySelector('.card'));
-report.counts; // { high: 1, medium: 0, low: 1, ok: 1 }
-report.findings; // each with prop, kind, severity, tokens, variants, message
+report.counts; // findings at each severity: { high: 1, medium: 0, low: 1, ok: 1 }
+report.findings; // each with prop, kind, severity, tokens, message
 report.warnings; // what limits how far to trust it
 ```
+
+A finding can also carry these, which are `null` when there is nothing to say:
+
+- `specified`: what the author wrote, and the rule it came from.
+- `nearest`: the closest token, when none has exactly this value.
+- `variants`: what the token is in each variant of the axis that changes it. `wrongIn` lists the variants where the value would be wrong.
 
 ### record
 
@@ -163,7 +169,7 @@ reported against the line where you used the component.
 
 - **Vite and Next.js only.** There is no webpack or Rspack integration. Elsewhere, [load the client yourself](/docs/setup#neither-integration-ships-to-production), without source links.
 - Source links need JSX in a `.jsx` or `.tsx` file. Vue and Svelte templates are not stamped.
-- Next 15.0 to 15.2 do not know the `turbopack` config key. Next prints a warning about it, and there are no source links with Turbopack. webpack is not affected.
+- With TypeScript's older `"moduleResolution": "node"`, the types for `@stevenmckinnon/xray/next`, `/next/client` and `/client` are not found. `bundler`, which create-next-app sets, works.
 - Vite opens files relative to the folder you started it in, not its `root`. If you run `vite some-folder` from elsewhere, the source line in the panel does not open your editor.
 - In Next.js, `inspect()` in the console can be out of date after a CSS edit if xray is off and you have used it before. Run `__xray.refresh()` first. Starting the overlay always reads the stylesheets again.
 - In a browser without the Popover API, a dialog can cover the overlay, and a `transform` or `filter` on `<html>` can misplace it.
@@ -181,6 +187,8 @@ reported against the line where you used the component.
 - Rules in cross-origin stylesheets are invisible, so values they set are not checked, and a value they override may be reported as if it applied. The panel warns when this applies. Token values are unaffected, because the browser resolves those.
 - Closed shadow roots and iframes cannot be entered.
 - Container query conditions are not evaluated. A rule whose value disagrees with the browser is dropped. A finding that still depends on one carries a warning.
+- On a page with size containers or anchor positioning, xray does not look at other themes while something scrolled there uses `scroll-snap-type`, while the page is being scrolled, or after a scroller did not go back to its place. A warning says so. See [seeing another variant](/docs/safety#seeing-another-variant).
+- On such a page, if it is scrolled and `inspect()` or `record()` is the first thing you call, xray may not know yet whether the page is still. It says so and leaves the other themes out, so call it again. `recordAsync()` and the overlay's scan wait instead.
 - When several `@scope` blocks style one element, which one is nearer is not taken into account.
 
 **The colour scheme**

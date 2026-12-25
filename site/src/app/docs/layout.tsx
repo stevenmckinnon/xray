@@ -1,4 +1,5 @@
 import { Instruments } from '@/components/Instruments';
+import { NPM, REPO } from '@/lib/site';
 import { source } from '@/lib/source';
 import { DocsLayout } from 'fumadocs-ui/layouts/docs';
 import { RootProvider } from 'fumadocs-ui/provider/next';
@@ -43,6 +44,14 @@ export default function Layout({ children }: { children: ReactNode }) {
           footer: (
             <div className="docs-instruments">
               <Instruments />
+              <ul className="site-links">
+                <li>
+                  <a href={NPM}>npm</a>
+                </li>
+                <li>
+                  <a href={REPO}>GitHub</a>
+                </li>
+              </ul>
             </div>
           ),
         }}

@@ -20,6 +20,14 @@ Before `dev` and `build`, two scripts generate files that git ignores:
   `@stevenmckinnon/xray` package into `public/xray-client.js`. It is the published package,
   not the source next door, so the demo runs what a user would install.
 
+To see the site with a client that is not published yet, build the package in the repo root
+and point `XRAY_CLIENT` at the bundle. The path is relative to `site/`. Leave it unset for
+anything you deploy.
+
+```bash
+XRAY_CLIENT=../dist/client.js pnpm build
+```
+
 `next start` does not serve a static export. To look at `out/`, use a server that maps
 `/docs/setup` to `docs/setup.html`, such as `npx serve out`.
 
@@ -33,14 +41,15 @@ Before `dev` and `build`, two scripts generate files that git ignores:
 | `content/docs/*.mdx` | The docs themselves. `meta.json` sets their order |
 | `src/lib/site.ts` | The canonical origin and the share tags every page uses |
 | `src/lib/appearance.ts` | The theme and density switches, which store their state on `<html>` |
-| `src/lib/xray-client.ts` | Knowing when the client bundle has arrived |
+| `src/lib/xray-client.ts` | Loading the client, and knowing when its overlay is on the page |
 
 ## The page is the fixture
 
 Nothing here is a mock. `src/app/globals.css` declares two real variant axes,
 `[data-theme]` (blueprint / paper) and `[data-density]` (tight / regular / loose), and
 every page loads the actual xray client once the browser is idle. Press `⇧⌘X`, or tap
-shift twice, and you are inspecting the marketing page with the tool it markets.
+shift twice, and you are inspecting the marketing page with the tool it markets. The
+"Inspect this page" button does the same and pins the overlay to Forked.
 
 Three things are deliberate:
 
@@ -48,8 +57,9 @@ Three things are deliberate:
   `#0f131a`, `#2b3341` and `#e6e9ef` each equal a token at `regular` density in the
   `blueprint` theme, and none of them follow. xray reports five variant-locked findings on
   it. Do not "fix" it.
-- **Each verdict card carries a live specimen** with one value chosen to earn that verdict
-  from the real engine. The table in `src/components/VerdictSpecimen.tsx` says which.
+- **Each verdict carries a live specimen** with one value chosen to earn that verdict from
+  the real engine, at every theme and density. The table in
+  `src/components/VerdictSpecimen.tsx` says which, and why two of them pin a variant.
 - **Token names are semantic** (`--control-height`, `--radius-control`,
   `--surface-raised`, `--text-primary`) because xray ranks candidate tokens by how well
   the name fits the property. Rename them to `--c-h` and the panel output gets noticeably
@@ -62,16 +72,22 @@ result in the console, at blueprint and regular:
 __xray.inspect(document.querySelector('.btn-forked')).counts; // high: 5
 ```
 
-Because the demo *is* the tool, it cannot drift from it.
+**The page has to pass its own tool.** Outside those deliberate elements every length and
+colour is a `var()`, so add a token before you add a number. To check, at each theme and
+density:
 
-## The panels are generated, not typed
+```js
+__xray.record({ perSource: 1e6, maxElements: 1e6 }).totals;
+```
 
-The hero panel is live: `LivePanel.tsx` inspects `.btn-forked` and renders the answer, and
-takes it again whenever the theme or density changes. Until the client arrives it shows
-`src/data/landing-report.json`, a capture of the same report. To refresh the capture after
-changing the fixture or upgrading the package, run `pnpm dev`, open the page at blueprint
-and regular, and copy the JSON that `LivePanel` logs (`[xray site] panel report`, at the
-console's verbose level).
+Every high or medium finding should be on `.btn-forked` or a `.verdict-specimen`. The default
+options sample three elements from each source, which can miss one.
+
+## The output on the page is captured, not typed
+
+The terminal output in the CI section came from `xray record` run against the playground:
+record a baseline, add `style={{ marginTop: 8 }}` to `.flexy` in `playground/src/App.tsx`, and
+run it again with and without `--format github`. Take it again if the CLI's wording changes.
 
 The panel in the docs is a recording, `src/data/report.json`, lifted out of the playground
 in the repo root. With the playground running on :5199:
@@ -85,7 +101,7 @@ in the repo root. With the playground running on :5199:
 
 The `?xray-dump=<selector>` hook lives in `playground/src/main.tsx`.
 
-Both are drawn in HTML by `PanelView.tsx`. A screenshot was tried instead and reverted: at
+It is drawn in HTML by `PanelView.tsx`. A screenshot was tried instead and reverted: at
 this column width the panel text is illegible, a light-mode capture fights a dark page, and
 it cannot follow the theme switch.
 
@@ -93,8 +109,10 @@ it cannot follow the theme switch.
 
 Engineering spec sheet, not SaaS landing page: Archivo (variable width) for display,
 Newsreader for body prose, IBM Plex Mono for every measured value. Blueprint grid, paper
-grain, and CAD-style dimension lines, including the delta bracket between the two buttons,
-which measures the disputed pixels rather than describing them.
+grain, and a CAD-style dimension line beside each of the two buttons.
+
+The two buttons are stacked, near the left of their box, because the overlay opens to the
+right of what it is pinned to. Side by side, it covered the comparison.
 
 Text colours are checked against every surface they sit on, in both themes, at WCAG AA. The
 faintest one, `--text-faint`, is close to the line on purpose: do not lighten it in paper or

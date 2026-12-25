@@ -1,19 +1,32 @@
 'use client';
 
-import Script from 'next/script';
+import { useEffect } from 'react';
 
-import { startClient } from '@/lib/xray-client';
+import { loadClient, whenIdle } from '@/lib/xray-client';
 
 /**
- * The real client bundle, copied out of the installed package at build time.
+ * Fetches the real client bundle once the page has loaded and the browser is idle.
  *
- * The page is instrumented with the same engine the plugin injects: the demo cannot
- * drift from the tool because it is the tool.
- *
- * `lazyOnload` waits for the load event and then for an idle moment. The bundle is not
- * needed to read the page, so it should not compete with first paint or hydration. It
- * still arrives without being asked for, which is what turns the hero panel live.
+ * It is the same engine the plugin injects, copied out of the installed package at build
+ * time. Nothing needs it to read the page, so it does not compete with first paint, but it
+ * arrives without being asked for so that the shortcut works. Pressing "Inspect this page"
+ * sooner than that fetches it there and then.
  */
 export function XrayClient() {
-  return <Script src="/xray-client.js" strategy="lazyOnload" onLoad={startClient} />;
+  useEffect(() => {
+    let cancel = () => {};
+    const load = () => {
+      cancel = whenIdle(() => {
+        // The button reports a failure if anyone presses it. Until then there is nothing to say.
+        loadClient().catch(() => {});
+      });
+    };
+    if (document.readyState === 'complete') load();
+    else window.addEventListener('load', load, { once: true });
+    return () => {
+      window.removeEventListener('load', load);
+      cancel();
+    };
+  }, []);
+  return null;
 }

@@ -82,7 +82,18 @@
 #nd-docs-layout h3,
 #nd-docs-layout h4 {
   font-family: var(--font-display);
-  letter-spacing: -0.02em;
+  font-variation-settings: 'wdth' 106;
+  font-weight: 650;
+  letter-spacing: var(--tracking-title);
+}
+
+/* The landing page's corners. Fumadocs rounds from 8 to 16px, which beside a 3px button
+   made the two halves of the site look like two products. Density still decides. */
+:root {
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-control);
+  --radius-xl: var(--radius-control);
+  --radius-2xl: var(--radius-control);
 }
 
 #nd-docs-layout code,
@@ -98,8 +109,9 @@
    rendered in body serif. Scoping to the layout root covers both. */
 #nd-docs-layout .site-mark {
   font-family: var(--font-mono);
-  font-size: 13px;
-  letter-spacing: 0.2em;
+  font-size: var(--text-size-ui);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wordmark);
   text-transform: uppercase;
   line-height: 24px;
   color: var(--text-primary);
@@ -123,8 +135,8 @@
 /* The theme and density switches in the sidebar footer. They are the landing
    page's own controls, so they only need room to breathe here. */
 #nd-docs-layout .docs-instruments {
-  padding: 10px 2px 2px;
-  border-top: 1px solid var(--border-hairline);
+  padding-top: var(--spacing-1);
+  border-top: var(--border-width-hairline) solid var(--border-hairline);
 }
 
 /* In a 232px sidebar these controls do not fit the way they fit in the nav: the
@@ -138,13 +150,12 @@
 
 #nd-docs-layout .docs-instruments .instrument-label {
   flex: 0 0 100%;
-  padding-block: 1px 3px;
 }
 
 #nd-docs-layout .docs-instruments .switch {
   flex: 1;
   text-align: center;
-  padding-inline: 6px;
+  padding-inline: var(--spacing-half);
 }
 
 /* ============================================================================

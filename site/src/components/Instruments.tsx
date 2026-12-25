@@ -55,9 +55,9 @@ function ToggleGroup<T extends string>({
   };
 
   return (
-    <div className="instrument" role="radiogroup" aria-label={label}>
+    <div className="instrument" role="radiogroup" aria-label={label === 'theme' ? 'Theme' : 'Density'}>
       <span className="instrument-label" aria-hidden="true">
-        {label}
+        {label === 'theme' ? 'Theme' : 'Density'}
       </span>
       {options.map((option, index) => {
         const selected = option === value;
@@ -109,7 +109,7 @@ export function Instruments() {
   const density = useDensity();
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="instruments">
       <ToggleGroup label="theme" options={THEMES} value={theme} onChange={setTheme} />
       <ToggleGroup label="density" options={DENSITIES} value={density} onChange={setDensity} />
     </div>

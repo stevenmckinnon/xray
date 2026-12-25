@@ -56,7 +56,7 @@ function Shortcut({ className }: { className?: string }) {
   return (
     <KbdGroup className={className}>
       {/* Real text rather than an aria-label: `kbd` has no role that may carry one. */}
-      <span className="sr-only">{apple ? APPLE_LABEL : OTHER_LABEL}</span>
+      <span className="visually-hidden">{apple ? APPLE_LABEL : OTHER_LABEL}</span>
       {keys.map((key) => (
         // The glyphs are decoration; the hidden text above is the readable name.
         <Kbd key={key} aria-hidden="true" data-glyph={key.length === 1 || undefined}>

@@ -1,48 +1,41 @@
+import type { CSSProperties, ReactNode } from 'react';
+
 /**
- * A small live box in each verdict card, in the "kinds" section.
+ * A real element carrying one value chosen to earn the verdict beside it.
  *
- * The card next to it makes a claim in prose — "the literal equals a token that
- * varies," say. This is that claim, as an actual DOM node carrying an actual
- * hardcoded value, sitting in the actual page. With the overlay open, hovering it
- * gives the real verdict, not a screenshot of one.
+ * Each was checked against the engine at all six combinations of theme and density, and
+ * reports the same thing in every one:
  *
- * All four run on this page's own two axes, `theme` and `density`, the same ones the
- * switches above control. So does the variant table on the locked card.
+ * | verdict   | property       | value              | because                                     |
+ * | --------- | -------------- | ------------------ | ------------------------------------------- |
+ * | locked    | `height`       | `36px`             | equals `--control-height` at regular only   |
+ * | off-scale | `background`   | `#7ed4fd`          | ΔE 0.003 from `--surface-accent` in blueprint |
+ * | drift     | `border-width` | `1px`              | equals `--border-width-hairline`, a constant |
+ * | tokenised | `padding`      | `var(--spacing-2)` | it is a `var()`                             |
  *
- * Presentational only, deliberately: the overlay discovers elements by walking the
- * live DOM, so a plain node is enough. No hover handler, no state, nothing that
- * could drift from what the engine actually sees.
- *
- * ## Why these four values
- *
- * Each was checked against the real engine, at every combination of the two axes,
- * before being written here — the numbers are not a guess:
- *
- * | kind      | property      | value  | at blueprint/regular | elsewhere               |
- * | --------- | ------------- | ------ | --------------------- | ------------------------ |
- * | locked    | `height`      | `36px` | `--control-height`, exactly | reads as untokenized — the literal does not coincide with any other density's value |
- * | off-scale | `color`       | `#7ed4fd` | 0.003 from `--text-accent` | untokenized in paper, whose accent is a different blue |
- * | drift     | `border-width`| `1px`  | exactly `--border-width-hairline` | identical everywhere — the token never varies, which is the whole point |
- * | ok        | `padding`     | `var(--spacing-2)` | tokenized | tokenized everywhere — it is a `var()`, not a literal |
- *
- * `locked` and `off-scale` are only exactly that at the page's defaults. Left alone
- * rather than fought: flipping a switch and watching a specimen's own
- * label stop matching it is a smaller version of the point the Bench section
- * already makes on purpose.
+ * The first two only hold in one variant, so `scope` pins that variant around the element,
+ * the way a nested theme provider does in an app. Switching the page leaves them alone.
  */
 export function VerdictSpecimen({
   css,
   code,
+  scope,
+  children,
 }: {
-  /** Inline styles, in the exact property: value pairs a reader can read off the box. */
-  css: React.CSSProperties;
-  /** What that resolves to, shown as the card's own caption. */
+  css: CSSProperties;
+  /** The declaration that earns the verdict, as written. */
   code: string;
+  scope?: { 'data-theme'?: 'blueprint'; 'data-density'?: 'regular' };
+  children?: ReactNode;
 }) {
   return (
-    <div className="verdict-specimen-row">
-      <div className="verdict-specimen" style={css} aria-hidden="true" />
-      <p className="specimen-code">{code}</p>
+    <div className="specimen">
+      <div className="specimen-stage" {...scope}>
+        <div className="verdict-specimen" style={css} aria-hidden="true">
+          {children}
+        </div>
+      </div>
+      <code>{code}</code>
     </div>
   );
 }

@@ -1,7 +1,5 @@
 'use client';
 
-import { ClipboardIcon, ValidationIcon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { useEffect, useState } from 'react';
 
 interface CopyCommandProps {
@@ -38,9 +36,8 @@ export function CopyCommand({ manager, flags, pkg }: CopyCommandProps) {
   };
 
   return (
-    <div className="relative">
+    <div className="command-field">
       <button type="button" className="command" data-state={state} onClick={copy}>
-        <span className="command-rule" aria-hidden="true" />
         {/* Inline text with real spaces, so the button is named by what it shows, the
             command selects cleanly, and a narrow phone can wrap it before the package. */}
         <code className="command-text">
@@ -52,14 +49,7 @@ export function CopyCommand({ manager, flags, pkg }: CopyCommandProps) {
           </span>
         </code>
         <span className="command-action">
-          {/* HugeIcons takes strokeWidth, not Phosphor's `weight`. One value for
-              the whole page so icons never disagree about their weight. */}
-          {state === 'copied' ? (
-            <HugeiconsIcon icon={ValidationIcon} size={13} strokeWidth={2} />
-          ) : (
-            <HugeiconsIcon icon={ClipboardIcon} size={13} strokeWidth={2} />
-          )}
-          <span className="command-action-label">{state === 'copied' ? 'copied' : 'copy'}</span>
+          <span className="command-action-label">{state === 'copied' ? 'Copied' : 'Copy'}</span>
         </span>
       </button>
 

@@ -5,6 +5,8 @@ export const ORIGIN = 'https://xray-styles.vercel.app';
 
 export const REPO = 'https://github.com/stevenmckinnon/xray';
 
+export const NPM = 'https://www.npmjs.com/package/@stevenmckinnon/xray';
+
 const SHARE_IMAGE = {
   // Drawn by scripts/og-image.html. See the README.
   url: '/og.png',

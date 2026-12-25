@@ -9,6 +9,9 @@
  * The package exposes only its root export, so the client is found by resolving
  * that and looking beside it rather than by deep-importing a path the export map
  * does not publish.
+ *
+ * `XRAY_CLIENT=../dist/client.js` uses that bundle instead, to see the site with a client
+ * that has not been published yet. Never set it in a deploy.
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -18,16 +21,27 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 
+/** Another client bundle to use instead, relative to where the command is run. */
+const override = process.env.XRAY_CLIENT;
+
 let from;
-try {
-  from = join(dirname(require.resolve('@stevenmckinnon/xray')), 'client.js');
-} catch {
-  console.error('\n  @stevenmckinnon/xray is not installed. Run `pnpm install`.\n');
-  process.exit(1);
+if (override) {
+  from = resolve(override);
+} else {
+  try {
+    from = join(dirname(require.resolve('@stevenmckinnon/xray')), 'client.js');
+  } catch {
+    console.error('\n  @stevenmckinnon/xray is not installed. Run `pnpm install`.\n');
+    process.exit(1);
+  }
 }
 
 if (!existsSync(from)) {
-  console.error(`\n  The installed xray package has no client bundle at ${from}.\n`);
+  console.error(
+    override
+      ? `\n  XRAY_CLIENT points at ${from}, which does not exist.\n`
+      : `\n  The installed xray package has no client bundle at ${from}.\n`,
+  );
   process.exit(1);
 }
 
@@ -37,6 +51,11 @@ const to = resolve(here, '../public/xray-client.js');
 // directory and a fresh checkout does not have it.
 mkdirSync(dirname(to), { recursive: true });
 copyFileSync(from, to);
+
+if (override) {
+  console.log(`copied xray client from XRAY_CLIENT (${from}) → public/xray-client.js`);
+  process.exit(0);
+}
 
 // Read it off disk: the package's export map does not publish ./package.json,
 // which is the usual reason a `require` of it fails.

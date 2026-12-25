@@ -278,8 +278,35 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
           if ((await el.getAttribute('data-verdict')) === null) parts.push(b);
         }
         parts.forEach((a, i) => parts.slice(i + 1).forEach((b) => expect(overlaps(a, b), `${width}`).toBe(false)));
+
+        // The chevron belongs to the last count, and never drops to a line of its own.
+        for (const numbers of [[1234, 1234, 1234, 1234, 1234], [6, 0, 1, 5, 1], [12, 3, 40, 128, 7]]) {
+          for (const rescan of [true, false]) {
+            const { last, chevron } = await page.evaluate(
+              ({ numbers, rescan }) => {
+                const root = document.querySelector('[data-xray="overlay"]')!.shadowRoot!;
+                root.querySelector<HTMLElement>('.rescan')!.hidden = !rescan;
+                const chips = [...root.querySelectorAll<HTMLElement>('.totals [data-verdict]')];
+                chips.forEach((el, i) => {
+                  el.hidden = !numbers[i];
+                  el.textContent = el.textContent!.replace(/\d+/, String(numbers[i]));
+                });
+                const rect = (el: Element) => el.getBoundingClientRect().toJSON() as DOMRect;
+                return { last: rect(chips.at(-1)!), chevron: rect(root.querySelector('.totals .chevron')!) };
+              },
+              { numbers, rescan },
+            );
+            const at = `${width}, ${numbers}, ${rescan ? 'with' : 'without'} Rescan`;
+            expect(chevron.width, at).toBeGreaterThan(0);
+            const middle = (chevron.top + chevron.bottom) / 2;
+            expect(middle, at).toBeGreaterThan(last.top);
+            expect(middle, at).toBeLessThan(last.bottom);
+            expect(chevron.left - last.right, at).toBeGreaterThanOrEqual(0);
+            expect(chevron.left - last.right, at).toBeLessThanOrEqual(12);
+          }
+        }
       }
-    }, 20_000);
+    }, 30_000);
 
     it('says so plainly when there is nothing to fix', async () => {
       await open({}, { html: '<!doctype html><style>:root{--c:red} p{color:var(--c)}</style><p>fine</p>' });
@@ -309,6 +336,14 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
   });
 
   describe('list', () => {
+    it('neither lists nor counts what a dev server adds', async () => {
+      const inside = '<style>p, .next { margin: 0; padding: 8px }</style><p class="plain">theirs</p><p class="next">theirs</p>';
+      await open({}, { html: FIXTURE.replace('</main>', `</main><nextjs-portal><template shadowrootmode="open">${inside}</template><p class="plain">theirs</p></nextjs-portal>`) });
+      await openList();
+      expect(await page.locator('.list').innerText()).not.toMatch(/nextjs|\.next/);
+      expect(await place('.plain').locator('.share').textContent()).toBe('site.css · 1 element');
+    });
+
     it('groups by line, or by rule where there is no line, worst first', async () => {
       await open();
       await openList();

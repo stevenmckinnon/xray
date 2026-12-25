@@ -27,6 +27,7 @@ import { tally, type Tally } from './ui/verdicts.js';
 import {
   activeVariant,
   discoverAxes,
+  isTooling,
   parentOf,
   parseVariant,
   tokenNamesInScope,
@@ -601,7 +602,7 @@ class Xray {
     // retargeted to the host and every web component would read as one box.
     const target = event.composedPath()[0] ?? event.target;
     if (!(target instanceof Element)) return;
-    this.under = isOurs(target) ? null : target;
+    this.under = isOffLimits(target) ? null : target;
     if (this.pinned || !this.under) return;
     if (target === this.current) return;
     this.current = target;
@@ -624,7 +625,7 @@ class Xray {
       this.overlay?.setTouch(this.touching);
     }
     const target = event.composedPath()[0] ?? event.target;
-    if (target instanceof Element && isOurs(target)) return;
+    if (target instanceof Element && isOffLimits(target)) return;
     event.stopPropagation();
     if (event.type !== 'mousedown' || (event as MouseEvent).button !== 0) return;
     event.preventDefault();
@@ -637,7 +638,7 @@ class Xray {
 
   private onClick = (event: MouseEvent): void => {
     const target = event.composedPath()[0] ?? event.target;
-    if (target instanceof Element && isOurs(target)) return;
+    if (target instanceof Element && isOffLimits(target)) return;
     event.preventDefault();
     event.stopPropagation();
     if (!(target instanceof Element)) return;
@@ -701,6 +702,18 @@ class Xray {
     this.scheduleRefresh('person');
     this.onReposition();
   };
+}
+
+/**
+ * Inside something the pointer has to leave alone: xray itself, or a dev server's overlay.
+ *
+ * A press there is let through as well, so that the overlay's own buttons go on working.
+ */
+function isOffLimits(el: Element): boolean {
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    if (isTooling(node)) return true;
+  }
+  return false;
 }
 
 /**

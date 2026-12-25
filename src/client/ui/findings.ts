@@ -10,7 +10,7 @@
 
 import { analyseElement, ProbeNeeded, type ElementReport, type Finding } from '../analyse.js';
 import type { RecordDeps } from '../record.js';
-import { parentOf } from '../tokens.js';
+import { isTooling, parentOf } from '../tokens.js';
 import { basename } from './panel.js';
 import { byVerdict, isProblem, tally, type Tally } from './verdicts.js';
 
@@ -54,8 +54,7 @@ interface Place {
   exact: boolean;
 }
 
-/** Off the prototypes: a form exposes its controls as properties of itself. */
-const hasAttribute = Element.prototype.hasAttribute;
+/** Off the prototype: a form exposes its controls as properties of itself. */
 const getAttribute = Element.prototype.getAttribute;
 
 const shapeOf = (el: Element) => [el.localName, ...[...el.classList].sort()].join('.');
@@ -241,7 +240,7 @@ async function countAlike(wanted: Set<string>, pause: () => Promise<void>): Prom
   const roots: Node[] = [document.body];
   for (const root of roots) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, (node) =>
-      hasAttribute.call(node as Element, 'data-xray') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+      isTooling(node as Element) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     );
     let node: Node | null = root instanceof Element ? root : walker.nextNode();
     for (let i = 1; node; i++) {

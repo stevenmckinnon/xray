@@ -152,3 +152,107 @@ describe('spacing scales named "space"', () => {
     expect(isPlausible(rankScored('padding-left', ['--font-size-100']))).toBe(false);
   });
 });
+
+describe('short and conventional colour names', () => {
+  const named = (prop: string, name: string) => isPlausible(rankScored(prop, [name]));
+
+  it.each([
+    // By hand, and Shopify Polaris.
+    ['background-color', '--bg'],
+    ['background-color', '--color-bg'],
+    ['background-color', '--bg-2'],
+    ['background-color', '--bg2'],
+    ['background-color', '--badge-bg'],
+    ['background-color', '--p-color-bg-inverse'],
+    ['color', '--fg'],
+    ['color', '--color-fg'],
+    ['color', '--fg-muted'],
+    // Bootstrap.
+    ['background-color', '--bs-body-bg'],
+    ['color', '--bs-body-color'],
+    ['color', '--bs-heading-color'],
+    ['color', '--bs-card-title-color'],
+    ['color', '--bs-link-color'],
+    ['color', '--bs-link-hover-color'],
+    ['border-top-color', '--bs-border-color'],
+    ['outline-color', '--bs-focus-ring-color'],
+    // Primer, in camel case.
+    ['background-color', '--bgColor-default'],
+    ['background-color', '--button-primary-bgColor-rest'],
+    ['color', '--fgColor-default'],
+    ['border-top-color', '--borderColor-default'],
+    // Material.
+    ['background-color', '--md-sys-color-surface'],
+    ['color', '--md-sys-color-on-surface'],
+    ['color', '--md-sys-color-on-primary-container'],
+    ['border-top-color', '--md-sys-color-outline'],
+    // shadcn/ui, bare and as Tailwind v4 theme variables, and Radix Themes.
+    ['background-color', '--card'],
+    ['background-color', '--color-popover'],
+    ['background-color', '--sidebar'],
+    ['background-color', '--color-panel-solid'],
+    ['color', '--card-foreground'],
+    ['outline-color', '--ring'],
+    ['outline-color', '--color-ring'],
+    // Open Props, Fluent, Ionic.
+    ['background-color', '--surface-1'],
+    ['color', '--text-1'],
+    ['border-top-color', '--colorNeutralStroke1'],
+    ['border-top-color', '--separator-color'],
+  ])('%s is what %s is for', (prop, name) => {
+    expect(named(prop, name)).toBe(true);
+  });
+
+  it.each([
+    // Not inside another word.
+    ['background-color', '--subgrid'],
+    ['background-color', '--color-tabgroup'],
+    ['color', '--cfg-accent'],
+    ['outline-color', '--string'],
+    ['border-top-color', '--keystroke'],
+    // Named for something else.
+    ['background-color', '--fg'],
+    ['color', '--bg'],
+    ['color', '--bs-body-bg'],
+    ['border-top-color', '--bg'],
+    ['background-color', '--bs-body-color'],
+    ['background-color', '--fg-on-bg'],
+    ['background-color', '--card-shadow'],
+    ['background-color', '--on-card'],
+    ['color', '--button-on-primary-bg'],
+    ['color', '--highlight-on-hover-color'],
+    ['color', '--link-bg-color'],
+    ['color', '--body-color-bg'],
+    ['outline-color', '--ring-offset-color'],
+    // Used for more than one property, so naming none.
+    ['background-color', '--primary'],
+    ['color', '--accent'],
+    ['background-color', '--muted'],
+    ['border-top-color', '--input'],
+    ['color', '--mantine-color-body'],
+    ['background-color', '--color-base-100'],
+  ])('%s is not what %s is for', (prop, name) => {
+    expect(named(prop, name)).toBe(false);
+  });
+
+  it('settles nothing that a full word already did', () => {
+    // Which token is named decides the verdict, and these are where it was named already.
+    const cases: [string, string[], string][] = [
+      ['background-color', ['--bg', '--surface', '--card'], '--surface'],
+      ['background-color', ['--card', '--background'], '--background'],
+      ['color', ['--fg', '--text-primary'], '--text-primary'],
+    ];
+    for (const [prop, names, first] of cases) expect(rankTokens(prop, names)[0]).toBe(first);
+    const full = rankScored('background-color', ['--bg-surface'])[0]!;
+    expect(full.affinity).toBe(rankScored('background-color', ['--surface'])[0]!.affinity);
+  });
+
+  it('puts the named token before the palette entry it points at', () => {
+    expect(rankTokens('background-color', ['--white', '--color-white', '--color-bg'])[0]).toBe('--color-bg');
+  });
+
+  it('leaves the vetoes on lengths alone', () => {
+    expect(named('padding-top', '--bg-radius')).toBe(false);
+    expect(named('height', '--body-font-size')).toBe(false);
+  });
+});

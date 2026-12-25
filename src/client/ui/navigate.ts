@@ -1,6 +1,6 @@
 /** Moving around the tree from a pinned element, the way the eye reads it. */
 
-import { parentOf } from '../tokens.js';
+import { isTooling, parentOf } from '../tokens.js';
 
 export type Step = 'parent' | 'child' | 'previous' | 'next';
 
@@ -8,7 +8,7 @@ export type Step = 'parent' | 'child' | 'previous' | 'next';
 const INVISIBLE = new Set(['script', 'style', 'link', 'meta', 'title', 'base', 'head', 'template', 'noscript']);
 
 function visitable(el: Element): boolean {
-  if (el.hasAttribute('data-xray')) return false;
+  if (isTooling(el)) return false;
   if (INVISIBLE.has(el.localName)) return false;
   return getComputedStyle(el).display !== 'none';
 }

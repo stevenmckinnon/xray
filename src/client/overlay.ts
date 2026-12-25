@@ -579,7 +579,9 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     totals.style.minWidth = held ? `${held.width}px` : '';
     totals.style.minHeight = held ? `${held.height}px` : '';
     totals.setAttribute('aria-label', name);
-    totals.replaceChildren(...nodes, h('span', { class: 'chevron', 'aria-hidden': 'true' }));
+    // In with the last count, so that they wrap together and it never has a line to itself.
+    const last = h('span', { class: 'last' }, nodes.pop(), h('span', { class: 'chevron', 'aria-hidden': 'true' }));
+    totals.replaceChildren(...nodes, last);
     const offer = scan.state !== 'scanning' && !(scan.state === 'done' && !scan.stale);
     if (!offer && root.activeElement === rescan) totals.focus({ preventScroll: true });
     rescan.hidden = !offer;

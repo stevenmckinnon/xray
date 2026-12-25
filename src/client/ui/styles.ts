@@ -230,6 +230,7 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 .toolbar .totals:hover, .toolbar .totals[aria-expanded='true'] { background: var(--raised); }
 .toolbar .rescan { flex: none; color: var(--accent); background: transparent; padding-inline: 8px; text-decoration: underline; text-underline-offset: 2px; }
 .toolbar .rescan:hover { background: var(--raised); }
+.last { flex: none; display: flex; align-items: center; gap: 6px; }
 .chevron { flex: none; margin-left: 2px; color: var(--muted); }
 .chevron::after { margin: 4px 2px 0; transform: rotate(45deg); }
 .totals[aria-expanded='true'] .chevron::after { margin: 0 2px 3px; transform: rotate(225deg); }
@@ -238,14 +239,13 @@ button:disabled { color: var(--quiet); background: transparent; cursor: default;
 .toolbar[data-rows='two'] { flex-wrap: wrap; row-gap: 5px; width: min(460px, calc(100vw - 24px)); }
 .toolbar[data-rows='two'] .scan { order: -1; flex: 1 0 100%; min-width: 0; margin-left: -7px; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
 .toolbar[data-rows='two'] .totals { flex: 1; min-width: 0; flex-wrap: wrap; gap: 2px 6px; padding-block: 0; }
-.toolbar[data-rows='two'] .chevron { margin-left: auto; }
 .toolbar[data-layout='sheet'] .hint { display: none; }
 /* A finger has no Ctrl key. What it can do instead takes the shortcut's place. */
 .toolbar[data-input='touch'] kbd { display: none; }
 .toolbar[data-input='touch'] .hint { display: inline; }
 .toolbar[data-input='touch'] kbd + button { margin-left: auto; }
 /* What the keys do is worth a line only where there is a line for it. */
-@media (max-width: 359px) { .toolbar .rescan { padding-inline: 4px; } .totals:has(+ .rescan:not([hidden])) .chevron { display: none; } }
+@media (max-width: 359px) { .toolbar .rescan { padding-inline: 4px; } }
 @media (max-width: 1119px) { .toolbar[data-input='mouse'] .hint { display: none; } }
 
 /* Every axis on one line, scrolling sideways: on a phone the findings need the height. */

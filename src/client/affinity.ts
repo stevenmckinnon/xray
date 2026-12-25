@@ -16,7 +16,19 @@ const ROUNDING = ['curve', 'corner', 'radius'];
  * for `height` matches `--salt-text-display2-fontSize`, and xray confidently
  * explains a button's height with a display heading's font size.
  */
-const AFFINITY: { props: RegExp; strong: string[]; weak: string[]; avoid?: string[] }[] = [
+interface Affinity {
+  props: RegExp;
+  strong: string[];
+  weak: string[];
+  avoid?: string[];
+  /** Matched against `segmented`, and only when `strong` finds nothing. See `rankScored`. */
+  short?: RegExp;
+}
+
+/** What a design system puts text or a background on: `--md-sys-color-on-primary`. */
+const ROLES = 'surface|background|bg|primary|secondary|tertiary|error|accent|brand|success|warning|danger|info';
+
+const AFFINITY: Affinity[] = [
   {
     props: /^(padding|margin|row-gap|column-gap)/,
     // `space` is strong, not weak. `--space-100` is as plain a spacing scale as
@@ -73,21 +85,29 @@ const AFFINITY: { props: RegExp; strong: string[]; weak: string[]; avoid?: strin
     props: /^(background-color)$/,
     strong: ['background', 'container', 'surface', 'fill'],
     weak: ['color', 'palette'],
+    // The second half is whole names. `--card` is a background, `--card-shadow` is not.
+    short: /(?<!-on)-bg-|^-(color-)?(card|popover|sidebar|panel(-solid)?)-$/,
   },
   {
     props: /^(color|-webkit-text-fill-color)$/,
     strong: ['foreground', 'content', 'text'],
     weak: ['color', 'palette'],
+    short: new RegExp(
+      `-fg-|-(body|heading|title|link)-(hover-)?color-(?!bg-)|-on-(${ROLES})(?=-)(?!.*-(bg|background|border|outline|stroke)-)`,
+    ),
   },
   {
     props: /^border-(top|right|bottom|left)-color$/,
     strong: ['border', 'separable', 'divider', 'outline'],
     weak: ['color', 'palette'],
+    short: /-(stroke|separator)-/,
   },
   {
     props: /^outline-color$/,
     strong: ['focused', 'outline', 'border'],
     weak: ['color', 'palette'],
+    // The offset is the gap inside a ring, and is the colour of the page.
+    short: /-ring-(?!offset-)/,
   },
 ];
 
@@ -120,6 +140,17 @@ function normalise(name: string): string {
   return flat;
 }
 
+/**
+ * The words of a token name, each between hyphens: `--bgColor-muted2` is `-bg-color-muted-`.
+ *
+ * Two letters turn up inside other words far too easily to be looked for in `normalise`,
+ * where `--subgrid` has a "bg" in it.
+ */
+function segmented(name: string): string {
+  const words = name.replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase();
+  return `-${words}-`.replace(/[^a-z]+/g, '-');
+}
+
 /** What `localeCompare` does, without looking the locale up again for each pair. */
 const alphabetical = new Intl.Collator().compare;
 
@@ -139,6 +170,10 @@ const STRONG = 4;
  * Never filters: the runner-up is often the one the reviewer wanted, so the
  * overlay shows several. Only the order changes — and the score, which callers
  * use to tell a real match from a numeric coincidence.
+ *
+ * Short names are asked about only when no candidate has a full word for the property.
+ * The first name decides the verdict, so letting `--card` in beside `--background`, which
+ * is the same white, could change an answer that was already right.
  */
 export function rankScored(prop: string, names: string[]): Ranked[] {
   const entry = AFFINITY.find((a) => a.props.test(prop));
@@ -160,6 +195,13 @@ export function rankScored(prop: string, names: string[]): Ranked[] {
     if (isColor) score -= primitiveness(name);
     return { name, score, affinity, length: name.length };
   });
+  if (entry?.short && !isPlausible(scored)) {
+    for (const candidate of scored) {
+      if (!entry.short.test(segmented(candidate.name))) continue;
+      candidate.score += STRONG;
+      candidate.affinity += STRONG;
+    }
+  }
 
   scored.sort((a, b) => b.score - a.score || a.length - b.length || alphabetical(a.name, b.name));
   return scored.map(({ name, score, affinity }) => ({ name, score, affinity }));

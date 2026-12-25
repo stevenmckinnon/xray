@@ -112,6 +112,43 @@ describe.skipIf(!chromium)('verdicts, in a real browser', () => {
     expect(findings.every((f) => f.elements === 1)).toBe(true);
   });
 
+  describe('tokens with short names', () => {
+    const NAMES: [string, string][] = [
+      ['--bg', '--fg'],
+      ['--color-bg', '--color-text'],
+      ['--bs-body-bg', '--bs-body-color'],
+      ['--bgColor-default', '--fgColor-default'],
+      ['--md-sys-color-surface', '--md-sys-color-on-surface'],
+    ];
+    const theme = (bg: string, fg: string) =>
+      `:root { ${bg}: #ffffff; ${fg}: #111111; --edge: #dddddd } .dark { ${bg}: #101010; ${fg}: #eeeeee; --edge: #333333 }`;
+
+    it.each(NAMES)('are named for their property: %s and %s', async (bg, fg) => {
+      await open(`${theme(bg, fg)} #t { background: #ffffff; color: #111111 }`, '<p id="t"></p>');
+      const locked = { kind: 'variant-locked', severity: 'high', variants: { wrongIn: ['dark'] } };
+      expect(await find('background-color')).toMatchObject({ ...locked, tokens: [bg] });
+      expect(await find('color')).toMatchObject({ ...locked, tokens: [fg] });
+    });
+
+    it.each(NAMES)('are not called broken where a second rule gets it right: %s and %s', async (bg, fg) => {
+      await open(
+        `${theme(bg, fg)} #t { background: #ffffff; color: #111111 } .dark #t { background: #101010; color: #eeeeee }`,
+        '<p id="t"></p>',
+      );
+      expect(await find('background-color')).toMatchObject({ kind: 'literal', severity: 'low', tokens: [bg], variants: null });
+      expect(await find('color')).toMatchObject({ kind: 'literal', severity: 'low', tokens: [fg], variants: null });
+    });
+
+    it('are still a coincidence on a property they are not named for', async () => {
+      await open(`${theme('--bg', '--fg')} #t { color: #ffffff; background: #111111 }`, '<p id="t"></p>');
+      for (const prop of ['color', 'background-color']) {
+        const finding = await find(prop);
+        expect(finding).toMatchObject({ kind: 'literal', severity: 'low' });
+        expect(finding!.message).toContain('no token here is named for this property');
+      }
+    });
+  });
+
   describe('a second rule for the other theme', () => {
     const background = (selector?: string) => find('background-color', selector);
 

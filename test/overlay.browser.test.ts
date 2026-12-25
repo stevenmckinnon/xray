@@ -500,6 +500,86 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
     });
   });
 
+  describe('what a dev server puts on the page', () => {
+    /** As Next has it: a host with its controls in a shadow root, here between .a and .b. */
+    const portal = async (options: BrowserContextOptions = {}) => {
+      await open(options);
+      await page.evaluate(() => {
+        const host = document.createElement('nextjs-portal');
+        host.style.cssText = 'display:block;width:80px;height:60px';
+        host.attachShadow({ mode: 'open' }).innerHTML = '<button class="next" style="width:80px;height:30px">Next</button>';
+        host.shadowRoot!.querySelector('button')!.addEventListener('click', () => {
+          document.documentElement.dataset.pressed = String(Number(document.documentElement.dataset.pressed ?? 0) + 1);
+        });
+        document.querySelector('.a')!.after(host);
+      });
+    };
+    const pressed = () => page.evaluate(() => Number(document.documentElement.dataset.pressed ?? 0));
+    const nothing = async () => {
+      // Hovering renders on the next frame.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      expect(await state()).toBe('inspecting');
+      expect(await page.locator('.panel').isVisible()).toBe(false);
+      expect(await page.locator('.box').isVisible()).toBe(false);
+      expect(await analysed()).toBe(0);
+    };
+
+    it('is not picked up by the pointer, and still works', async () => {
+      await portal();
+      await page.hover('.next');
+      await nothing();
+      await page.hover('nextjs-portal', { position: { x: 40, y: 50 } });
+      await nothing();
+      await page.click('nextjs-portal', { position: { x: 40, y: 50 } });
+      await nothing();
+      expect(await pressed()).toBe(0);
+      await page.click('.next');
+      await nothing();
+      expect(await pressed()).toBe(1);
+      expect(await heard()).toEqual(expect.arrayContaining(['pointerdown', 'mousedown', 'pointerup', 'click']));
+    });
+
+    it('is not picked up by a finger, and still works', async () => {
+      await portal({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      await page.tap('.next');
+      await nothing();
+      expect(await pressed()).toBe(1);
+      await page.tap('nextjs-portal', { position: { x: 40, y: 50 } });
+      await nothing();
+    });
+
+    it('leaves a pin where it was', async () => {
+      await portal();
+      await page.click('.a');
+      await page.click('.next');
+      expect(await pressed()).toBe(1);
+      expect(await tag()).toBe('button.a');
+      expect(await state()).toBe('pinned');
+    });
+
+    it('is stepped over by the arrow keys', async () => {
+      await portal();
+      await page.click('.a');
+      await page.keyboard.press('ArrowRight');
+      expect(await tag()).toBe('button.b');
+      await page.keyboard.press('ArrowLeft');
+      expect(await tag()).toBe('button.a');
+      // Nor is it anyone's first child.
+      await page.evaluate(() => document.querySelector('.row')!.prepend(document.querySelector('nextjs-portal')!));
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowDown');
+      expect(await tag()).toBe('button.a');
+    });
+
+    it('does not keep Tab from the panel by holding focus', async () => {
+      await portal();
+      await page.click('.next');
+      await page.click('.a');
+      await page.keyboard.press('Tab');
+      expect(await focusKey()).toBe('step:parent');
+    });
+  });
+
   it('does not animate anything under reduced motion', async () => {
     const moving = () =>
       page.evaluate(() => {

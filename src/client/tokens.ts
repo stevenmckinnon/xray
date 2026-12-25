@@ -27,6 +27,7 @@ import {
   type Scheme,
   type SchemeSites,
 } from './scheme.js';
+import { keepScroll, listenForScrolling, stopListeningForScrolling, untilSettled, type Hold } from './scroll.js';
 import { AXIS_MIN_TOKENS } from '../shared/types.js';
 
 /** Values no real token is likely to hold, used to detect "var() was invalid here". */
@@ -1353,8 +1354,8 @@ export class TokenResolver {
   private pinsRoot: boolean | null = null;
   /** Set when the browser would not let a stylesheet be put into the other colour scheme. */
   private refused = false;
-  /** What was scrolled when the page last had to be left as it was. See `swapMayScroll`. */
-  private heldBy: Element | null = null;
+  /** Why the page was last left as it was, when it should have been put into another variant. */
+  private held: Hold | null = null;
   private fontUnits: { size: boolean; metrics: boolean } | null = null;
   /**
    * Which context an element was last seen in, and what it looked like at the time.
@@ -1383,6 +1384,7 @@ export class TokenResolver {
     readonly axes: Axis[],
   ) {
     this.schemeAxis = axes.find(isSchemeAxis) ?? null;
+    listenForScrolling();
   }
 
   /**
@@ -1428,10 +1430,10 @@ export class TokenResolver {
   /** What a report about an element styled by `collected` should say was not checked. */
   warningsFor(collected: Collected): string[] {
     const warnings = this.schemeWarningsFor(collected);
-    if (!this.heldBy) return warnings;
+    if (!this.held) return warnings;
     return [
       ...warnings,
-      'Some variants were not checked, because this page uses size containers or anchors and showing it in another variant could lose your scroll position. A value that is only right in one of them may be missed. Scroll everything back to the start and scan again to check them.',
+`Some variants were not checked, because ${this.held.why}. A value that is only right in one of them may be missed.`,
     ];
   }
 
@@ -1664,9 +1666,9 @@ export class TokenResolver {
     // says so.
     let environment = `${getComputedStyle(document.documentElement).fontSize}/${innerWidth}x${innerHeight}`;
     if (this.schemeAxis) environment += `/${currentScheme()}`;
-    const scrolledBack = this.heldBy !== null && !(this.heldBy.isConnected && (bare(this.heldBy).scrollTop || bare(this.heldBy).scrollLeft));
-    if (scrolledBack) this.heldBy = null;
-    if (environment !== this.environment || scrolledBack) {
+    const released = this.held !== null && !this.held.stands();
+    if (released) this.held = null;
+    if (environment !== this.environment || released) {
       this.invalidate();
       this.environment = environment;
     }
@@ -2097,25 +2099,41 @@ export class TokenResolver {
   }
 
   /**
-   * Whether putting the page into another variant could move something the reader scrolled.
-   *
-   * Asking for a style does not usually take a layout, and one that is never laid out in the
-   * other variant cannot lose its place in it. But where there is a size container, asking
-   * about any element can lay out the whole page, and if that makes a scroller shorter it is
-   * clamped, and stays so. There is no putting it back without the page hearing of it, so
-   * then the page is left alone and nothing is claimed. With nothing scrolled there is
-   * nothing to lose.
+   * Run `swap`, which puts the page into another variant and back, without moving anything
+   * that is scrolled. False, without having run it, where that cannot be promised.
    */
-  private swapMayScroll(): boolean {
-    if (!this.mayNeedLayout()) return false;
-    // Reading this also finishes any layout the browser was putting off, which it would
-    // otherwise do in the other variant.
-    const scrolled = everyElement().find((el) => bare(el).scrollTop !== 0 || bare(el).scrollLeft !== 0);
-    if (!scrolled) return false;
-    const { anchors } = this.layoutNeeds();
-    if (!anchors && !everyElement().some((el) => (getComputedStyle(el).containerType || 'normal') !== 'normal')) return false;
-    this.heldBy = scrolled;
-    return true;
+  private inPlace(swap: () => boolean): boolean {
+    const elements = this.laidOutBySwap();
+    if (!elements) return swap();
+    // Again, for a console call after `stop()`.
+    listenForScrolling();
+    const kept = keepScroll(elements);
+    if (typeof kept !== 'function') {
+      this.held = kept;
+      return false;
+    }
+    try {
+      return swap();
+    } finally {
+      kept();
+    }
+  }
+
+  /** Every element, where a swap can lay the page out. Null where it cannot. */
+  private laidOutBySwap(): Element[] | null {
+    if (!this.mayNeedLayout()) return null;
+    const elements = everyElement();
+    const isLaidOut = this.layoutNeeds().anchors || elements.some((el) => (getComputedStyle(el).containerType || 'normal') !== 'normal');
+    return isLaidOut ? elements : null;
+  }
+
+  /**
+   * For a sweep that can wait: what to wait for before looking at other variants, so that it
+   * does not have to leave them out. Null when there is nothing to wait for.
+   */
+  untilSettled(): Promise<void> | null {
+    const elements = this.laidOutBySwap();
+    return elements && untilSettled(elements);
   }
 
   private mayNeedLayout(): boolean {
@@ -2187,27 +2205,28 @@ export class TokenResolver {
    * presence-only attribute, and drop a second variant the owner also had.
    */
   private swapThrough(target: HTMLElement, axis: Axis, variant: Variant, read: () => void): boolean {
-    if (this.swapMayScroll()) return false;
-    const carriers = [target];
-    // Base is the absence of the others, so nothing further up can be in one of them either.
-    for (let node = variant.kind === 'base' ? parentOf(target) : null; node; node = parentOf(node)) {
-      if (axis.variants.some((v) => matchesVariant(node!, v))) carriers.push(node as HTMLElement);
-    }
-    const restore = carriers.map((carrier) => snapshot(carrier, axis));
-    try {
-      for (const carrier of carriers) {
-        // An attribute about to be given another value is not taken off first, which would
-        // put it back at the end of the element's attribute list.
-        for (const other of axis.variants) {
-          if (other.kind !== 'attr' || other.name !== variant.name) clearVariant(carrier, other);
-        }
+    return this.inPlace(() => {
+      const carriers = [target];
+      // Base is the absence of the others, so nothing further up can be in one of them either.
+      for (let node = variant.kind === 'base' ? parentOf(target) : null; node; node = parentOf(node)) {
+        if (axis.variants.some((v) => matchesVariant(node!, v))) carriers.push(node as HTMLElement);
       }
-      applyVariant(target, variant);
-      read();
-    } finally {
-      for (const undo of restore) undo();
-    }
-    return true;
+      const restore = carriers.map((carrier) => snapshot(carrier, axis));
+      try {
+        for (const carrier of carriers) {
+          // An attribute about to be given another value is not taken off first, which would
+          // put it back at the end of the element's attribute list.
+          for (const other of axis.variants) {
+            if (other.kind !== 'attr' || other.name !== variant.name) clearVariant(carrier, other);
+          }
+        }
+        applyVariant(target, variant);
+        read();
+      } finally {
+        for (const undo of restore) undo();
+      }
+      return true;
+    });
   }
 
   /** Whether `renderedAcross` would answer from memory. */
@@ -2442,10 +2461,11 @@ export class TokenResolver {
 
   /** Run `read` with the page in the other colour scheme. False, without having run it, if it cannot be. */
   private schemeThrough(styles: Collected[], pinRoot: boolean, read: () => void): boolean {
-    if (this.swapMayScroll()) return false;
-    const done = inOtherScheme(sitesIn(styles), pinRoot, () => (read(), true)) ?? false;
-    if (!done) this.refused = true;
-    return done;
+    return this.inPlace(() => {
+      const done = inOtherScheme(sitesIn(styles), pinRoot, () => (read(), true)) ?? false;
+      if (!done) this.refused = true;
+      return done;
+    });
   }
 
   /** The nearest ancestor that carries one of an axis's variants. */
@@ -2494,9 +2514,11 @@ export class TokenResolver {
    *
    * Shadow roots go too, since holding on to one keeps a component alive that the page may
    * have thrown away. Any that is still there is found again when something in it is read.
+   * The scroll listeners go as well, and come back if xray is asked again.
    */
   release(): void {
     releaseScheme();
+    stopListeningForScrolling();
     this.shadows.clear();
     this.sync(this.collected);
     this.invalidate();

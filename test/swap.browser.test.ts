@@ -143,19 +143,212 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
       expect(await find('background-color', '#u')).toMatchObject({ kind: 'literal', message: expect.stringContaining('In dark') });
     });
 
-    it('and says what it could not check because of it, until there is nothing to lose', async () => {
-      const css = `:root { ${LIGHT} } html.dark { ${DARK} } main { container-type: inline-size } .row { height: 60px } p { background: #fff }`;
-      await open(css, `<main>${ROWS}<p id="t"></p></main>`);
-      const inspect = () =>
+    describe('where asking for a style lays the page out', () => {
+      const CONTAINED = `:root { ${LIGHT} } html.dark { ${DARK} } .dark .row { height: 20px } main { container-type: inline-size }
+        #t, .card { background: #fff } @container (min-width: 10px) { #t { color: #111 } }`;
+      const DENSE = `:root { --spacing-1: 16px; --size-row: 60.4px; --spacing-3: 32px } .compact { --spacing-1: 4px; --size-row: 20.2px; --spacing-3: 8px }
+        .row { height: var(--size-row) } main { container-type: inline-size } #t { padding: 16px } .compact .card { padding: 4px } @container (min-width: 10px) { #t { color: #111 } }`;
+      // Rows above, inside and below, so that whichever is in view something above it changes height.
+      const LAYERS = `<main>${ROWS}<div id="scroller">${ROWS}<p class="card">card</p></div>${ROWS}<p class="card" id="t">card</p></main>`;
+
+      const scrolledTo = (top: number) =>
+        page.evaluate(async (top) => {
+          window.scrollTo({ top, behavior: 'instant' });
+          document.querySelector('#scroller')!.scrollTo({ top, behavior: 'instant' });
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          return [window.scrollY, document.querySelector('#scroller')!.scrollTop];
+        }, top);
+
+      /** Long enough for xray to know that nothing is on its way anywhere. */
+      const listened = () =>
+        page.evaluate(async () => {
+          window.__xray!.diagnose();
+          for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
+
+      it.each<[string, (page: Page) => Promise<unknown>]>([
+        ['inspect()', async (page) => (await listened(), page.evaluate(() => window.__xray!.inspect(document.querySelector('#t')!).findings))],
+        ['record()', async (page) => (await listened(), page.evaluate(() => window.__xray!.record().findings))],
+        ['recordAsync()', (page) => page.evaluate(async () => (await window.__xray!.recordAsync()).findings)],
+        [
+          'start() and hover',
+          (page) =>
+            page.evaluate(async () => {
+              const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+              window.__xray!.start();
+              await wait(400);
+              const el = document.querySelector('#t')!;
+              const { x, y } = el.getBoundingClientRect();
+              el.dispatchEvent(new MouseEvent('mousemove', { clientX: x + 2, clientY: y + 2, bubbles: true }));
+              await wait(200);
+              const { findings, warnings } = window.__xray!.inspect(el);
+              window.__xray!.stop();
+              return warnings.some((w) => w.includes('not checked')) ? warnings : findings;
+            }),
+        ],
+      ])('is as sure as at the top when first looking at a scrolled page: %s', async (_, look) => {
+        await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
+        const before = await scrolledTo(1e6);
+        expect(before.every((y) => y > 2000)).toBe(true);
+        expect(await look(page)).toContainEqual(expect.objectContaining({ prop: 'background-color', kind: 'variant-locked', severity: 'high' }));
+        await page.waitForTimeout(60);
+        expect(await page.evaluate(() => [window.scrollY, document.querySelector('#scroller')!.scrollTop])).toEqual(before);
+      });
+
+      it.each([
+        ['at the end', 1e6, ''],
+        ['part of the way, with scroll anchoring', 2600.5, ''],
+        ['part of the way, without', 2600.5, 'html, #scroller { overflow-anchor: none }'],
+        ['with smooth scrolling asked for', 1e6, 'html, #scroller { scroll-behavior: smooth }'],
+      ])('puts back what a shorter density clamps: %s', async (_, top, css) => {
+        await open(`${SCROLLER} ${DENSE} ${css}`, LAYERS);
+        const before = await scrolledTo(top);
+        await listened();
+        expect(before.every((y) => y > 2000)).toBe(true);
+        const result = await page.evaluate(async () => {
+          const scroller = document.querySelector('#scroller')!;
+          const where = () => [window.scrollY, scroller.scrollTop];
+          const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+          const events: string[] = [];
+          for (const type of ['scroll', 'scrollend']) {
+            document.addEventListener(type, (e) => events.push(`${type} ${e.target === document ? 'window' : 'scroller'} ${where()}`), true);
+          }
+          const { findings, warnings } = window.__xray!.inspect(document.querySelector('#t')!);
+          const positions = [where()];
+          for (let i = 0; i < 2; i++) positions.push((await frame(), where()));
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          positions.push(where());
+          return { kind: findings.find((f) => f.prop.startsWith('padding'))?.kind, warnings: warnings.filter((w) => w.includes('not checked')), positions, events };
+        });
+        expect(result).toMatchObject({ kind: 'variant-locked', warnings: [] });
+        for (const now of result.positions) expect(now).toEqual(before);
+        // At most one of each for either scroller, and only ever at the place it already was.
+        expect(new Set(result.events).size).toBe(result.events.length);
+        for (const event of result.events) expect(event.endsWith(` ${before}`)).toBe(true);
+      });
+
+      it('shows what watches the scroll position nothing but where it was', async () => {
+        const css = `${SCROLLER} ${CONTAINED} h2 { position: sticky; top: 0; height: 30px; margin: 0 } #bar { position: fixed; top: 0; width: 10px; height: 10px; animation: grow linear; animation-timeline: scroll(root) }
+          @keyframes grow { from { opacity: 0 } to { opacity: 1 } }`;
+        await open(css, LAYERS.replace('<main>', '<div id="bar"></div><main><h2>title</h2>'));
+        const before = await scrolledTo(3000);
+        await listened();
+        const result = await page.evaluate(async () => {
+          const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+          const state = () => [getComputedStyle(document.querySelector('#bar')!).opacity, document.querySelector('h2')!.getBoundingClientRect().top];
+          const crossings: string[] = [];
+          const watching = new IntersectionObserver((entries) => crossings.push(...entries.map((e) => `${e.target.className}#${e.target.id} ${e.isIntersecting}`)));
+          document.querySelectorAll('.row, .card').forEach((el) => watching.observe(el));
+          await settle();
+          crossings.length = 0;
+          const was = state();
+          const { kind } = window.__xray!.inspect(document.querySelector('#t')!).findings[0]!;
+          const straightAfter = state();
+          await settle();
+          return { crossings, was, straightAfter, later: state(), kind };
+        });
+        expect(result.kind).toBe('variant-locked');
+        expect(Number(result.was[0])).toBeGreaterThan(0.1);
+        expect(result.crossings).toEqual([]);
+        expect(result.straightAfter).toEqual(result.was);
+        expect(result.later).toEqual(result.was);
+        expect(await page.evaluate(() => window.scrollY)).toBe(before[0]);
+      });
+
+      const judge = () =>
         page.evaluate(() => {
           const { findings, warnings } = window.__xray!.inspect(document.querySelector('#t')!);
-          return [findings[0]!.kind, warnings.some((w) => w.includes('lose your scroll position'))];
+          return [findings.find((f) => f.prop === 'background-color')!.kind, warnings.filter((w) => w.includes('not checked'))];
         });
-      await page.evaluate(() => window.scrollTo(0, 900));
-      expect(await inspect()).toEqual(['literal', true]);
-      expect(await page.evaluate(() => window.scrollY)).toBe(900);
-      await page.evaluate(() => window.scrollTo(0, 0));
-      expect(await inspect()).toEqual(['variant-locked', false]);
+
+      it('leaves a page alone that snaps, and says so, until it is back at the start', async () => {
+        await open(`${SCROLLER} ${CONTAINED} #scroller { scroll-snap-type: y mandatory } .row { scroll-snap-align: start }`, LAYERS);
+        const before = await scrolledTo(1500);
+        await listened();
+        expect(await judge()).toEqual(['literal', [expect.stringContaining('snaps into place')]]);
+        await page.waitForTimeout(60);
+        expect(await page.evaluate(() => [window.scrollY, document.querySelector('#scroller')!.scrollTop])).toEqual(before);
+        await page.evaluate(() => (document.querySelector('#scroller')!.scrollTop = 0));
+        expect(await judge()).toEqual(['variant-locked', []]);
+      });
+
+      it('leaves a page alone that is on its way somewhere, and says so, until it is there', async () => {
+        await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
+        await scrolledTo(1e6);
+        await listened();
+        const during = await page.evaluate(async () => {
+          window.scrollTo({ top: 500, behavior: 'smooth' });
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          const { findings, warnings } = window.__xray!.inspect(document.querySelector('#t')!);
+          return { at: window.scrollY, kind: findings.find((f) => f.prop === 'background-color')!.kind, warnings: warnings.filter((w) => w.includes('not checked')) };
+        });
+        expect(during.at).toBeGreaterThan(500);
+        expect(during).toMatchObject({ kind: 'literal', warnings: [expect.stringContaining('was being scrolled')] });
+        await page.waitForFunction(() => window.scrollY === 500, null, { timeout: 5000 });
+        await page.waitForTimeout(150);
+        expect(await judge()).toEqual(['variant-locked', []]);
+        expect(await page.evaluate(() => window.scrollY)).toBe(500);
+      });
+
+      it.each([
+        ['nothing is moving', false],
+        ['something is', true],
+      ])('does not take a page for still that it has only just started listening to, when %s', async (_, smooth) => {
+        await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
+        const [bottom] = await scrolledTo(1e6);
+        const first = await page.evaluate(async (smooth) => {
+          if (smooth) {
+            window.scrollTo({ top: 500, behavior: 'smooth' });
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          // Nothing has been asked of xray before this.
+          const at = window.scrollY;
+          const { findings, warnings } = window.__xray!.inspect(document.querySelector('#t')!);
+          return { stayed: window.scrollY === at, kind: findings.find((f) => f.prop === 'background-color')!.kind, warnings: warnings.filter((w) => w.includes('not checked')) };
+        }, smooth);
+        expect(first).toEqual({ stayed: true, kind: 'literal', warnings: [expect.stringContaining('only just started')] });
+        if (smooth) {
+          // It gets there, and by then there is no doubt.
+          await page.waitForFunction(() => window.scrollY === 500, null, { timeout: 5000 });
+          await page.waitForTimeout(150);
+        } else await listened();
+        expect(await judge()).toEqual(['variant-locked', []]);
+        expect(await page.evaluate(() => window.scrollY)).toBe(smooth ? 500 : bottom);
+      });
+
+      it('does not keep a sweep waiting for a page that draws no frames, or for one that was stopped', async () => {
+        await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
+        await scrolledTo(1e6);
+        const seen = await page.evaluate(async () => {
+          window.requestAnimationFrame = () => 0; // as in a frame that is out of view
+          const { findings, warnings } = await window.__xray!.recordAsync();
+          const kinds = [...new Set(findings.filter((f) => f.prop === 'background-color').map((f) => f.kind))];
+          window.__xray!.invalidate();
+          const sweep = window.__xray!.recordAsync().then(
+            () => 'finished',
+            (error) => error.name,
+          );
+          window.__xray!.stop();
+          return { kinds, warnings: warnings.filter((w) => w.includes('not checked')), stopped: await Promise.race([sweep, new Promise((resolve) => setTimeout(resolve, 100, 'waiting'))]) };
+        });
+        expect(seen).toEqual({ kinds: ['variant-locked'], warnings: [], stopped: 'AbortError' });
+      }, 10_000);
+
+      it('gives up on it once something would not go back', async () => {
+        await open(`${SCROLLER} ${CONTAINED}`, LAYERS);
+        await scrolledTo(1e6);
+        await listened();
+        // A page that patches scrolling, as smooth-scroll libraries do.
+        await page.evaluate(() => (Element.prototype.scrollTo = () => {}));
+        await judge();
+        await page.evaluate(() => {
+          window.scrollTo({ top: 1e6, behavior: 'instant' });
+          window.__xray!.refresh();
+        });
+        const there = await page.evaluate(() => window.scrollY);
+        expect(await judge()).toEqual(['literal', [expect.stringContaining('could not put it back')]]);
+        expect(await page.evaluate(() => window.scrollY)).toBe(there);
+      });
     });
   });
 
@@ -284,13 +477,10 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
         for (let proto = HTMLFormElement.prototype; proto; proto = Object.getPrototypeOf(proto)) {
           for (const name of Object.getOwnPropertyNames(proto)) all.add(name);
         }
-        // Read in `collectedFor`, before the engine is asked anything. Take this out once that is
-        // safe too.
-        all.delete('getRootNode');
         return [...all];
       });
       expect(names.length).toBeGreaterThan(250);
-      expect(names).toEqual(expect.arrayContaining(['parentElement', 'attributes', 'style', 'appendChild', 'scrollTop']));
+      expect(names).toEqual(expect.arrayContaining(['parentElement', 'attributes', 'style', 'getRootNode', 'appendChild', 'scrollTop']));
 
       const judge = (controls: string[]) => {
         const judged = page.evaluate((controls) => {
@@ -323,6 +513,83 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
   });
 
   describe('what it keeps', () => {
+    it('listens for scrolling only from when it is asked something until it is stopped', async () => {
+      page = await browser.newPage();
+      await page.addInitScript(() => {
+        const listening: [EventTarget, string, unknown, boolean][] = [];
+        const { addEventListener: add, removeEventListener: remove } = EventTarget.prototype;
+        const capture = (options: unknown) => (typeof options === 'object' && options ? !!(options as AddEventListenerOptions).capture : !!options);
+        const same = (target: EventTarget, type: string, fn: unknown, options: unknown) =>
+          listening.findIndex((l) => l[0] === target && l[1] === type && l[2] === fn && l[3] === capture(options));
+        EventTarget.prototype.addEventListener = function (type: string, fn: never, options: never) {
+          const target = this ?? window;
+          if (same(target, type, fn, options) < 0) listening.push([target, type, fn, capture(options)]);
+          return add.call(target, type, fn, options);
+        };
+        EventTarget.prototype.removeEventListener = function (type: string, fn: never, options: never) {
+          const target = this ?? window;
+          const i = same(target, type, fn, options);
+          if (i >= 0) listening.splice(i, 1);
+          return remove.call(target, type, fn, options);
+        };
+        Object.assign(window, { scrolling: () => listening.filter(([, type]) => type.startsWith('scroll')).map(([, type]) => type).sort() });
+      });
+      const html = `<!doctype html><html><head><style>:root { ${LIGHT} } html.dark { ${DARK} } main { container-type: inline-size } #t { background: #fff }</style></head><body><main><p id="t"></p></main></body></html>`;
+      await page.route('http://xray.test/', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: html }));
+      await page.goto('http://xray.test/');
+      await page.addScriptTag({ path: 'dist/client.js' });
+      await page.evaluate(() => void window.__xrayClient.start({ hotkeys: [] }));
+      const seen = await page.evaluate(async () => {
+        const { scrolling } = window as never as { scrolling(): string[] };
+        const xray = window.__xray!;
+        const wait = () => new Promise((resolve) => setTimeout(resolve, 150));
+        const el = document.querySelector('#t')!;
+        const out: Record<string, string[]> = {};
+        const note = async (name: string, run: () => unknown) => {
+          await run();
+          out[name] = scrolling();
+          await wait();
+          expectSame(name);
+        };
+        const expectSame = (name: string) => {
+          if (`${out[name]}` !== `${scrolling()}`) out[`${name}, later`] = scrolling();
+        };
+        await note('loaded', () => {});
+        await note('stopped, never started', () => xray.stop());
+        await note('inspected', () => xray.inspect(el));
+        await note('inspected, stopped', () => xray.stop());
+        await note('inspected again', () => xray.inspect(el));
+        await note('inspected, invalidated', () => xray.invalidate());
+        await note('recorded', () => xray.record());
+        await note('recorded, stopped', () => xray.stop());
+        await note('recorded in slices', () => xray.recordAsync());
+        await note('recorded in slices, invalidated', () => xray.invalidate());
+        xray.start();
+        await wait();
+        const running = scrolling();
+        await note('started, stopped', () => xray.stop());
+        await note('started and stopped at once', () => (xray.start(), xray.stop()));
+        return { ...out, running };
+      });
+      const ours = ['scroll', 'scrollend'];
+      expect(seen).toEqual({
+        loaded: [],
+        'stopped, never started': [],
+        inspected: ours,
+        'inspected, stopped': [],
+        'inspected again': ours,
+        'inspected, invalidated': [],
+        recorded: ours,
+        'recorded, stopped': [],
+        'recorded in slices': ours,
+        'recorded in slices, invalidated': [],
+        // The overlay's own, for where it draws the outline, and the engine's two.
+        running: ['scroll', ...ours],
+        'started, stopped': [],
+        'started and stopped at once': [],
+      });
+    }, 30_000);
+
     it('does not copy a large attribute for everything inside it', async () => {
       const rows = '<div class="row"><p>a</p><p>b</p></div>'.repeat(150);
       const css = `:root { ${LIGHT} } .dark { ${DARK} } .row { background: #fff } .dark .row { background: #18181b } p { color: #111 }`;

@@ -223,6 +223,11 @@ export async function recordPageAsync(deps: RecordDeps, options: RecordAsyncOpti
   };
 
   stopIfAborted();
+  const settled = deps.resolver.untilSettled();
+  if (settled) {
+    await settled;
+    stopIfAborted();
+  }
   const steps = sweep(deps, options, sliceMs);
   for (;;) {
     const until = performance.now() + sliceMs;

@@ -17,7 +17,7 @@ import type { XrayApi } from '../shared/api.js';
 import { AXIS_MIN_TOKENS, type ClientConfig, type RuntimeConfig } from '../shared/types.js';
 import { formatRecording, type FormatOptions, type Recording } from '../shared/recording.js';
 import { analyseElement, type ElementReport } from './analyse.js';
-import { collectRules, type Collected } from './cssom.js';
+import { collectRules, native, type Collected } from './cssom.js';
 import { createOverlay, type OverlayHost } from './overlay.js';
 import { recordPage, recordPageAsync, type RecordAsyncOptions, type RecordDeps, type RecordOptions } from './record.js';
 import { classify } from './ui/changes.js';
@@ -170,7 +170,7 @@ class Xray implements XrayApi {
   // ---------------------------------------------------------------- stylesheets
 
   private collectedFor(el: Element): Collected {
-    const root = el.getRootNode() as StyleRoot;
+    const root = native(el, 'getRootNode').call(el) as StyleRoot;
     const usable: StyleRoot = 'styleSheets' in root ? root : document;
     const hit = this.roots.get(usable);
     if (hit) return hit;
@@ -202,7 +202,10 @@ class Xray implements XrayApi {
    */
   invalidate(): void {
     if (this.active || this.sweeps.size) this.refresh();
-    else this.resolver = null;
+    else {
+      this.resolver?.release();
+      this.resolver = null;
+    }
   }
 
   private rebuild(cause: Cause): void {

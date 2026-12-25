@@ -1,0 +1,134 @@
+---
+title: Using the overlay
+description: The toolbar, pinning, the keyboard, touch, the findings list and Copy.
+---
+
+Press `⇧⌘X` (`Ctrl+Shift+X` off Apple) to start. Point at an element and a panel lists
+what xray found on it, worst first.
+
+While xray is active, clicks and taps go to xray and not to your page. That includes
+double-clicks, right-clicks and middle-clicks. The browser's own right-click menu still
+opens. Scrolling still works, and so do clicks your code makes, such as `button.click()`.
+
+## The toolbar
+
+A toolbar stays on screen for as long as xray is active. It shows:
+
+- The page totals, counted by verdict.
+- Whether you are inspecting or have an element pinned.
+- The key that exits, and an Exit button.
+
+## Pinning
+
+Click an element to pin it. The panel stays put, so you can scroll, read and use its
+buttons. Click another element to move the pin. Click the same element, or press `Esc`,
+to release it. Disabled controls can be pinned too.
+
+To pin from the console or from your own code, call
+[`__xray.pin(element)`](/docs/reference#console-api).
+
+## The keyboard
+
+| Key | What it does |
+| --- | --- |
+| `↑` | Pin the parent element |
+| `↓` | Pin the first child |
+| `←` and `→` | Pin the previous or next sibling |
+| `Tab` | Move focus into the panel, or to the page totals when nothing is pinned |
+| `Esc` | Go back one step |
+
+The arrow keys need an element to be pinned. They step into open shadow roots and out
+again. The panel has a button for each of them.
+
+`Esc` closes the findings list if it is open, then unpins, then exits. On a narrow screen
+there is only room for the panel or the list, so `Esc` goes from the panel back to the
+list.
+
+xray leaves arrow keys alone while you are typing in a field, and the hotkey does not start
+it from there.
+
+The keys xray uses do not reach your page, so an open dialog stays open while you press `Esc`
+to unpin and exit. The exception is a capture listener that your page put on `window` before
+xray started. It hears the key first.
+
+## Touch
+
+Tap an element to inspect and pin it. In a window under 480px wide the panel is a sheet
+that scrolls inside itself and keeps off the element you tapped when there is room. The
+toolbar, the panel and the list stay in the visible part of the screen when the page is wider
+than the screen or you have zoomed in.
+
+Every control is at least 44 by 44 pixels on a touch screen.
+
+A phone has no hotkey, so run `__xray.start()` from remote dev tools, or call it from a
+button of your own in development.
+
+## Dialogs, popovers and fullscreen
+
+xray works while a modal dialog, a popover or a fullscreen element is open. You can inspect
+what is inside it, and the panel stays on top. xray puts its own element inside the dialog
+to do this, which [your CSS can notice](/docs/safety#while-the-overlay-is-open).
+
+## Iframes
+
+xray cannot see inside an iframe. While it is active, pressing a frame pins the `<iframe>`
+element, and what is in the frame cannot be clicked or scrolled. `Tab` can still move the
+keyboard into a frame. Click the page to bring it back.
+
+## In the panel
+
+**Copy** puts `var(--token)` on the clipboard. When several tokens hold the same value,
+the best fit is offered first and the rest are one press away. An untokenised or missing
+value has no Copy, because xray has nothing to recommend.
+
+**The source line** opens your editor at that line, through the dev server. That works on
+Vite and Next.js. Anywhere else, or if the editor cannot be reached, xray copies the path
+and says so. See [source links](/docs/reference#source-links).
+
+**The variant chips** switch the page to another theme, density or colour scheme. This is
+the real page, not a preview. There is a row of chips for each theme or density that applies
+to the element. On a page in its default state `base` is selected, and choosing another puts
+its class or attribute on the element your CSS is written for, usually `<html>`. Exiting xray
+puts it back. See [flipping axes](/docs/how-it-works#flipping-axes).
+
+A row of chips has a name only where the name adds something, such as `density`. A single
+`.dark` class reads as `base` and `dark`.
+
+**The variants** under a locked finding show what the token is in each one, and whether the
+hardcoded value is a match or wrong there. The outlined one is the variant you are looking at.
+
+**Tokenised values** are folded into one line at the end.
+
+**An ignored element** can still be inspected. The panel says what marks it: "Ignored:
+data-xray-ignore on div#qr.qr (QR code must stay white). Not counted in totals or in xray
+record." The findings list says how many elements are ignored. So does the toolbar when it finds
+no problems. See [`ignore`](/docs/reference#ignore).
+
+## The page totals
+
+xray sweeps the page when you start it, a few milliseconds at a time so the page stays
+responsive. The toolbar then counts findings by verdict: locked, missing, off-scale, drift
+and untokenised. "Missing" is short for missing token.
+
+Untokenised values are shown more quietly than the others, because a value that matches no
+token may be what you meant.
+
+The sweep looks at up to three elements per source location and at most 2,000 elements in
+total. The list says so if your page has more.
+
+"No problems found" means the scan covered the page and the page held still for it. Otherwise
+the totals say what was covered: "No problems in the first 2000 elements", or "No problems in
+what xray could read" when an element could not be analysed. "Not scanned" means the page never
+held still for long enough to start.
+
+## The findings list
+
+Select the totals to open the list. It is grouped by source location with the worst
+first. Where there is no source location, it is grouped by CSS rule.
+
+Choose an entry to scroll to that element and pin it. In the list, `↑` and `↓` move
+between entries, `Home` and `End` go to the first and last, and `Enter` chooses one.
+
+xray scans again when you flip an axis, and by itself when the page changes its theme, its
+stylesheets or its content. If the page keeps changing, xray stops after five scans of its
+own, marks the totals as out of date and shows a Rescan button.

@@ -18,7 +18,10 @@ import {
 
 /** A stand-in for CSSStyleDeclaration covering what the cascade code calls. */
 function block(decls: Record<string, string>, important: string[] = []): CSSStyleDeclaration {
+  const props = Object.keys(decls);
   return {
+    length: props.length,
+    item: (i: number) => props[i] ?? '',
     getPropertyValue: (prop: string) => decls[prop] ?? '',
     getPropertyPriority: (prop: string) => (important.includes(prop) ? 'important' : ''),
   } as unknown as CSSStyleDeclaration;

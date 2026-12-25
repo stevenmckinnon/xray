@@ -210,7 +210,7 @@ describe.skipIf(!chromium)('probe safety, in a real browser', () => {
     expect(axes).toEqual(['dark', 'density']);
   });
 
-  it('inserts probes only inside the element being inspected', async () => {
+  it('inserts probes only inside the element being inspected, or in <head>', async () => {
     const violations = await page.evaluate(() => {
       const seen: { parent: string; insideSubject: boolean }[] = [];
       const subject = document.querySelector('.subject')!;
@@ -223,8 +223,9 @@ describe.skipIf(!chromium)('probe safety, in a real browser', () => {
             parent: this.tagName.toLowerCase() + '.' + this.className,
             // The point of the whole design: a probe is a descendant of the subject,
             // never a sibling of it, so no selector matching around the subject can
-            // see a changed tree.
-            insideSubject: this === subject || subject.contains(this),
+            // see a changed tree. One that only asks what some text means needs no
+            // place in the page, and goes where nothing is rendered.
+            insideSubject: this === document.head || this === subject || subject.contains(this),
           });
         }
         return result;
@@ -297,7 +298,7 @@ describe.skipIf(!chromium)('probe safety, in a real browser', () => {
             // Checked in both windows. Style drift is excused mid-swap, and a probe
             // inserted as a sibling of the subject *during* a swap would otherwise be
             // excused with it — which is exactly the violation this file exists for.
-            if (this !== subject && !subject.contains(this)) {
+            if (this !== document.head && this !== subject && !subject.contains(this)) {
               structuralEscapes.push(this.tagName.toLowerCase() + '.' + this.className);
             }
             const now = sample();

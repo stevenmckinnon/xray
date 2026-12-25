@@ -1,178 +1,582 @@
 {
   "tag": "button.hand-button",
   "source": "src/App.tsx:36:13",
-  "counts": {
-    "locked": 6,
-    "drift": 2
-  },
-  "axes": [
+  "findings": [
     {
-      "name": "mode",
-      "variants": [
+      "prop": "background-color",
+      "computed": "rgb(255, 255, 255)",
+      "specified": {
+        "value": "rgb(255, 255, 255)",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "variant-locked",
+      "severity": "high",
+      "tokens": [
+        "--salt-container-primary-background",
+        "--salt-editable-primary-background",
+        "--salt-editable-primary-background-hover",
+        "--salt-editable-primary-background-active",
+        "--salt-palette-neutral-primary-background",
+        "--salt-color-white",
+        "--salt-color-white-rgb",
+        "--salt-accent-foreground",
+        "--salt-content-bold-foreground",
+        "--salt-actionable-cta-foreground",
+        "--salt-category-1-bold-foreground",
+        "--salt-category-2-bold-foreground",
+        "--salt-category-3-bold-foreground",
+        "--salt-category-4-bold-foreground",
+        "--salt-category-5-bold-foreground",
+        "--salt-category-6-bold-foreground",
+        "--salt-category-7-bold-foreground",
+        "--salt-category-8-bold-foreground",
+        "--salt-category-9-bold-foreground",
+        "--salt-taggable-foreground-active",
+        "--salt-separable-foreground-active",
+        "--salt-actionable-foreground-active",
+        "--salt-actionable-foreground-selected",
+        "--salt-actionable-cta-foreground-hover",
+        "--salt-selectable-cta-foreground-hover",
+        "--salt-actionable-cta-foreground-active",
+        "--salt-actionable-bold-foreground-active",
+        "--salt-selectable-cta-foreground-selected",
+        "--salt-actionable-accented-bold-foreground",
+        "--salt-actionable-negative-bold-foreground",
+        "--salt-actionable-positive-bold-foreground",
+        "--salt-actionable-subtle-foreground-active",
+        "--salt-actionable-accented-foreground-hover",
+        "--salt-actionable-caution-foreground-active",
+        "--salt-actionable-negative-foreground-hover",
+        "--salt-actionable-positive-foreground-hover",
+        "--salt-actionable-primary-foreground-active",
+        "--salt-actionable-accented-foreground-active",
+        "--salt-actionable-negative-foreground-active",
+        "--salt-actionable-positive-foreground-active",
+        "--salt-actionable-caution-foreground-selected",
+        "--salt-actionable-secondary-foreground-active",
+        "--salt-selectable-primary-foreground-selected",
+        "--salt-actionable-accented-foreground-selected",
+        "--salt-actionable-negative-foreground-selected",
+        "--salt-actionable-positive-foreground-selected",
+        "--salt-selectable-secondary-foreground-selected",
+        "--salt-actionable-accented-bold-foreground-hover",
+        "--salt-actionable-caution-bold-foreground-active",
+        "--salt-actionable-negative-bold-foreground-hover",
+        "--salt-actionable-positive-bold-foreground-hover",
+        "--salt-actionable-accented-bold-foreground-active",
+        "--salt-actionable-negative-bold-foreground-active",
+        "--salt-actionable-positive-bold-foreground-active",
+        "--salt-actionable-accented-subtle-foreground-hover",
+        "--salt-actionable-caution-subtle-foreground-active",
+        "--salt-actionable-negative-subtle-foreground-hover",
+        "--salt-actionable-positive-subtle-foreground-hover",
+        "--salt-actionable-accented-subtle-foreground-active",
+        "--salt-actionable-negative-subtle-foreground-active",
+        "--salt-actionable-positive-subtle-foreground-active",
+        "--salt-category-10-bold-foreground",
+        "--salt-category-11-bold-foreground",
+        "--salt-category-12-bold-foreground",
+        "--salt-category-13-bold-foreground",
+        "--salt-category-14-bold-foreground",
+        "--salt-category-15-bold-foreground",
+        "--salt-category-16-bold-foreground",
+        "--salt-category-17-bold-foreground",
+        "--salt-category-18-bold-foreground",
+        "--salt-category-19-bold-foreground",
+        "--salt-category-20-bold-foreground",
+        "--salt-palette-accent-foreground",
+        "--salt-palette-interact-cta-foreground",
+        "--salt-palette-interact-cta-foreground-hover",
+        "--salt-palette-interact-cta-foreground-active",
+        "--salt-palette-interact-primary-foreground-active",
+        "--salt-palette-interact-secondary-foreground-active"
+      ],
+      "nearest": null,
+      "variants": {
+        "axis": "mode",
+        "values": [
+          {
+            "label": "dark",
+            "raw": "[data-mode=\"dark\"]",
+            "value": "rgb(36, 37, 38)",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "light",
+            "raw": "[data-mode=\"light\"]",
+            "value": "rgb(255, 255, 255)",
+            "unset": false,
+            "wrong": false,
+            "active": true
+          }
+        ],
+        "active": "light",
+        "wrongIn": [
+          "dark"
+        ]
+      },
+      "message": "rgb(255, 255, 255) is --salt-container-primary-background at light only. That token changes with mode: hardcoding it breaks dark.",
+      "usage": [
         {
-          "label": "dark",
-          "active": false
-        },
-        {
-          "label": "light",
-          "active": true
+          "token": "--salt-color-white-rgb",
+          "code": "rgb(var(--salt-color-white-rgb))"
         }
       ]
     },
     {
-      "name": "density",
-      "variants": [
+      "prop": "border-radius",
+      "computed": "4px",
+      "specified": {
+        "value": "4px",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "variant-locked",
+      "severity": "high",
+      "tokens": [
+        "--salt-curve-100",
+        "--salt-size-bar",
+        "--salt-size-accent",
+        "--salt-size-brandBar",
+        "--salt-size-fixed-400",
+        "--salt-size-basis-unit",
+        "--salt-spacing-50",
+        "--salt-spacing-fixed-400"
+      ],
+      "nearest": null,
+      "variants": {
+        "axis": "density",
+        "values": [
+          {
+            "label": "high",
+            "raw": ".salt-density-high",
+            "value": "2px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "low",
+            "raw": ".salt-density-low",
+            "value": "6px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "medium",
+            "raw": ".salt-density-medium",
+            "value": "4px",
+            "unset": false,
+            "wrong": false,
+            "active": true
+          },
+          {
+            "label": "mobile",
+            "raw": ".salt-density-mobile",
+            "value": "8px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "touch",
+            "raw": ".salt-density-touch",
+            "value": "8px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          }
+        ],
+        "active": "medium",
+        "wrongIn": [
+          "high",
+          "low",
+          "mobile",
+          "touch"
+        ]
+      },
+      "message": "4px is --salt-curve-100 at medium only. This element is locked to one density: it renders wrong at high, low, mobile, touch."
+    },
+    {
+      "prop": "color",
+      "computed": "rgb(22, 22, 22)",
+      "specified": {
+        "value": "rgb(22, 22, 22)",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "variant-locked",
+      "severity": "high",
+      "tokens": [
+        "--salt-text-primary-foreground",
+        "--salt-content-primary-foreground",
+        "--salt-taggable-foreground",
+        "--salt-separable-foreground",
+        "--salt-actionable-foreground",
+        "--salt-taggable-foreground-hover",
+        "--salt-actionable-bold-foreground",
+        "--salt-separable-foreground-hover",
+        "--salt-actionable-foreground-hover",
+        "--salt-actionable-subtle-foreground",
+        "--salt-actionable-primary-foreground",
+        "--salt-actionable-secondary-foreground",
+        "--salt-actionable-bold-foreground-hover",
+        "--salt-actionable-caution-bold-foreground",
+        "--salt-actionable-subtle-foreground-hover",
+        "--salt-actionable-caution-foreground-hover",
+        "--salt-actionable-primary-foreground-hover",
+        "--salt-selectable-primary-foreground-hover",
+        "--salt-actionable-secondary-foreground-hover",
+        "--salt-selectable-secondary-foreground-hover",
+        "--salt-actionable-caution-bold-foreground-hover",
+        "--salt-actionable-caution-subtle-foreground-hover",
+        "--salt-palette-warning-action-foreground",
+        "--salt-palette-neutral-primary-foreground",
+        "--salt-palette-interact-primary-foreground",
+        "--salt-palette-interact-secondary-foreground",
+        "--salt-palette-interact-primary-foreground-hover",
+        "--salt-palette-interact-secondary-foreground-hover",
+        "--salt-color-gray-900",
+        "--salt-color-gray-900-rgb"
+      ],
+      "nearest": null,
+      "variants": {
+        "axis": "mode",
+        "values": [
+          {
+            "label": "dark",
+            "raw": "[data-mode=\"dark\"]",
+            "value": "rgb(255, 255, 255)",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "light",
+            "raw": "[data-mode=\"light\"]",
+            "value": "rgb(22, 22, 22)",
+            "unset": false,
+            "wrong": false,
+            "active": true
+          }
+        ],
+        "active": "light",
+        "wrongIn": [
+          "dark"
+        ]
+      },
+      "message": "rgb(22, 22, 22) is --salt-text-primary-foreground at light only. That token changes with mode: hardcoding it breaks dark.",
+      "usage": [
         {
-          "label": "high",
-          "active": false
-        },
-        {
-          "label": "low",
-          "active": false
-        },
-        {
-          "label": "medium",
-          "active": true
-        },
-        {
-          "label": "mobile",
-          "active": false
-        },
-        {
-          "label": "touch",
-          "active": false
+          "token": "--salt-color-gray-900-rgb",
+          "code": "rgb(var(--salt-color-gray-900-rgb))"
         }
       ]
-    }
-  ],
-  "findings": [
+    },
+    {
+      "prop": "font-size",
+      "computed": "12px",
+      "specified": {
+        "value": "12px",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "variant-locked",
+      "severity": "high",
+      "tokens": [
+        "--salt-text-fontSize",
+        "--salt-text-h4-fontSize",
+        "--salt-size-graphic-small",
+        "--salt-size-icon",
+        "--salt-icon-size-base",
+        "--salt-size-icon-base",
+        "--salt-spacing-150",
+        "--salt-spacing-fixed-1200"
+      ],
+      "nearest": null,
+      "variants": {
+        "axis": "density",
+        "values": [
+          {
+            "label": "high",
+            "raw": ".salt-density-high",
+            "value": "11px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "low",
+            "raw": ".salt-density-low",
+            "value": "14px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "medium",
+            "raw": ".salt-density-medium",
+            "value": "12px",
+            "unset": false,
+            "wrong": false,
+            "active": true
+          },
+          {
+            "label": "mobile",
+            "raw": ".salt-density-mobile",
+            "value": "16px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "touch",
+            "raw": ".salt-density-touch",
+            "value": "16px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          }
+        ],
+        "active": "medium",
+        "wrongIn": [
+          "high",
+          "low",
+          "mobile",
+          "touch"
+        ]
+      },
+      "message": "12px is --salt-text-fontSize at medium only. This element is locked to one density: it renders wrong at high, low, mobile, touch."
+    },
     {
       "prop": "height",
-      "value": "28px",
-      "kind": "locked",
-      "message": "28px is --salt-size-base at medium only. This element is locked to one density — it renders wrong at high, low, mobile, touch.",
+      "computed": "28px",
+      "specified": {
+        "value": "28px",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "variant-locked",
+      "severity": "high",
       "tokens": [
         "--salt-size-base",
         "--salt-spacing-350"
       ],
-      "variants": [
-        {
-          "label": "high",
-          "value": "20px",
-          "active": false,
-          "wrong": true
-        },
-        {
-          "label": "low",
-          "value": "36px",
-          "active": false,
-          "wrong": true
-        },
-        {
-          "label": "medium",
-          "value": "28px",
-          "active": true,
-          "wrong": false
-        },
-        {
-          "label": "mobile",
-          "value": "44px",
-          "active": false,
-          "wrong": true
-        },
-        {
-          "label": "touch",
-          "value": "44px",
-          "active": false,
-          "wrong": true
-        }
-      ]
-    },
-    {
-      "prop": "background-color",
-      "value": "rgb(255, 255, 255)",
-      "kind": "locked",
-      "message": "rgb(255, 255, 255) is --salt-container-primary-background at light only. That token changes with mode — hardcoding it breaks dark.",
-      "tokens": [
-        "--salt-container-primary-background",
-        "--salt-editable-primary-background",
-        "--salt-editable-primary-background-hover"
-      ],
-      "variants": [
-        {
-          "label": "dark",
-          "value": "rgb(36, 37, 38)",
-          "active": false,
-          "wrong": true
-        },
-        {
-          "label": "light",
-          "value": "rgb(255, 255, 255)",
-          "active": true,
-          "wrong": false
-        }
-      ]
+      "nearest": null,
+      "variants": {
+        "axis": "density",
+        "values": [
+          {
+            "label": "high",
+            "raw": ".salt-density-high",
+            "value": "20px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "low",
+            "raw": ".salt-density-low",
+            "value": "36px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "medium",
+            "raw": ".salt-density-medium",
+            "value": "28px",
+            "unset": false,
+            "wrong": false,
+            "active": true
+          },
+          {
+            "label": "mobile",
+            "raw": ".salt-density-mobile",
+            "value": "44px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "touch",
+            "raw": ".salt-density-touch",
+            "value": "44px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          }
+        ],
+        "active": "medium",
+        "wrongIn": [
+          "high",
+          "low",
+          "mobile",
+          "touch"
+        ]
+      },
+      "message": "28px is --salt-size-base at medium only. This element is locked to one density: it renders wrong at high, low, mobile, touch."
     },
     {
       "prop": "padding (right, left)",
-      "value": "8px",
-      "kind": "locked",
-      "message": "8px is --salt-spacing-100 at medium only. This element is locked to one density — it renders wrong at high, low, touch.",
+      "computed": "8px",
+      "specified": {
+        "value": "8px",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "variant-locked",
+      "severity": "high",
       "tokens": [
         "--salt-spacing-100",
         "--salt-spacing-fixed-800",
-        "--salt-size-unit"
+        "--salt-size-unit",
+        "--salt-size-detail",
+        "--salt-size-compact",
+        "--salt-size-adornment",
+        "--salt-size-fixed-800",
+        "--salt-size-bar-strong",
+        "--salt-icon-size-status-adornment",
+        "--salt-curve-200"
       ],
-      "variants": [
-        {
-          "label": "high",
-          "value": "4px",
-          "active": false,
-          "wrong": true
-        },
-        {
-          "label": "low",
-          "value": "12px",
-          "active": false,
-          "wrong": true
-        },
-        {
-          "label": "medium",
-          "value": "8px",
-          "active": true,
-          "wrong": false
-        },
-        {
-          "label": "mobile",
-          "value": "8px",
-          "active": false,
-          "wrong": false
-        },
-        {
-          "label": "touch",
-          "value": "16px",
-          "active": false,
-          "wrong": true
-        }
-      ]
+      "nearest": null,
+      "variants": {
+        "axis": "density",
+        "values": [
+          {
+            "label": "high",
+            "raw": ".salt-density-high",
+            "value": "4px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "low",
+            "raw": ".salt-density-low",
+            "value": "12px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "medium",
+            "raw": ".salt-density-medium",
+            "value": "8px",
+            "unset": false,
+            "wrong": false,
+            "active": true
+          },
+          {
+            "label": "mobile",
+            "raw": ".salt-density-mobile",
+            "value": "16px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          },
+          {
+            "label": "touch",
+            "raw": ".salt-density-touch",
+            "value": "16px",
+            "unset": false,
+            "wrong": true,
+            "active": false
+          }
+        ],
+        "active": "medium",
+        "wrongIn": [
+          "high",
+          "low",
+          "mobile",
+          "touch"
+        ]
+      },
+      "message": "8px is --salt-spacing-100 at medium only. This element is locked to one density: it renders wrong at high, low, mobile, touch."
     },
     {
       "prop": "border-color",
-      "value": "rgb(124, 124, 124)",
-      "kind": "drift",
-      "message": "rgb(124, 124, 124) matches no colour token; nearest is --salt-color-gray-100 at ΔE 0.021.",
-      "tokens": []
+      "computed": "rgb(124, 124, 124)",
+      "specified": {
+        "value": "rgb(124, 124, 124)",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "untokenized",
+      "severity": "low",
+      "tokens": [],
+      "nearest": {
+        "name": "--salt-color-gray-100",
+        "value": "rgb(116, 119, 127)",
+        "delta": 0.02123375970786666,
+        "unit": "ΔE"
+      },
+      "variants": null,
+      "message": "rgb(124, 124, 124) matches no colour token; nearest is --salt-color-gray-100 at ΔE 0.021."
     },
     {
       "prop": "border-width",
-      "value": "1px",
-      "kind": "drift",
-      "message": "1px is exactly --salt-size-divider-strokeWidth. Same value today, but it will not follow the token.",
+      "computed": "1px",
+      "specified": {
+        "value": "1px",
+        "important": false,
+        "origin": "rule",
+        "selector": ".hand-button",
+        "sheetHref": null,
+        "conditional": false,
+        "viaShorthand": null
+      },
+      "kind": "literal",
+      "severity": "low",
       "tokens": [
         "--salt-size-divider-strokeWidth",
         "--salt-size-separator-strokeWidth",
-        "--salt-size-border"
-      ]
+        "--salt-size-border",
+        "--salt-size-fixed-100",
+        "--salt-spacing-fixed-100"
+      ],
+      "nearest": null,
+      "variants": null,
+      "message": "1px is exactly --salt-size-divider-strokeWidth. Same value today, but it will not follow the token."
     }
-  ]
+  ],
+  "counts": {
+    "high": 6,
+    "medium": 0,
+    "low": 2,
+    "ok": 0
+  },
+  "warnings": []
 }

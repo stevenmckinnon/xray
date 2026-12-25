@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Plugin } from 'vite';
+import type { Plugin, ResolvedConfig } from 'vite';
 import { injectSource } from './plugin/source-transform.js';
 import { formatHotkey, HotkeyError, parseHotkeys } from './shared/hotkey.js';
 import {
@@ -41,6 +42,20 @@ function resolveOptions(options: XrayOptions): ResolvedOptions {
     lengthTolerance: options.lengthTolerance ?? 1,
     colorTolerance: options.colorTolerance ?? 0.02,
     axisMinTokens: options.axisMinTokens ?? AXIS_MIN_TOKENS,
+    ignore: options.ignore ?? [],
+  };
+}
+
+/** Prints the hotkey next to the server's URLs, the first time it is called. */
+function announcer(config: ResolvedConfig, { hotkeys }: ResolvedOptions): () => void {
+  let announced = false;
+  return () => {
+    if (announced) return;
+    announced = true;
+    const shown = hotkeys.length
+      ? hotkeys.map((chord) => formatHotkey(chord, process.platform === 'darwin')).join(' or ')
+      : 'disabled. Run __xray.start() in the browser console';
+    config.logger.info(`  \x1b[36m➜\x1b[0m  \x1b[1mxray\x1b[0m:    ${shown}`);
   };
 }
 
@@ -51,6 +66,9 @@ function resolveOptions(options: XrayOptions): ResolvedOptions {
 export default function xray(options: XrayOptions = {}): Plugin {
   const resolved = resolveOptions(options);
   let root = process.cwd();
+  // While serving, Vite reduces a relative or absolute-URL `base` to the path it serves under.
+  let base = '/';
+  let announce = (): void => {};
 
   return {
     name: 'xray',
@@ -59,13 +77,16 @@ export default function xray(options: XrayOptions = {}): Plugin {
 
     configResolved(config) {
       root = config.root;
+      base = config.base;
+      announce = announcer(config, resolved);
     },
 
     configureServer(server) {
-      const shown = resolved.hotkeys.length
-        ? resolved.hotkeys.map((chord) => formatHotkey(chord, process.platform === 'darwin')).join(' or ')
-        : 'disabled — call __xray.start()';
-      server.config.logger.info(`  \x1b[36m➜\x1b[0m  \x1b[1mxray\x1b[0m:    ${shown}`);
+      // A page xray never gets into has no hotkey, so do not promise one. With an
+      // index.html Vite serves the page itself. Without one the page may come from a
+      // backend that never asks Vite to transform it, so wait until something does.
+      const { appType } = server.config;
+      if (appType !== 'custom' && existsSync(join(root, 'index.html'))) announce();
     },
 
     resolveId(id) {
@@ -81,6 +102,7 @@ export default function xray(options: XrayOptions = {}): Plugin {
         colorTolerance: resolved.colorTolerance,
         axisMinTokens: resolved.axisMinTokens,
         axes: resolved.axes,
+        ignore: resolved.ignore,
       };
       // The MutationObserver in the client catches sheets added at runtime, but
       // an HMR CSS update rewrites an existing <style> in place and mutates
@@ -89,7 +111,9 @@ export default function xray(options: XrayOptions = {}): Plugin {
         clientBundle(),
         `__xrayClient.start(${JSON.stringify(config)});`,
         `if (import.meta.hot) {`,
-        `  import.meta.hot.on('vite:afterUpdate', () => window.__xray && window.__xray.refresh());`,
+        `  import.meta.hot.on('vite:afterUpdate', () => {`,
+        `    window.__xray?.invalidate();`,
+        `  });`,
         `}`,
         ``,
       ].join('\n');
@@ -103,10 +127,11 @@ export default function xray(options: XrayOptions = {}): Plugin {
     },
 
     transformIndexHtml() {
+      announce();
       return [
         {
           // Vite spells the leading null byte `__x00__` in URLs.
-          attrs: { type: 'module', src: `/@id/__x00__${VIRTUAL_ID}` },
+          attrs: { type: 'module', src: posix.join(base, `/@id/__x00__${VIRTUAL_ID}`) },
           tag: 'script',
           injectTo: 'head',
         },

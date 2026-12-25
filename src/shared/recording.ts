@@ -7,6 +7,7 @@
  * recording, node reads it back, and both need the same notion of identity.
  */
 
+import { roundColors } from './round-colors.js';
 import { atLeast, severityRank, type FindingKind, type Severity } from './types.js';
 
 /** Bumped when the on-disk shape changes in a way a diff cannot bridge. */
@@ -51,6 +52,21 @@ export interface RecordedFinding {
   example: string;
 }
 
+/** Elements left out of a sweep for the same reason, from the same place. */
+export interface RecordedIgnore {
+  /** How they were marked: with the attribute, or by a selector in the options. */
+  by: 'data-xray-ignore' | 'ignore option';
+  /** The selector, for the option. */
+  selector: string | null;
+  /** What the attribute says, if anything. */
+  reason: string | null;
+  file: string | null;
+  line: number | null;
+  /** The first of them, e.g. `div.qr`. */
+  example: string;
+  elements: number;
+}
+
 export interface Recording {
   version: number;
   url: string;
@@ -70,6 +86,23 @@ export interface Recording {
   findings: RecordedFinding[];
   totals: Record<Severity, number>;
   warnings: string[];
+  /**
+   * Whose client did the sweep: the page's own, with the options the app gave it, or the
+   * one `xray record` brought, with the defaults. Written by the command only, so it is
+   * missing from recordings made in the browser and from those written by 0.4.
+   */
+  client?: 'page' | 'injected';
+  /** What was left out as deliberate. Missing when nothing was. */
+  ignored?: {
+    /** Elements marked, each with everything inside it, which is not counted separately. */
+    elements: number;
+    by: RecordedIgnore[];
+    /**
+     * Source files that something left out came from, and null for anything with no source.
+     * A comparison needs them to know what it cannot call fixed.
+     */
+    files: (string | null)[];
+  };
 }
 
 /**
@@ -81,6 +114,9 @@ export interface Recording {
  * property, kind, token and value is specific enough to be meaningful and stable
  * enough to survive editing — the line still travels in the finding, as the place
  * to look rather than as part of its name.
+ *
+ * `computed` is the browser's text to the last digit. Rounding is for showing it, and
+ * doing it here would make every such finding in an existing baseline look new.
  */
 export function findingIdentity(finding: RecordedFinding): string {
   return [
@@ -92,9 +128,55 @@ export function findingIdentity(finding: RecordedFinding): string {
   ].join('|');
 }
 
+interface FieldType {
+  is: (value: unknown) => boolean;
+  name: string;
+}
+const TEXT: FieldType = { is: (value) => typeof value === 'string', name: 'text' };
+const NUMBER: FieldType = { is: (value) => typeof value === 'number', name: 'a number' };
+const orNull = ({ is, name }: FieldType): FieldType => ({
+  is: (value) => value === null || is(value),
+  name: `${name} or null`,
+});
+
+/** What a comparison reads from a finding: its identity, how far it spread, and where it is. */
+const COMPARED = {
+  file: orNull(TEXT),
+  line: orNull(NUMBER),
+  prop: TEXT,
+  kind: TEXT,
+  token: orNull(TEXT),
+  computed: TEXT,
+  elements: NUMBER,
+} satisfies Partial<Record<keyof RecordedFinding, FieldType>>;
+
+/** What stops these findings, read back from a file, from being compared. Null when nothing does. */
+export function findingsProblem(findings: unknown[]): string | null {
+  for (const [index, finding] of findings.entries()) {
+    const which = `finding ${index + 1}`;
+    if (typeof finding !== 'object' || finding === null || Array.isArray(finding)) {
+      return `${which} is not an object`;
+    }
+    for (const [field, { is, name }] of Object.entries(COMPARED)) {
+      const value = (finding as Record<string, unknown>)[field];
+      if (value === undefined) return `${which} has no \`${field}\``;
+      if (!is(value)) return `${which} has the wrong type for \`${field}\`, which must be ${name}`;
+    }
+  }
+  return null;
+}
+
 export interface RecordingDiff {
+  /** True when the element cap cut the current sweep short. */
+  truncated: boolean;
   added: RecordedFinding[];
+  /** Always empty when `truncated`: a finding that was not reached has not been fixed. */
   removed: RecordedFinding[];
+  /**
+   * Gone too, but from a file that something ignored came from, so either fixed or no longer
+   * counted. An ignored element is not measured, and nothing can say which. Missing when empty.
+   */
+  fixedOrIgnored?: RecordedFinding[];
   /** Same finding, now on more elements: the bug spread rather than appeared. */
   spread: { finding: RecordedFinding; was: number; now: number }[];
   unchanged: number;
@@ -148,7 +230,12 @@ export function diffRecordings(baseline: Recording, current: Recording): Recordi
     }
   }
 
-  const removed = [...before].filter(([id]) => !after.has(id)).map(([, f]) => f);
+  const { truncated } = current.scanned;
+  const gone = truncated ? [] : [...before].filter(([id]) => !after.has(id));
+  const files = new Set(current.ignored?.files);
+  // `before` holds one finding per identity, and a file is part of the identity.
+  const removed = gone.filter(([, f]) => !files.has(f.file)).map(([, f]) => f);
+  const fixedOrIgnored = gone.filter(([, f]) => files.has(f.file)).map(([, f]) => f);
 
   const bySeverity = (a: RecordedFinding, b: RecordedFinding) =>
     severityRank(a.severity) - severityRank(b.severity) ||
@@ -157,7 +244,8 @@ export function diffRecordings(baseline: Recording, current: Recording): Recordi
 
   added.sort(bySeverity);
   removed.sort(bySeverity);
-  return { added, removed, spread, unchanged };
+  fixedOrIgnored.sort(bySeverity);
+  return { truncated, added, removed, ...(fixedOrIgnored.length ? { fixedOrIgnored } : {}), spread, unchanged };
 }
 
 /**
@@ -175,17 +263,64 @@ export function diffFails(diff: RecordingDiff, threshold: Severity): boolean {
 // ------------------------------------------------------------------ formatting
 
 /**
+ * Terminal styles, applied only when a caller asks for them.
+ *
+ * This file also runs in the browser, so it never decides for itself whether
+ * colour is wanted: the CLI knows about terminals and passes the answer in.
+ */
+const STYLES = {
+  bold: [1, 22],
+  dim: [2, 22],
+  red: [31, 39],
+  green: [32, 39],
+  yellow: [33, 39],
+  cyan: [36, 39],
+} as const;
+
+type Style = keyof typeof STYLES;
+export type Paint = (style: Style, text: string) => string;
+
+export function painter(color = false): Paint {
+  if (!color) return (_style, text) => text;
+  return (style, text) => `\u001b[${STYLES[style][0]}m${text}\u001b[${STYLES[style][1]}m`;
+}
+
+const SEVERITY_STYLE: Record<Severity, Style> = {
+  high: 'red',
+  medium: 'yellow',
+  low: 'cyan',
+  ok: 'dim',
+};
+
+/**
+ * The analyser's sentence, ready to print.
+ *
+ * Messages are stored in recordings exactly as the analyser wrote them, so house
+ * style is applied here, where they are shown, and holds for old baselines too.
+ */
+export function displayMessage(finding: RecordedFinding): string {
+  return roundColors(finding.message.replace(/\s*\u2014\s*/g, ': '));
+}
+
+/** A finding's value, ready to print. Its own text stays as it was: see `findingIdentity`. */
+export const displayValue = (finding: RecordedFinding): string => roundColors(finding.computed);
+
+export function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/**
  * Rows are labelled by kind, not by severity.
  *
  * Severity is how much to care; kind is what is actually wrong, and it is the
  * vocabulary the docs use. Labelling a row `DRIFT` because it happened to be low
  * severity said the wrong thing about findings that were really untokenised.
  */
-const KIND_LABEL: Record<FindingKind, string> = {
+export const KIND_LABEL: Record<FindingKind, string> = {
   'variant-locked': 'LOCKED',
   'off-scale': 'OFF-SCALE',
   literal: 'DRIFT',
-  untokenized: 'UNTOKENIZED',
+  untokenized: 'UNTOKENISED',
   unresolved: 'UNRESOLVED',
   tokenized: 'OK',
 };
@@ -227,9 +362,23 @@ function byFile(findings: RecordedFinding[]): [string, RecordedFinding[]][] {
   });
 }
 
+/** One line on what was left out as deliberate. Null when nothing was. */
+export function ignoredNote({ ignored }: Recording): string | null {
+  if (!ignored?.elements) return null;
+  const by = (['data-xray-ignore', 'ignore option'] as const).filter((way) => ignored.by.some((group) => group.by === way));
+  return `${plural(ignored.elements, 'element')} ignored (${by.join(', ')})`;
+}
+
 export interface FormatOptions {
   /** Findings per file before collapsing the rest into a count. Default 10. */
   perFile?: number;
+  /** Colour the output with ANSI codes. Default false. */
+  color?: boolean;
+  /**
+   * Printed after "… n more" to say how to see the rest. The caller supplies it
+   * because the answer is a flag on the command line and an option in the console.
+   */
+  moreHint?: string;
 }
 
 /**
@@ -240,11 +389,11 @@ export interface FormatOptions {
  * sixty needs the same information at a glance, and the same sentence repeated
  * sixty times is noise.
  */
-function row(finding: RecordedFinding): string[] {
+function row(finding: RecordedFinding, paint: Paint): string[] {
   const at = (finding.line === null ? '' : String(finding.line)).padStart(5);
-  const label = KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH);
+  const label = paint(SEVERITY_STYLE[finding.severity], KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH));
   const count = finding.elements > 1 ? ` ×${finding.elements}` : '';
-  const head = `${at}  ${label}  ${finding.prop}: ${finding.computed}${count}`;
+  const head = `${at}  ${label}  ${finding.prop}: ${displayValue(finding)}${count}`;
 
   const detail: string[] = [];
   if (finding.token && EQUALS_ITS_TOKEN.has(finding.kind)) {
@@ -266,7 +415,7 @@ function row(finding: RecordedFinding): string[] {
 
   // Nothing structured to say — an unresolved var(), say — so fall back to the
   // analyser's own sentence rather than printing a bare property name.
-  if (!detail.length) detail.push(finding.message);
+  if (!detail.length) detail.push(displayMessage(finding));
 
   // Two past the line-number column, so the detail reads as subordinate to the
   // row above it rather than as another row. Findings with no line number would
@@ -276,16 +425,19 @@ function row(finding: RecordedFinding): string[] {
 
 export function formatRecording(recording: Recording, options: FormatOptions = {}): string {
   const perFile = options.perFile ?? 10;
+  const paint = painter(options.color);
   const out: string[] = [];
   const { scanned, totals } = recording;
 
   out.push(recording.url);
   out.push(
-    `${scanned.analysed} of ${scanned.elements} elements · ${scanned.locations} locations · ${Math.round(scanned.durationMs)}ms`,
+    `${scanned.analysed} of ${plural(scanned.elements, 'element')} · ${plural(scanned.locations, 'location')} · ${Math.round(scanned.durationMs)}ms`,
   );
   if (scanned.truncated) {
-    out.push('sweep hit the element cap; raise --max-elements for the whole page');
+    out.push(paint('yellow', 'sweep hit the element cap; raise --max-elements for the whole page'));
   }
+  const ignored = ignoredNote(recording);
+  if (ignored) out.push(ignored);
   for (const axis of recording.axes) {
     const variants = axis.variants.map((v) => (v === axis.active ? `${v}·` : v)).join(' ');
     // `mixed` is not one of the variants, so nothing gets marked. Say it instead:
@@ -301,66 +453,92 @@ export function formatRecording(recording: Recording, options: FormatOptions = {
   out.push('');
 
   const byKind = new Map<FindingKind, number>();
-  for (const finding of recording.findings) {
-    byKind.set(finding.kind, (byKind.get(finding.kind) ?? 0) + 1);
+  const worst = new Map<FindingKind, Severity>();
+  for (const { kind, severity } of recording.findings) {
+    byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
+    const seen = worst.get(kind);
+    if (!seen || severityRank(severity) < severityRank(seen)) worst.set(kind, severity);
   }
   const summary = [...byKind]
     .sort((a, b) => b[1] - a[1])
-    .map(([kind, n]) => `${n} ${KIND_LABEL[kind].toLowerCase()}`)
+    .map(([kind, n]) =>
+      paint(SEVERITY_STYLE[worst.get(kind)!], `${n} ${KIND_LABEL[kind].toLowerCase()}`),
+    )
     .join(' · ');
-  out.push(summary || 'nothing found');
+  out.push(summary || paint('green', 'nothing found'));
 
   if (!recording.findings.length) {
     out.push('');
     out.push('Nothing to report.');
-    return out.join('\n');
   }
 
   for (const [file, findings] of byFile(recording.findings)) {
     out.push('');
-    out.push(`${file}  (${findings.length})`);
-    for (const finding of findings.slice(0, perFile)) out.push(...row(finding));
+    out.push(`${paint('bold', file)}  (${findings.length})`);
+    for (const finding of findings.slice(0, perFile)) out.push(...row(finding, paint));
     if (findings.length > perFile) {
-      out.push(`  … ${findings.length - perFile} more`);
+      const hint = options.moreHint ? `. ${options.moreHint}` : '';
+      out.push(paint('dim', `  … ${findings.length - perFile} more${hint}`));
     }
   }
 
   for (const warning of recording.warnings) {
     out.push('');
-    out.push(`warning: ${warning}`);
+    out.push(`${paint('yellow', 'warning:')} ${warning}`);
   }
 
   return out.join('\n');
 }
 
-export function formatDiff(diff: RecordingDiff): string {
+export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {}): string {
+  const paint = painter(options.color);
   const out: string[] = [];
 
-  if (!diff.added.length && !diff.removed.length && !diff.spread.length) {
-    return `No change against the baseline (${diff.unchanged} findings).`;
+  if (diff.truncated) {
+    out.push(
+      paint(
+        'yellow',
+        'This sweep hit the element cap, so it saw only part of the page and cannot say what is fixed.',
+      ),
+    );
+    if (!diff.added.length && !diff.spread.length) {
+      out.push('', `Nothing new in the part that was swept (${plural(diff.unchanged, 'finding')} already in the baseline).`);
+    }
+  } else if (!diff.added.length && !diff.removed.length && !diff.fixedOrIgnored?.length && !diff.spread.length) {
+    return paint('green', `No change against the baseline (${plural(diff.unchanged, 'finding')}).`);
   }
 
   if (diff.added.length) {
-    out.push(`New (${diff.added.length}):`);
+    if (out.length) out.push('');
+    out.push(paint('bold', `New (${diff.added.length}):`));
     for (const finding of diff.added) {
-      out.push(`  + ${KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH)} ${location(finding)}`);
-      out.push(`      ${finding.prop}: ${finding.computed} — ${finding.message}`);
+      const label = KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH);
+      out.push(`  + ${paint(SEVERITY_STYLE[finding.severity], label)} ${location(finding)}`);
+      out.push(`      ${finding.prop}: ${displayValue(finding)} - ${displayMessage(finding)}`);
     }
   }
 
   if (diff.spread.length) {
     if (out.length) out.push('');
-    out.push(`Spread to more elements (${diff.spread.length}):`);
+    out.push(paint('bold', `Spread to more elements (${diff.spread.length}):`));
     for (const { finding, was, now } of diff.spread) {
-      out.push(`  ~ ${location(finding)}  ${finding.prop}: ${was} → ${now} elements`);
+      out.push(`  ~ ${location(finding)}  ${finding.prop}: ${was} → ${plural(now, 'element')}`);
     }
   }
 
   if (diff.removed.length) {
     if (out.length) out.push('');
-    out.push(`Fixed (${diff.removed.length}):`);
+    out.push(paint('green', `Fixed (${diff.removed.length}):`));
     for (const finding of diff.removed) {
-      out.push(`  - ${location(finding)}  ${finding.prop}: ${finding.computed}`);
+      out.push(`  - ${location(finding)}  ${finding.prop}: ${displayValue(finding)}`);
+    }
+  }
+
+  if (diff.fixedOrIgnored?.length) {
+    if (out.length) out.push('');
+    out.push(paint('bold', `No longer counted, because ignored or fixed (${diff.fixedOrIgnored.length}):`));
+    for (const finding of diff.fixedOrIgnored) {
+      out.push(`  - ${location(finding)}  ${finding.prop}: ${displayValue(finding)}`);
     }
   }
 

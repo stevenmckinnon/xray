@@ -68,6 +68,11 @@ jobs:
       - run: rm -rf playground-next/.next
       - run: pnpm --filter xray-playground-next build:webpack
 
+      # The same assertion over Vite's production build. The playground is on Vite 8 and
+      # the root package on 7, so this and the guard below are what the peer range's
+      # newest major rests on.
+      - run: pnpm --filter xray-playground build
+
       # The tool pointed at its own playground: the Vite plugin stamps source
       # locations, the client resolves tokens in a real browser, the CLI drives
       # Playwright, and the recording is checked against what a working engine

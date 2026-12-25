@@ -2,16 +2,17 @@
 
 ## Local setup
 
+You need Node 20 or later (CI uses 22), and the pnpm version named in `package.json`.
+
 ```bash
 pnpm install
-pnpm build      # dist/, which the playground and the docs both read
-pnpm test
-pnpm typecheck
+pnpm build                                # dist/, which the playgrounds read
+pnpm exec playwright install chromium     # for the browser tests, the guard and the benchmark
 ```
 
 Both playgrounds are workspace members, so the root `pnpm install` covers them. Do not
-run `npm install` inside either one — it builds a second, competing `node_modules`, and
-two copies of Vite is what made the plugin's own types incompatible with itself.
+run `npm install` inside either one. It builds a second `node_modules`, and two copies of
+Vite make the plugin's own types incompatible with each other.
 
 ```bash
 pnpm --filter xray-playground dev              # Vite: Salt's theme, an oklch() sheet,
@@ -20,24 +21,61 @@ pnpm --filter xray-playground-next dev         # App Router, Turbopack
 pnpm --filter xray-playground-next dev:webpack # App Router, next dev --webpack
 ```
 
-## What checks what
+They load `dist/`, so run `pnpm build` again after you change `src/`, or keep `pnpm dev`
+running, and then restart the playground.
 
-Three of these exist because unit tests could not have caught the bugs they found.
+## Checks
 
-| | |
+These run in CI on every pull request, apart from the benchmark. Run them before you open one.
+
+| Command | What it checks |
 | --- | --- |
-| `pnpm test` | 185 unit tests, plus `probe-safety.browser.test.ts`, which drives Chromium. Skipped without a browser; set `XRAY_REQUIRE_BROWSER=1` to make the skip an error, as CI does. |
-| `pnpm guard:playground` | Points the CLI at the Vite playground and asserts what the recording says. Starts and stops the dev server itself. |
-| `pnpm --filter xray-playground-next build` | Asserts the client is absent from a production build. Run `build:webpack` too — the bundlers fail this differently. |
+| `pnpm typecheck` | The package, under its Node and its browser config |
+| `XRAY_REQUIRE_BROWSER=1 pnpm test` | Unit tests, and the `*.browser.test.ts` files, which drive Chromium. It builds first |
+| `pnpm --filter xray-playground typecheck` | The Vite playground against the package's own types |
+| `pnpm --filter xray-playground-next typecheck` | The same for the Next.js playground |
+| `pnpm --filter xray-playground build` | That a production build with Vite does not contain the client |
+| `pnpm --filter xray-playground-next build` | That a production build with Turbopack does not contain the client |
+| `pnpm --filter xray-playground-next build:webpack` | The same with webpack, which fails in a different way |
+| `pnpm guard:playground` | What a recording of the Vite playground says. It builds, and starts and stops the dev server itself |
+| `pnpm changeset status --since=origin/main` | That the branch has a changeset |
+| `pnpm bench` | How long the engine takes on a page of 3,000 elements. It prints numbers and does not pass or fail |
 
-`guard:playground` checks properties rather than comparing against a committed baseline.
+Without `XRAY_REQUIRE_BROWSER=1`, the browser tests are skipped when Chromium cannot
+launch. CI sets it, so a skip there is a failure. `test/perf.browser.test.ts` holds loose
+ceilings on the numbers `pnpm bench` prints.
+
+Remove `playground-next/.next` before each production build. The check searches all of it, and
+`next dev` leaves the client in there.
+
+`guard:playground` checks properties and does not compare against a committed baseline.
 A baseline fails on any change, regression or not, and one recorded on a laptop can fail
 in CI for reasons unrelated to the code. Each expectation in
-`scripts/guard-playground.mjs` names the regression it catches; if you change a verdict
+`scripts/guard-playground.mjs` names the regression it catches. If you change a verdict
 deliberately, change the expectation and say why.
 
-When adding a check to any of the three, break the thing it guards and confirm it fails.
-Every one of these has, at some point, passed while checking nothing.
+When you add a check, break the thing it guards and confirm it fails.
+
+### The site
+
+`site/` is not part of the workspace. It installs the published package, so it has its own
+install step:
+
+```bash
+cd site
+pnpm install --frozen-lockfile --ignore-workspace
+pnpm typecheck
+pnpm build
+```
+
+To see it with the client you have built, and not the published one:
+
+```bash
+XRAY_CLIENT=../dist/client.js pnpm build
+```
+
+Leave `XRAY_CLIENT` unset for anything you deploy. [`site/README.md`](site/README.md) has
+the rest.
 
 ## Releasing
 
@@ -49,42 +87,31 @@ pnpm changeset          # describe the change and pick patch/minor/major
 ```
 
 Commit that file with your work. When it lands on `main`, CI opens a release PR
-that bumps the version and writes the changelog. Merging *that* PR publishes to
-npm and deploys the site.
+that bumps the version and writes the changelog. Merging that pull request publishes to
+npm, then points the site at the new version, which redeploys it.
 
-If a change genuinely needs no release, `pnpm changeset add --empty` records that
+If a change needs no release, `pnpm changeset add --empty` records that
 decision so CI stops asking.
 
 ### What runs where
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `ci.yml` | PRs and `main` | Typecheck, tests, package build, site build. On PRs it also fails when no changeset is present. |
-| `release.yml` | `main` | Opens or updates the release PR, or publishes when the release PR merges. Gated behind the same checks. |
+| `ci.yml` | Pull requests and `main` | Every check above except the benchmark, and the site's typecheck and build. The changeset check runs on pull requests only. |
+| `release.yml` | `main` | Opens or updates the release PR, or publishes when the release PR merges, then bumps the site's dependency. Runs the package's typecheck, tests and build first. |
 
 The site runs the real engine on itself, and copies the client bundle out of the
 installed package rather than a sibling build, so the live demo is exactly what a
 user installing xray would get.
 
-### One-time setup
+### How publishing is authorised
 
-**Publishing uses trusted publishing (OIDC), not a token.** npm is
-[deprecating 2FA-bypass tokens](https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/):
-they stop bypassing 2FA for account changes in August 2026 and lose direct
-publishing around January 2027. So there is no `NPM_TOKEN` anywhere in this repo.
-`release.yml` authenticates with the OIDC token minted by `id-token: write`, and
-npm attaches provenance attestations automatically.
+Publishing uses npm's trusted publishing (OIDC), so there is no `NPM_TOKEN` in this repo.
+`release.yml` authenticates with the token minted by `id-token: write`, and npm attaches
+provenance attestations. It needs Node 22.14 or later and npm 11.5.1 or later. Node 22
+ships npm 10, so the workflow upgrades npm first.
 
-Trusted publishing is configured per package, on a package that already exists,
-so the very first publish has to come from a laptop. Once:
-
-```bash
-pnpm changeset:version   # 0.0.1 -> 0.1.0, writes CHANGELOG.md
-pnpm release             # builds, then publishes with an interactive 2FA prompt
-```
-
-Commit that, then on npmjs.com open the package's **Settings → Trusted
-publisher** and add:
+The trusted publisher is configured on npmjs.com, under the package's **Settings**:
 
 | Field | Value |
 |---|---|
@@ -92,19 +119,16 @@ publisher** and add:
 | Repository | `stevenmckinnon/xray` |
 | Workflow | `release.yml` |
 
-Every release after that is automatic: changeset, release PR, merge, published.
-
-Requirements the workflow already satisfies: `id-token: write`, Node >= 22.14,
-and npm >= 11.5.1 (Node 22 ships npm 10, so the workflow upgrades npm first).
+If you rename the workflow or move the repository, update it there or publishing fails.
+It can only be configured on a package that already exists, so a new package has to be
+published once from a laptop, with `pnpm release`.
 
 ### Site deploys
 
-The site is not deployed from CI. It depends on the published package like any
-other consumer, so it has no build-time relationship with this repo and any
-static host can build it: connect the repository, set the root directory to
-`site`, done. No tokens, no ids.
+The site is not deployed from CI. The host builds it from `main`, with the root directory
+set to `site`. It depends on the published package like any other consumer.
 
-The consequence worth knowing: the site tracks the last *release*, not the last
-commit. A package change shows up on the site once it is published and the site's
-dependency is bumped.
+So the site runs the last release and not the last commit. A package change shows up there
+once it is published and `release.yml` has bumped the site's dependency. Changes to the
+site's own pages go live when they reach `main`.
 

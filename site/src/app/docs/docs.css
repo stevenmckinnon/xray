@@ -52,7 +52,7 @@
   --color-fd-primary-foreground: var(--text-on-accent);
 
   --color-fd-border: var(--border-hairline);
-  --color-fd-ring: var(--border-accent);
+  --color-fd-ring: var(--text-accent);
 
   /* The callout colours already exist here, as the verdict palette. Reusing them
      means a warning in the docs is the same yellow as an off-scale finding in the
@@ -61,6 +61,18 @@
   --color-fd-warning: var(--text-offscale);
   --color-fd-info: var(--text-drift);
   --color-fd-success: var(--text-ok);
+}
+
+/* The second `@import 'tailwindcss'` above declares a system `--font-mono` on `:root`, and
+   globals.css reads that variable by name. Without this the docs set code in Liberation
+   Mono, and so did the landing page once you had navigated back to it. */
+:root {
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
+}
+
+/* Fumadocs' smallest size is 12px, in the search dialog. This site's is 13px. */
+:root {
+  --text-xs: var(--text-size-label);
 }
 
 /* Fumadocs ships its own stack; these are the three the rest of the site uses. */
@@ -75,13 +87,41 @@
 #nd-docs-layout h3,
 #nd-docs-layout h4 {
   font-family: var(--font-display);
-  letter-spacing: -0.02em;
+  font-variation-settings: 'wdth' 106;
+  font-weight: 650;
+  letter-spacing: var(--tracking-title);
+}
+
+/* The landing page's corners. Fumadocs rounds from 8 to 16px, which beside a 3px button
+   made the two halves of the site look like two products. Density still decides. */
+:root {
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-control);
+  --radius-xl: var(--radius-control);
+  --radius-2xl: var(--radius-control);
 }
 
 #nd-docs-layout code,
 #nd-docs-layout kbd,
 #nd-docs-layout pre {
   font-family: var(--font-mono);
+}
+
+/* A blank line is as tall as the lines around it. Fumadocs does this for `.line:empty`, but in
+   a block with no language Shiki leaves an empty span inside the line, so that never matches. */
+#nd-docs-layout .shiki .line {
+  min-height: 1lh;
+}
+
+/* The longest sample in the docs is 34 lines and fits. Past the limit the last line is cut
+   through the middle, which says there is more where scrollbars are hidden. */
+#nd-docs-layout .code-scroll {
+  --code-lines: 36.5;
+  --code-padding: calc(var(--spacing) * 3.5);
+
+  max-height: calc(var(--code-padding) + var(--code-lines) * 1lh);
+  padding-block: var(--code-padding);
+  font-size: var(--text-size-label);
 }
 
 /* The nav wordmark, matching the landing page's.
@@ -91,10 +131,36 @@
    rendered in body serif. Scoping to the layout root covers both. */
 #nd-docs-layout .site-mark {
   font-family: var(--font-mono);
-  font-size: 13px;
-  letter-spacing: 0.2em;
+  font-size: var(--text-size-ui);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wordmark);
   text-transform: uppercase;
+  line-height: 24px;
   color: var(--text-primary);
+}
+
+/* Long identifiers in running text wrap rather than run off a phone. */
+#nd-docs-layout :not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
+/* In a table they stay whole: the column would shrink to a few letters, and a flag would split
+   at its hyphens. The table scrolls sideways in Fumadocs' own box when it has to. */
+#nd-docs-layout :is(td, th) code {
+  white-space: nowrap;
+}
+
+/* Prose in the last column keeps room for a few words a line, for the same reason. A column
+   that is only code needs none. */
+#nd-docs-layout .table-scroll td:last-child:not(:has(code)) {
+  min-width: calc(var(--spacing) * 52);
+}
+
+/* These are flush with a clipped or full-width edge, so the ring goes inside them. */
+#nd-docs-layout .code-scroll:focus-visible,
+#nd-docs-layout .table-scroll:focus-visible,
+#nd-docs-layout [data-toc-popover-trigger]:focus-visible {
+  outline-offset: -2px;
 }
 
 #nd-docs-layout .site-mark span {
@@ -104,8 +170,8 @@
 /* The theme and density switches in the sidebar footer. They are the landing
    page's own controls, so they only need room to breathe here. */
 #nd-docs-layout .docs-instruments {
-  padding: 10px 2px 2px;
-  border-top: 1px solid var(--border-hairline);
+  padding-top: var(--spacing-1);
+  border-top: var(--border-width-hairline) solid var(--border-hairline);
 }
 
 /* In a 232px sidebar these controls do not fit the way they fit in the nav: the
@@ -119,13 +185,12 @@
 
 #nd-docs-layout .docs-instruments .instrument-label {
   flex: 0 0 100%;
-  padding-block: 1px 3px;
 }
 
 #nd-docs-layout .docs-instruments .switch {
   flex: 1;
   text-align: center;
-  padding-inline: 6px;
+  padding-inline: var(--spacing-half);
 }
 
 /* ============================================================================

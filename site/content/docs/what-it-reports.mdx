@@ -1,40 +1,160 @@
 ---
 title: What it reports
-description: Five verdicts, ranked by whether they can actually hurt you.
+description: Each verdict, ranked by whether it can hurt you.
 ---
 
-The interesting question is never "is this value in the scale". It is "would this
-value still be right in another theme, another density, another mode".
+A useful question to ask of a hardcoded value is whether it would still be right in
+another theme, another density or another mode. The verdicts are ordered by the answer.
 
-| | |
-| --- | --- |
-| **locked** | The literal equals a token that _varies_ across a theme, mode or density axis. Correct in the variant you are viewing, wrong in the others. |
-| **off-scale** | Within a pixel, or perceptually within ΔE 0.02, of a token — but not equal to it. Close enough that nobody sees it, far enough to escape every theme. |
-| **drift** | Equals a token that never varies. Nothing breaks; it just will not follow the token when the token moves. |
-| **unresolved** | A `var()` pointing at a custom property that is not in scope at this element. The declaration is silently dropped, or the fallback renders. |
-| **ok** | Tokenised. |
+| Verdict | Severity | What it means |
+| --- | --- | --- |
+| **Locked** | high | The literal equals a token that _varies_ across a theme, mode or density axis. Right in one variant, wrong in the others it lists. |
+| **Missing token** | high, medium or low | A `var()` names a custom property that is not in scope at this element. High when the declaration is dropped, medium when a fallback value renders, low when it is [a setting a package leaves to you](#settings-a-package-leaves-to-you). |
+| **Off-scale** | medium | Close to a token named for this property, but not equal to it: within a pixel, or within ΔE 0.02 for a colour. For a token under 2px the limit is half its value. |
+| **Drift** | low | Equals a token, and nothing shows that it breaks. This includes a colour that is a token only outside your [base theme](#colours-are-judged-against-your-base-theme), such as a code block that is always dark. |
+| **Untokenised** | low | Matches no token named for this property. It may be what you meant. |
+| **Tokenised** | ok | The value comes from a token. |
+
+The same verdict has a different name in some places. The toolbar shortens "Missing token"
+to "missing". The CLI and the JSON use these:
+
+| Panel | CLI label | JSON `kind` |
+| --- | --- | --- |
+| Locked | `LOCKED` | `variant-locked` |
+| Missing token | `UNRESOLVED` | `unresolved` |
+| Off-scale | `OFF-SCALE` | `off-scale` |
+| Drift | `DRIFT` | `literal` |
+| Untokenised | `UNTOKENISED` | `untokenized` |
+| Tokenised | not listed | `tokenized` |
+
+Counts are always of verdicts, because two verdicts can share a severity.
 
 ## Locked is the one that matters
 
 A literal that happens to equal a *constant* token is untidy. A literal that equals
-a token which *varies* is a bug that is currently invisible, because you are looking
-at the one variant where it happens to be correct.
+a token which *varies* is a bug you cannot see, because you are looking at the one
+variant where it happens to be correct.
 
-That is the whole reason this runs in a browser rather than over source text.
+### Colours are judged against your base theme
+
+Your base theme is the values your tokens have with no theme class, attribute or media query,
+usually those in `:root`. A colour is locked when it equals a token there and that token changes in another
+theme. It gets the same verdict whichever theme you are looking at. A white card left on a dark
+page is locked too: "rgb(255, 255, 255) is --background at base. This is dark, where
+--background is rgb(10, 10, 10): the hardcoded value is wrong here."
+
+A colour that is a token only in another theme is drift. A code block that is always dark is
+written in the colours of the dark theme, and that is not a mistake. The message names the
+theme: "rgb(10, 10, 10) is --background at dark, not at base. If it should follow the theme,
+use the token."
+
+Text, borders and outlines on a hardcoded background are locked only when that background is,
+because the two stay together in every theme. If your own CSS changes the background with the
+theme, the text is judged by itself.
+
+That takes a background nothing shows through: a solid colour or an opaque gradient. Behind a
+see-through colour, a gradient that fades out, a picture, or anything with `opacity` or a blend
+mode, xray looks at the next background out. If that is a token or the page, the text is judged
+by itself. White text on a picture is drift, because xray cannot tell what is in the picture.
+
+A colour from another theme is still locked when it is seen with a token and leaves text that
+cannot be read. A box with `background: #262626` and text from `var(--foreground)` is unreadable in
+light: "At base the text on it is --foreground, rgb(10, 10, 10), and cannot be read."
+
+If every theme has a name, as with `[data-theme=light]` and `[data-theme=dark]`, there is no
+base theme. A colour that equals a token in one of them is then usually locked, whichever it is.
+
+This is for colours. A length that is a token only in another variant stays untokenised, and
+the message says where it matches.
+
+### Values that are locked on purpose
+
+A QR code has to stay white, and white is also your background token in the light theme, so
+xray reports it. Put `data-xray-ignore="QR code must stay white"` on the element, or name it in
+the [`ignore` option](/docs/reference#ignore), and it and everything inside it are no longer
+counted. You can still inspect it, and the panel says that it is ignored and why.
+
+### Values your own CSS changes
+
+If your own CSS sets the value for the other variant, xray calls it drift and never locked.
+You handled that variant on purpose, so nothing is broken there, even if the value you chose
+is not the token's. Tailwind's `bg-white dark:bg-zinc-900` is the usual case:
+
+```css
+.card { background-color: #ffffff; }
+.dark .card { background-color: #18181b; } /* --background is #111111 in dark */
+```
+
+The message says what your rules do there: "rgb(255, 255, 255) is exactly --background. In
+dark the page's own rules make it rgb(24, 24, 27), not the token."
+
+Only the variants your CSS does not handle are listed as wrong.
+
+## Missing tokens and fallbacks
+
+A `var()` with a fallback is often deliberate, so xray follows the chain to what renders:
+
+| Declaration | When `--a` is not in scope |
+| --- | --- |
+| `var(--a, var(--b))`, with `--b` in scope | Tokenised, as `--b` |
+| `var(--a, 8px)` | Missing token, medium: the typed fallback renders |
+| `var(--a, var(--c))`, with `--c` not in scope either | Missing token, high: nothing renders |
+| `var(--a)` | Missing token, high: nothing renders |
+
+### Settings a package leaves to you
+
+A package can read a property that it never sets, so that you can. Bootstrap does this with
+`--bs-nav-link-font-size`. When xray knows that the stylesheet comes from a package, it reports
+this as low. It knows with Vite in development, and for a link to jsDelivr, unpkg or cdnjs.
+
+In a bundled stylesheet xray cannot tell this from a typo, so it stays high. A baseline covers
+the ones you have. For a new one, set the property or record the baseline again. For
+`--bs-nav-link-font-size`, `1em` keeps the size as it is.
 
 ## What it leaves alone
 
-Findings only appear for properties the author actually set. Browser defaults are
-not your problem, and reporting them is how a tool teaches people to ignore it.
+Findings only appear for properties the author set. Browser defaults are not your
+problem.
 
-Per-side longhands collapse: four identical corners are one `border-radius` row,
-and `padding: 8px 16px` is two rows rather than four.
+Matching sides collapse. Four identical corners are one `border-radius` row, and
+`padding: 8px 16px` is two rows, not four.
+
+Keywords such as `auto` and `none`, zero, percentages and `calc()` are skipped. So are
+colours that already follow something: `light-dark()`, `currentcolor` and the system
+colours.
+
+A sweep of the whole page skips what dev servers add to it: Next's route announcer and
+portal, Vite's error overlay, and the Astro and Nuxt dev tools.
+
+## Colours with neutral names
+
+A name such as `--card` says it is for a background, and `--border` says it is for a border.
+Names such as `--primary` and `--muted` do not say, so xray asks for more before it calls a
+colour locked:
+
+- A colour that equals a token with a neutral name is locked only if every such token with that
+  value changes in the same variant. If one of them does not change, it is drift, and the
+  message names both.
+- White, black, and near-white or near-black text are on every page for their own reasons.
+  They usually need a token named for the property before they are called locked.
+- A colour that only equals tokens named for something else is drift. `color: #fff` is not
+  locked to `--background`.
+- If `--primary` has a partner, `--primary-foreground` or `--on-primary`, then `--primary` is
+  taken for a surface, so a white or black background that equals it counts.
 
 ## It refuses to guess
 
-Between 1px and 48px there are enough values that every literal collides with some
-token. `padding: 13px` equalling a `lineHeight` token is arithmetic, not intent.
+Between 1px and 48px there are enough values that nearly every literal equals some token.
+`padding: 13px` equalling a line height token is arithmetic, not intent.
 
-A match whose name has nothing to do with the property is reported as untokenised
-rather than as a bug — so `padding: 13px` equalling a `lineHeight` token stays
-quiet.
+- A length that only matches tokens with unrelated names is reported as untokenised. The
+  same goes for a near miss, of a length or a colour: it is off-scale only if the token is
+  named for the property.
+- A token named for what sits on a surface, `on-*` or `*-foreground`, does not count as named
+  for a background. A token named for a background does not count as named for text.
+- A Tailwind v3 colour such as `rgb(59 130 246 / var(--tw-bg-opacity))` is hardcoded. The
+  variable in it is the opacity.
+- Widths, heights, insets, margins and border widths are compared as they were declared, not
+  as they were laid out.
+- A rule's own variables are never offered as the token it should have used.
+- A token sized by the viewport, such as `100vh`, never explains a fixed length.

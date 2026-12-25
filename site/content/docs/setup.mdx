@@ -1,6 +1,6 @@
 ---
 title: Setup
-description: Install the plugin, add it to Vite or Next.js, and learn the binding.
+description: Install the plugin, add it to Vite or Next.js, and learn the hotkey.
 ---
 
 ```bash
@@ -10,6 +10,8 @@ npm install -D @stevenmckinnon/xray
 ## Vite
 
 ```ts title="vite.config.ts"
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
 import xray from '@stevenmckinnon/xray';
 
 export default defineConfig({
@@ -17,8 +19,7 @@ export default defineConfig({
 });
 ```
 
-That is the whole setup. The plugin is `apply: 'serve'`, so it does not exist in a
-production build.
+That is the whole setup. It supports Vite 5, 6, 7 and 8, with any `base`.
 
 ## Next.js
 
@@ -36,58 +37,77 @@ export default withXray({
 ```tsx title="app/layout.tsx"
 import { Xray } from '@stevenmckinnon/xray/next/client';
 
-// ...once, inside <body>:
-<Xray />;
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        {children}
+        <Xray />
+      </body>
+    </html>
+  );
+}
 ```
 
 `withXray` wires up the source transform, so findings link back to the line of JSX
 that produced them. `<Xray />` boots the overlay and renders nothing. Options go on
 the component: `<Xray hotkey="alt+f8" />`.
 
-Verified on Next 16.3 with **both** dev bundlers — Turbopack, which is the default,
-and `next dev --webpack`. Requires Next 15 or later.
+Requires Next.js 15 or later, with Turbopack or webpack. Tested on Next 15.0 to 15.3, 15.5,
+16.0 and 16.5. On 15.0 to 15.2 with Turbopack, Next lists `turbo` under Experiments when it
+starts. That is the only key those versions read loader rules from, so xray has to set it.
 
-<Callout type="info" title="Automatic injection was possible on one bundler only">
+`withXray` takes a config object, a function or an async function, and returns the same
+type. If you have your own Turbopack or webpack loaders for `.tsx` and `.jsx` files, they
+still run.
+
+<Callout type="info" title="Why the client is not injected for you">
   Rewriting `config.entry` would inject the client on webpack, but Turbopack has no
-  equivalent — and an integration that silently does nothing on half of installs is
+  equivalent. An integration that silently does nothing on one of the two bundlers is
   worse than one line in a layout file.
 </Callout>
 
 ## Neither integration ships to production
 
-The Vite plugin is `apply: 'serve'`. `withXray` returns your config untouched outside
-development. `<Xray />` loads the client through a dynamic import inside a `NODE_ENV`
-guard, and because that condition holds nothing a bundler cannot fold, the import is
-never walked for dependencies and the 86kB behind it is not emitted at all.
+The Vite plugin is `apply: 'serve'`, so it does not exist in a production build.
+`withXray` returns your config untouched outside development. `<Xray />` loads the client
+through a dynamic import inside a `NODE_ENV` guard. A bundler can work that condition out
+at build time, so it drops the import and the client is never emitted.
 
-This is checked rather than asserted. `playground-next` is built on both bundlers in
-CI and the output is searched for strings that only the client contains — the property
-is otherwise invisible, because an unfetched chunk changes nothing you can observe
-from the page.
+This is checked in CI. `playground-next` is built on both bundlers and the output is
+searched for strings that only the client contains.
 
-<Callout type="warn" title="There is no `force` option any more">
-  It used to exist, for running the overlay on a deployed site. A prop is a runtime
-  value, so the guard could no longer fold and the client was emitted as a 48kB lazy
-  chunk into *every* production build that rendered `<Xray />` — never fetched, but
-  shipped. To run the overlay on a deployed site, serve `dist/client.js` yourself and
-  call `__xrayClient.start()`. [This site does that](https://github.com/stevenmckinnon/xray/blob/main/site/src/app/layout.tsx),
-  which is why no option is needed for it.
+In development the client is about 340 kB, or 91 kB gzipped. It is not minified, so a
+stack trace through it can be read.
+
+<Callout type="info" title="Running it on a deployed site, or with another bundler">
+  Serve `node_modules/@stevenmckinnon/xray/dist/client.js` yourself, load it with a script
+  tag, and call `__xrayClient.start()`. [This site does
+  that](https://github.com/stevenmckinnon/xray/blob/main/site/src/lib/xray-client.ts).
+  Without the plugin or `withXray` there are no source links.
 </Callout>
 
 ## The hotkey
 
-`⇧⌘X` toggles the overlay — `Ctrl+Shift+X` off Apple. Hover to inspect, click to
-pin, `Esc` to release.
+`⇧⌘X` starts and exits the overlay (`Ctrl+Shift+X` off Apple). Then click to pin an
+element and press `Esc` to release it. [Using the overlay](/docs/overlay) has the rest of
+the keys.
 
-The dev server prints the binding on start, so you never have to guess it:
+The dev server prints the binding when it starts:
 
 ```
-  ➜  Local:   http://localhost:5173/
   ➜  xray:    ⇧⌘X
+
+  VITE v8.4.6  ready in 401 ms
+
+  ➜  Local:   http://localhost:5173/
 ```
 
-Bindings are parsed when the server starts, so a typo is an error you can see
-rather than a key that quietly does nothing.
+Bindings are parsed at that point too, so a typo is an error you can see and not a key
+that does nothing.
+
+If a backend serves your HTML and Vite has no `index.html` to serve, xray prints the binding
+once it is in a page.
 
 ```ts
 xray({ hotkey: 'alt+f8' });
@@ -95,7 +115,14 @@ xray({ hotkey: ['mod+shift+x', 'shift shift'] }); // several at once
 xray({ hotkey: false }); // console only, via __xray.start()
 ```
 
-A chord matches modifier state exactly, so it will not swallow a longer
-combination. `shift shift` means tap the modifier twice, and only counts when the
-key is tapped alone — holding shift to type capitals never triggers it. Function
-keys may be used bare; letters may not.
+`mod` is Cmd on Apple platforms and Ctrl elsewhere. A chord matches modifier state
+exactly, so it will not swallow a longer combination. `shift shift` means tap the modifier
+twice, and only counts when the key is tapped alone, so holding shift to type capitals
+never triggers it. Function keys may be used bare. Letters may not.
+
+In Next.js the hotkey is a prop on `<Xray />`. The dev server prints the default unless
+you tell `withXray` as well:
+
+```ts title="next.config.ts"
+export default withXray({}, { hotkey: 'alt+f8' });
+```

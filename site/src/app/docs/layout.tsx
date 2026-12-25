@@ -1,4 +1,5 @@
 import { Instruments } from '@/components/Instruments';
+import { NPM, REPO } from '@/lib/site';
 import { source } from '@/lib/source';
 import { DocsLayout } from 'fumadocs-ui/layouts/docs';
 import { RootProvider } from 'fumadocs-ui/provider/next';
@@ -8,7 +9,9 @@ import './docs.css';
 export default function Layout({ children }: { children: ReactNode }) {
   return (
     <RootProvider
-      search={{ options: { type: 'static' } }}
+      // Not preloaded: the search dialog and its engine are the largest scripts on a docs
+      // page, and most visits never open it. They load on the first ⌘K or click.
+      search={{ options: { type: 'static' }, preload: false }}
       // Off, because this site already has a theme system. The colours here come
       // from `[data-theme]` via docs.css, so next-themes had nothing left to
       // decide — it was only adding a second control that disagreed with the one
@@ -41,6 +44,14 @@ export default function Layout({ children }: { children: ReactNode }) {
           footer: (
             <div className="docs-instruments">
               <Instruments />
+              <ul className="site-links">
+                <li>
+                  <a href={NPM}>npm</a>
+                </li>
+                <li>
+                  <a href={REPO}>GitHub</a>
+                </li>
+              </ul>
             </div>
           ),
         }}

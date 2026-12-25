@@ -5,11 +5,10 @@ import { defineConfig } from "vite";
 /**
  * No cast, and no reaching into `../dist`.
  *
- * The playground depends on the root package through the workspace, so it resolves
- * the same copy of Vite the plugin was compiled against. Two copies used to make
- * `xray()` unassignable to `PluginOption` — Vite's `EnvironmentPluginContainer`
- * carries a private member, and TypeScript compares types with private members by
- * declaration identity rather than shape.
+ * The playground runs on Vite 8 and the root package, whose tests load the plugin, on
+ * Vite 7, so both are exercised. That puts two copies of Vite's types side by side, which
+ * `defineConfig` accepts and a variable declared as Vite 8's `Plugin` would not. An app
+ * has one copy.
  *
  * Importing by package name also means this file exercises the export map, the way
  * a consumer does.

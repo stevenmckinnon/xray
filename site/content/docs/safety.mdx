@@ -3,66 +3,132 @@ title: Not breaking your app
 description: What xray does to your DOM, and what it admits it cannot see.
 ---
 
-The tool has to insert nodes into your page to resolve tokens in context, which is
-exactly the sort of thing that quietly corrupts what it is measuring. So:
+The tool has to insert nodes into your page to resolve tokens in context, which could
+corrupt what it is measuring. These rules prevent that:
 
-- **Probes go inside the inspected element, never beside it.** A sibling changes
+- **Probes go inside the inspected element or in `<head>`, never beside it.** A sibling changes
   that element's own `:nth-child`/`:last-child` matching, which would corrupt the
   values being read off it. The cost of that choice is the element's *own* children:
   a probe is an element child, so for as long as one is present, `:last-child`,
   `:nth-last-child` and `:only-child` match differently among them. Nothing outside
   the inspected element moves.
-- **Everything injected is `position: absolute`**, so it is not a flex or grid item
+- **Everything injected is out of flow**, so it is not a flex or grid item
   and adds no gap, no track and no reordering.
-- **Everything is removed in a `finally`.** The one path that must touch your DOM —
-  swapping a theme class on an ancestor, for a token declared with a selector only
-  that ancestor can match — is synchronous, so no frame is ever painted in the wrong
-  variant, and it is unwound even if something throws.
+- **Everything is undone in a `finally`.** Two things touch more than the inspected
+  element: [swapping a theme class or attribute](#seeing-another-variant) on an ancestor,
+  when a token or a style can only be read that way, and exchanging `light` and `dark` in your media conditions, for
+  the [`scheme` axis](/docs/how-it-works#the-system-colour-scheme-is-an-axis-too). Both are
+  synchronous, so no frame is painted in the wrong variant, and both are undone even if
+  something throws.
 - **A failure shows up as a message in the panel**, not as a broken page.
 
-Inspecting every element on the playground page, twice, produces zero layout
-differences and zero leftover nodes. The same holds for a full-page
-[`record()`](/docs/ci) sweep, which probes every element rather than one.
+The same holds for a full-page [`record()`](/docs/ci) sweep. `recordAsync()` gives the page
+a turn between slices, and nothing of xray's is in the page at that point.
+
+## Seeing another variant
+
+To see another theme, xray sometimes changes the class or attribute on the element that
+carries it, and changes it back in the same task. This happens when:
+
+- Only that element can match the theme, as with `html.dark`.
+- A token is overridden somewhere below it.
+- An element has its own rule for the other theme.
+- xray needs the base theme while another is on.
+
+No frame is painted in the other theme. Your page can still notice:
+
+- CSS animations that depend on the theme restart.
+- Transitions start and are cancelled, so `transitionrun`, `transitionstart` and
+  `transitioncancel` fire. A transition with a negative delay can be visible for a moment.
+- A custom element that observes the attribute gets `attributeChangedCallback` twice.
+- A `MutationObserver` sees the changes.
+
+Opening xray, `inspect()` and `record()` do not move your page's scroll position. On a page
+with size containers (`container-type`) or anchor positioning, the browser has to lay the page
+out before it can say how anything is styled. A shorter layout in the other theme can then
+move what you have scrolled. xray puts it back exactly before anything is painted. The most
+your page can notice is a `scroll` or `scrollend` event for a scroller that has not moved.
+
+When xray cannot be sure of putting it back, it does not look at other themes, and
+[says so in a warning](/docs/reference#limitations). It cannot see a scroller inside a closed
+shadow root, so one of those could lose its place.
+
+## What it listens to
+
+Until you use it, xray registers one listener, for its hotkey. The first time you start it or
+ask it something, it adds two passive listeners, for `scroll` and `scrollend`, to know whether
+the page is being scrolled. `stop()` removes them. If you only use the console, they stay
+until you call `__xray.stop()` or `__xray.invalidate()`.
+
+The overlay adds the rest of its listeners when it opens, and removes them when you exit.
+
+## While the overlay is open
+
+xray adds one element at the end of `<html>`, after `<body>`, with its panel and toolbar in a
+shadow root. It takes clicks and presses, so your page does not act on them. Exiting removes
+the element and gives the page its input back.
+
+While a modal dialog, a popover or a fullscreen element is open, that element sits inside it
+as its last child. A rule such as `dialog > :last-child` can then stop matching your own last
+element, until you exit xray or close the dialog.
+
+Switching a theme or density from the panel is the exception to all of this. You asked for it,
+so it stays while xray is active. Exiting puts it back, unless your page has changed it since.
 
 ## How that is checked
 
-In a real browser, in CI, and by sampling the page *at the moment a probe is inserted*
-rather than afterwards. That distinction is the whole point: probes exist for
-microseconds inside a synchronous call, so nothing observing from outside — a
-MutationObserver, a rendered frame, an assertion after the call — can ever see the DOM
-while they are in it. An after-the-fact check passes no matter how badly the page was
-disturbed.
+In a real browser, in CI, and by sampling the page *at the moment a probe is inserted*,
+not afterwards. Probes exist for microseconds inside a synchronous call, so nothing
+observing from outside (a MutationObserver, a rendered frame, an assertion after the call)
+can see the DOM while they are in it. An after-the-fact check passes no matter how badly
+the page was disturbed.
 
 The test intercepts `appendChild`, and at each insertion compares a style and layout
 signature for *every* element in the document against the state before. Two windows are
-allowed, and they are the two described above: the inspected element's own children may
+allowed, and they are the ones described above: the inspected element's own children may
 match structural pseudo-classes differently, and while a variant class is off an
 ancestor the whole page is in that variant. Everything else must be identical, every
 probe must be removed, and every attribute must be back.
 
 It is verified by breaking it. Insert probes as siblings, skip the disposal, or drop the
-class restore, and the relevant assertion fails — a test that has only ever passed is
-not yet evidence of anything.
+class restore, and the relevant assertion fails.
 
 ## Trust and diagnostics
 
+When a report looks wrong, start here:
+
 ```js
 __xray.diagnose();
-// { rules: 134, tokensInScope: 1831, enumeratesCustomProperties: true,
-//   axes: [{ name: 'mode', variants: ['dark','light'], tokens: 182 }, …],
-//   dismissedAxes: [], unreadableStylesheets: [], shadowRoots: 1 }
+// {
+//   active: false,
+//   rules: 6,
+//   tokensInScope: 6,
+//   enumeratesCustomProperties: true,
+//   axes: [
+//     { name: 'density', variants: ['base', 'high', 'low', 'medium'], tokens: 3 },
+//     { name: 'scheme', variants: ['light', 'dark'], tokens: 2 },
+//   ],
+//   dismissedAxes: [],
+//   unreadableStylesheets: [],
+//   unmodelledScheme: [],
+//   shadowRoots: 0,
+//   ignored: { elements: 0, by: [] },
+// }
 ```
 
-Cross-origin stylesheets cannot be read. Rather than guess, xray says so: the panel
-shows a warning and rules from those sheets are not considered.
+The [reference](/docs/reference#diagnose) explains each field.
 
-Token *values* are unaffected, because the browser resolves those — a `var()`
+Cross-origin stylesheets cannot be read. The panel shows a warning, and rules from those
+sheets are not considered. If one of them overrides a value in a sheet xray can read, xray
+may report the value that lost.
+
+Token *values* are unaffected, because the browser resolves those. A `var()`
 pointing at a token declared only in an unreadable sheet is reported as fine, not
 as missing.
 
 ## Shadow DOM
 
-Elements inside a shadow root are inspected with that root's own stylesheets, and
-the walk up to find a theme provider steps over shadow boundaries onto the host —
+Elements inside an open shadow root are inspected with that root's own stylesheets, and
+the walk up to find a theme provider steps over shadow boundaries onto the host,
 so a web component's internals still resolve against the theme that wraps the
-component.
+component. A closed shadow root cannot be entered, so xray stops at its host.

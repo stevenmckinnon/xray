@@ -4,7 +4,7 @@ Fixtures for developing xray. Every "bug" in here is real: the values are the
 actual `@salt-ds/theme` scale, so a finding that looks wrong *is* wrong.
 
 ```bash
-npm install
+pnpm install   # in the repo root
 npx vite --port 5199
 ```
 

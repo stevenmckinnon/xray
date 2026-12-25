@@ -46,7 +46,10 @@ jobs:
       # Nothing ships unless the whole thing is green. `changesets/action` runs
       # after these, so a red build blocks both the version PR and the publish.
       - run: pnpm typecheck
+      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test
+        env:
+          XRAY_REQUIRE_BROWSER: '1'
       - run: pnpm build
 
       - name: Version or publish

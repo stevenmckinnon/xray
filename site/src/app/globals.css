@@ -3,16 +3,22 @@
 /* ============================================================================
    The page's own token layer.
 
-   This is not decoration — it is the fixture. Two real axes are declared here:
+   This is the fixture, not decoration. Two real axes are declared here:
    `[data-theme]` (blueprint / paper) and `[data-density]` (tight / regular /
    loose). xray, running on this page, discovers both without being told, which
-   is the whole demonstration. Token names are deliberately semantic so xray's
-   own naming heuristics resolve them the way a person would.
+   is the whole demonstration. Token names are semantic so xray's own naming
+   heuristics resolve them the way a person would.
+
+   The page has to pass its own tool, so every length and colour below the token
+   blocks is a `var()`. The exceptions are `.btn-forked` and the specimens in
+   VerdictSpecimen.tsx, which exist to be wrong. The README says how to check.
    ========================================================================== */
 
 /* --- theme axis: colour ---------------------------------------------------- */
 
 [data-theme='blueprint'] {
+  color-scheme: dark;
+
   --surface-page: #0a0d12;
   --surface-raised: #0f131a;
   --surface-sunken: #070a0e;
@@ -20,7 +26,7 @@
 
   --text-primary: #e6e9ef;
   --text-muted: #98a2b3;
-  --text-faint: #5b6472;
+  --text-faint: #808a9b;
   --text-accent: #7dd3fc;
   --text-on-accent: #06131c;
 
@@ -31,14 +37,14 @@
 
   --border-hairline: #1c2230;
   --border-strong: #2b3341;
-  --border-accent: #35576b;
 
   --grain-opacity: 0.035;
   --grid-opacity: 0.55;
-  --shadow-panel: 0 24px 70px -20px rgb(0 0 0 / 0.85);
 }
 
 [data-theme='paper'] {
+  color-scheme: light;
+
   --surface-page: #f1eee6;
   --surface-raised: #e8e4d9;
   --surface-sunken: #dcd7c9;
@@ -46,80 +52,103 @@
 
   --text-primary: #13161b;
   --text-muted: #4b5361;
-  --text-faint: #7e8797;
+  --text-faint: #525a68;
   --text-accent: #0a5b7d;
   --text-on-accent: #f6f4ee;
 
   --text-locked: #a01f27;
-  --text-offscale: #8a5000;
+  --text-offscale: #824b00;
   --text-drift: #1d4e79;
   --text-ok: #1c6238;
 
   --border-hairline: #d6d0c1;
   --border-strong: #b9b2a0;
-  --border-accent: #9dbccb;
 
   --grain-opacity: 0.05;
   --grid-opacity: 0.7;
-  --shadow-panel: 0 24px 60px -28px rgb(40 34 20 / 0.4);
 }
 
 /* --- density axis: dimension --------------------------------------------- */
 
 [data-density='tight'] {
-  --kbd-height: 17px;
-  --kbd-font-size: 10px;
   --spacing-unit: 6px;
-  --spacing-gutter: 20px;
   --control-height: 28px;
-  --text-size-body: 14px;
+  --control-height-large: 42px;
+  --kbd-height: 20px;
+  --text-size-body: 15px;
   --radius-control: 2px;
 }
 
 [data-density='regular'] {
-  --kbd-height: 19px;
-  --kbd-font-size: 10.5px;
   --spacing-unit: 8px;
-  --spacing-gutter: 32px;
   --control-height: 36px;
-  --text-size-body: 16px;
+  --control-height-large: 50px;
+  --kbd-height: 22px;
+  --text-size-body: 17px;
   --radius-control: 3px;
 }
 
 [data-density='loose'] {
-  --kbd-height: 22px;
-  --kbd-font-size: 11.5px;
   --spacing-unit: 11px;
-  --spacing-gutter: 48px;
   --control-height: 46px;
-  --text-size-body: 17px;
+  --control-height-large: 60px;
+  --kbd-height: 26px;
+  --text-size-body: 18px;
   --radius-control: 5px;
 }
 
 /* --- constants ----------------------------------------------------------- */
 
 :root {
+  --spacing-half: calc(0.5 * var(--spacing-unit));
+  --spacing-1: var(--spacing-unit);
   --spacing-2: calc(2 * var(--spacing-unit));
   --spacing-3: calc(3 * var(--spacing-unit));
   --spacing-4: calc(4 * var(--spacing-unit));
   --spacing-6: calc(6 * var(--spacing-unit));
-  --spacing-10: calc(10 * var(--spacing-unit));
+  --spacing-section: clamp(3rem, 2.25rem + 3vw, 5rem);
+  --spacing-page: clamp(20px, 4vw, 56px);
 
-  --measure: 62ch;
-  --page-max: 1240px;
+  --page-max-width: 1128px;
+  --hero-gap: 48px;
+  --measure: 34em;
+  --measure-wide: 40em;
+
   --border-width-hairline: 1px;
-  /* The key's depth cue, heavier than a hairline on purpose. */
-  --border-width-key: 2px;
+  --border-width-strong: 2px;
+  --focus-offset: 2px;
+
+  /* One scale. Nothing on the page is smaller than the first of these. */
+  --text-size-label: 0.8125rem;
+  --text-size-code: 0.875rem;
+  --text-size-ui: 0.9375rem;
+  --text-size-note: 1rem;
+  --text-size-lede: clamp(1.125rem, 1.02rem + 0.45vw, 1.375rem);
+  --text-size-subtitle: 1.1875rem;
+  --text-size-title: clamp(1.5rem, 1.2rem + 1.1vw, 2.125rem);
+  --text-size-reading: 1.75rem;
+  /* Sized from the space the longer line needs, so the headline is two lines everywhere. */
+  --text-size-display: clamp(1.6rem, calc((100vw - 2 * var(--spacing-page)) / 10.3), 6.5rem);
+  /* Mono next to the serif, brought down to the same x-height, but never below the smallest size. */
+  --text-size-inline-code: max(var(--text-size-label), 0.86em);
+
+  --tracking-display: -0.035em;
+  --tracking-title: -0.02em;
+  --tracking-subtitle: -0.01em;
+  --tracking-wordmark: 0.2em;
+
+  --dimension-tick: 9px;
+  --specimen-size: 40px;
+  --specimen-width: 72px;
+  --touch-height: 44px;
+  /* Tall enough for the loosest density, so switching moves the button and nothing else. */
+  --sample-height: 64px;
+  --sample-height-narrow: 48px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @theme inline {
-  --color-page: var(--surface-page);
-  --color-raised: var(--surface-raised);
-  --color-ink: var(--text-primary);
-  --color-muted: var(--text-muted);
-  --color-faint: var(--text-faint);
-  --color-accent: var(--text-accent);
-  --color-hairline: var(--border-hairline);
   --font-display: var(--font-archivo), ui-sans-serif, sans-serif;
   --font-body: var(--font-newsreader), ui-serif, Georgia, serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
@@ -146,6 +175,7 @@ html {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
@@ -156,7 +186,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-body);
   font-size: var(--text-size-body);
-  line-height: 1.65;
+  line-height: 1.55;
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
@@ -185,16 +215,72 @@ body::before {
 body::after {
   content: '';
   position: fixed;
-  inset: -50%;
+  inset: 0;
   z-index: 0;
   pointer-events: none;
   opacity: var(--grain-opacity);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-main {
+header,
+main,
+footer {
   position: relative;
   z-index: 1;
+}
+
+/* A target for the skip link, not a control: focus lands here so the next Tab continues
+   from the content, and a ring around the whole page would say nothing. */
+main:focus {
+  outline: none;
+}
+
+em {
+  font-family: var(--font-newsreader-italic), var(--font-body);
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--font-mono);
+  font-size: var(--text-size-inline-code);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The block has been scaled already. */
+pre code {
+  font-size: inherit;
+}
+
+p,
+dd {
+  text-wrap: pretty;
+}
+
+.skip-link {
+  position: fixed;
+  top: var(--spacing-1);
+  left: var(--spacing-1);
+  z-index: 50;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-control);
+  background: var(--surface-accent);
+  color: var(--text-on-accent);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--text-size-ui);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* Read out, not shown. */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 ::selection {
@@ -203,319 +289,13 @@ main {
 }
 
 :focus-visible {
-  outline: 2px solid var(--text-accent);
-  outline-offset: 2px;
-}
-
-/* ============================================================================
-   Type
-   ========================================================================== */
-
-.display {
-  font-family: var(--font-display);
-  font-variation-settings: 'wdth' 112;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 0.94;
-  text-wrap: balance;
-}
-
-.lede {
-  font-size: clamp(1.05rem, 0.6rem + 1vw, 1.35rem);
-  line-height: 1.6;
-  color: var(--text-muted);
-  max-width: var(--measure);
-  text-wrap: pretty;
-}
-
-.mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-.prose-note {
-  color: var(--text-muted);
-  max-width: var(--measure);
-  text-wrap: pretty;
-}
-
-.prose-note strong {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-/* ============================================================================
-   Layout
-   ========================================================================== */
-
-.shell {
-  width: 100%;
-  max-width: var(--page-max);
-  margin-inline: auto;
-  padding-inline: clamp(20px, 4vw, 56px);
-}
-
-.section {
-  padding-block: clamp(64px, 9vw, 132px);
-  border-top: var(--border-width-hairline) solid var(--border-hairline);
-}
-
-.section-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin-bottom: var(--spacing-6);
-}
-
-.section-title {
-  font-family: var(--font-display);
-  font-variation-settings: 'wdth' 108;
-  font-weight: 650;
-  font-size: clamp(1.6rem, 1rem + 1.6vw, 2.5rem);
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-}
-
-/* ============================================================================
-   Dimension annotations — the page measuring itself
-   ========================================================================== */
-
-.dim-v {
-  position: relative;
-  width: 1px;
-  background: var(--border-accent);
-  align-self: stretch;
-  transform-origin: top;
-  animation: draw-v 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.dim-v::before,
-.dim-v::after {
-  content: '';
-  position: absolute;
-  left: -4px;
-  width: 9px;
-  height: 1px;
-  background: var(--border-accent);
-}
-
-.dim-v::before {
-  top: 0;
-}
-
-.dim-v::after {
-  bottom: 0;
-}
-
-.dim-label {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-accent);
-  white-space: nowrap;
-  opacity: 0.85;
-}
-
-.dim-v .dim-label {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%) rotate(90deg);
-  transform-origin: left center;
-}
-
-.dim-h {
-  position: relative;
-  height: 1px;
-  background: var(--border-accent);
-  transform-origin: left;
-  animation: draw-h 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.dim-h::before,
-.dim-h::after {
-  content: '';
-  position: absolute;
-  top: -4px;
-  width: 1px;
-  height: 9px;
-  background: var(--border-accent);
-}
-
-.dim-h::before {
-  left: 0;
-}
-
-.dim-h::after {
-  right: 0;
-}
-
-.dim-h .dim-label {
-  position: absolute;
-  left: 50%;
-  top: 6px;
-  transform: translateX(-50%);
-}
-
-@keyframes draw-v {
-  from {
-    transform: scaleY(0);
-    opacity: 0;
-  }
-  to {
-    transform: scaleY(1);
-    opacity: 1;
-  }
-}
-
-@keyframes draw-h {
-  from {
-    transform: scaleX(0);
-    opacity: 0;
-  }
-  to {
-    transform: scaleX(1);
-    opacity: 1;
-  }
-}
-
-/* ============================================================================
-   Panel — the overlay, rebuilt so it stays crisp and follows the page theme
-   ========================================================================== */
-
-.panel {
-  border: var(--border-width-hairline) solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background: var(--surface-sunken);
-  box-shadow: var(--shadow-panel);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.55;
-  overflow: hidden;
-}
-
-.panel-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 11px;
-  border-bottom: var(--border-width-hairline) solid var(--border-hairline);
-}
-
-.panel-tag {
-  color: var(--text-accent);
-  font-weight: 600;
-}
-
-.panel-src {
-  display: block;
-  padding: 7px 11px;
-  border-bottom: var(--border-width-hairline) solid var(--border-hairline);
-  color: var(--text-faint);
-  font-size: 10px;
-}
-
-.panel-axes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 11px;
-  border-bottom: var(--border-width-hairline) solid var(--border-hairline);
-}
-
-.panel-chip {
-  border: var(--border-width-hairline) solid var(--border-hairline);
-  border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.panel-chip[data-on='true'] {
-  background: var(--surface-accent);
-  border-color: var(--surface-accent);
-  color: var(--text-on-accent);
-}
-
-.finding {
-  padding: 9px 11px;
-  border-bottom: var(--border-width-hairline) solid var(--border-hairline);
-}
-
-.finding:last-child {
-  border-bottom: 0;
-}
-
-.finding-row {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-}
-
-.finding-val {
-  color: var(--text-offscale);
-}
-
-.finding-msg {
-  color: var(--text-muted);
-  margin-top: 3px;
-}
-
-.finding-tokens {
-  color: var(--text-ok);
-  margin-top: 3px;
-  word-break: break-all;
-}
-
-/* ============================================================================
-   Badges and variant tables — shared by the verdict cards
-   ========================================================================== */
-
-
-.badge {
-  margin-left: auto;
-  flex: none;
-  font-size: 8.5px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  padding: 1px 6px;
-  border-radius: 3px;
-  border: var(--border-width-hairline) solid currentColor;
-}
-
-.badge[data-kind='locked'] {
-  color: var(--text-locked);
-}
-
-.badge[data-kind='off-scale'] {
-  color: var(--text-offscale);
-}
-
-.badge[data-kind='drift'] {
-  color: var(--text-drift);
-}
-
-.badge[data-kind='ok'] {
-  color: var(--text-ok);
-}
-
-/* The live report reaches verdicts the captured one never contained. `unresolved` is a
-   broken reference, so it borrows the locked red; `untokenized` is not a fault at all —
-   a value simply outside the system — so it stays in the muted default rather than
-   claiming a severity it does not have. */
-.badge[data-kind='unresolved'] {
-  color: var(--text-locked);
-}
-
-.badge[data-kind='untokenized'] {
-  color: var(--text-muted);
+  outline: var(--border-width-strong) solid var(--text-accent);
+  outline-offset: var(--focus-offset);
 }
 
 /* A restored theme should look like the page loaded that way, not like it changed its
    mind. `body` animates background-color and color, and the restore script sets the
-   attribute during parse — which counts as a change, so the new theme fades in. This
+   attribute during parse, which counts as a change, so the new theme fades in. This
    holds every transition still until the restored colours have been painted; the script
    drops `data-booting` two frames later and switching animates normally after that. */
 html[data-booting] *,
@@ -526,79 +306,218 @@ html[data-booting] *::after {
 }
 
 /* ============================================================================
-   Which of the two reports you are looking at
+   Page frame
    ========================================================================== */
 
-.panel-foot {
-  margin-top: 10px;
-  padding: 8px;
-  border-top: var(--border-width-hairline) solid var(--border-hairline);
+.shell {
+  width: min(var(--page-max-width), 100% - 2 * var(--spacing-page));
+  margin-inline: auto;
+}
+
+.site-header {
+  padding-block: var(--spacing-3);
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-height);
   font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
+  font-size: var(--text-size-ui);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wordmark);
   text-transform: uppercase;
-  color: var(--text-muted);
 }
 
-/* Live gets a lit dot. Deliberately small: the panel's job is to show the report, not
-   to celebrate being live. */
-.panel-foot[data-live]::before {
-  content: '';
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--text-ok);
-  vertical-align: 1px;
-}
-
-
-.variant-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin-top: 6px;
-}
-
-.variant-table td {
-  padding: 1px 8px 1px 0;
-  color: var(--text-muted);
-}
-
-.variant-table td.v {
-  text-align: right;
-  width: 1%;
-  white-space: nowrap;
-  color: var(--text-primary);
-}
-
-.variant-table tr[data-active='true'] td {
+.wordmark span {
   color: var(--text-accent);
 }
 
-.variant-table tr[data-wrong='true'] td.v {
-  color: var(--text-locked);
+.site-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--spacing-3);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--text-size-ui);
+}
+
+.site-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-height);
+  color: var(--text-muted);
+  transition: color 160ms ease;
+}
+
+.site-links a:hover {
+  color: var(--text-accent);
+}
+
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-3);
+  padding-block: var(--spacing-3);
+  border-top: var(--border-width-hairline) solid var(--border-hairline);
+  color: var(--text-muted);
+  font-size: var(--text-size-note);
+}
+
+.section {
+  padding-block: var(--spacing-section);
+  border-top: var(--border-width-hairline) solid var(--border-hairline);
+}
+
+.section-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-4);
+}
+
+.section-title {
+  font-family: var(--font-display);
+  font-variation-settings: 'wdth' 108;
+  font-weight: 650;
+  font-size: var(--text-size-title);
+  letter-spacing: var(--tracking-title);
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.section-intro {
+  max-width: var(--measure);
+  color: var(--text-muted);
+}
+
+/* Heading on the left, content on the right, so neither floats in an empty row. */
+@media (min-width: 960px) {
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+    column-gap: var(--spacing-6);
+  }
+
+  .split > .section-head {
+    margin-bottom: 0;
+  }
+
+  .section-head-wide {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
 }
 
 /* ============================================================================
-   Buttons and the install command
+   Hero
+   ========================================================================== */
+
+.hero {
+  padding-top: var(--spacing-4);
+  padding-bottom: var(--spacing-section);
+}
+
+.display {
+  font-family: var(--font-display);
+  font-variation-settings: 'wdth' 112;
+  font-weight: 700;
+  font-size: var(--text-size-display);
+  letter-spacing: var(--tracking-display);
+  line-height: 0.98;
+  text-wrap: balance;
+}
+
+.hero-body {
+  display: grid;
+  gap: var(--spacing-6);
+  margin-top: var(--spacing-4);
+}
+
+/* Not sooner: xray's panel needs 444px to the right of the Forked button, and in two columns
+   there is less than that below this width, so it would open to the left over the numbers. */
+@media (min-width: 1280px) {
+  .hero-body {
+    grid-template-columns: minmax(0, 10fr) minmax(0, 13fr);
+    column-gap: var(--hero-gap);
+    margin-top: var(--spacing-6);
+  }
+}
+
+.pitch {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-4);
+}
+
+.lede {
+  font-size: var(--text-size-lede);
+  line-height: 1.5;
+  max-width: var(--measure);
+}
+
+.not-found {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-4);
+}
+
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.action-key {
+  color: var(--text-muted);
+}
+
+.action-status {
+  flex-basis: 100%;
+  color: var(--text-locked);
+}
+
+.action-status:empty {
+  display: none;
+}
+
+/* No keyboard to press it on. */
+@media (hover: none) {
+  .action-key {
+    display: none;
+  }
+}
+
+/* ============================================================================
+   Controls
    ========================================================================== */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--spacing-unit);
-  height: var(--control-height);
+  min-height: var(--control-height);
   padding-inline: var(--spacing-2);
   border-radius: var(--radius-control);
   border: var(--border-width-hairline) solid var(--border-strong);
-  background: transparent;
   color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  text-decoration: none;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--text-size-ui);
   cursor: pointer;
   transition:
     border-color 160ms ease,
@@ -626,110 +545,206 @@ html[data-booting] *::after {
   filter: brightness(1.08);
 }
 
-/*
-  The install command. A single button the width of the field, because "click the
-  small word at the end" is a worse target than "click the command".
-*/
-.command {
-  --command-accent: var(--text-muted);
+.btn-large {
+  min-height: var(--control-height-large);
+  padding-inline: var(--spacing-3);
+  font-size: var(--text-size-subtitle);
+}
 
+/* The way out of an overlay with no Exit of its own. Only where its panel can cover the button
+   that opened it: elsewhere there is that button, and a keyboard. */
+.exit-control {
+  display: none;
+  position: fixed;
+  bottom: var(--spacing-page);
+  right: var(--spacing-page);
+  /* The panel's own, which is the most there is. This comes later in the document. */
+  z-index: 2147483647;
+  min-height: var(--touch-height);
+}
+
+@media (pointer: coarse), (max-width: 639px) {
+  .exit-control {
+    display: inline-flex;
+  }
+
+  /* 0.4's opening hint lands in the same place, and is about keys and hovering. */
+  [data-xray='banner'] {
+    display: none;
+  }
+}
+
+/* Single-choice controls, so each behaves like a radio group. */
+.instruments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-3);
+}
+
+.instrument {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.instrument-label {
+  color: var(--text-muted);
+  font-size: var(--text-size-note);
+}
+
+.switch {
+  min-height: var(--control-height);
+  padding-inline: var(--spacing-1);
+  border: 0;
+  border-bottom: var(--border-width-strong) solid var(--border-hairline);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-size-code);
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.switch + .switch {
+  margin-left: calc(-1 * var(--spacing-1));
+}
+
+.switch:hover {
+  color: var(--text-primary);
+}
+
+/* The selected one, matched against `<html>` rather than against `aria-checked`.
+
+   `aria-checked` comes from React, which does not know the restored theme until it has
+   hydrated, so styling on it made the highlight render on the default and then jump to
+   the saved value on every load. These attributes are correct before the first paint.
+   Enumerated because a selector cannot compare an ancestor's attribute with its own. */
+html[data-theme='blueprint'] .switch[data-axis='theme'][data-value='blueprint'],
+html[data-theme='paper'] .switch[data-axis='theme'][data-value='paper'],
+html[data-density='tight'] .switch[data-axis='density'][data-value='tight'],
+html[data-density='regular'] .switch[data-axis='density'][data-value='regular'],
+html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
+  border-color: var(--text-accent);
+  color: var(--text-accent);
+}
+
+/* A finger needs more than a dense control height gives it, and iOS zooms in on anything
+   under 16px that takes input. */
+@media (pointer: coarse) {
+  .btn,
+  .switch {
+    min-height: var(--touch-height);
+  }
+
+  .btn-large {
+    min-height: max(var(--touch-height), var(--control-height-large));
+  }
+}
+
+@media (max-width: 639px) {
+  .btn,
+  .switch,
+  .site-links,
+  .command {
+    font-size: var(--text-size-note);
+  }
+
+  .btn-large {
+    font-size: var(--text-size-subtitle);
+  }
+
+  .action,
+  .action .btn {
+    width: 100%;
+  }
+
+  .site-nav .site-links {
+    column-gap: var(--spacing-2);
+  }
+}
+
+.kbd-group {
+  display: inline-flex;
+  gap: var(--spacing-half);
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--kbd-height);
+  min-width: var(--kbd-height);
+  padding-inline: var(--spacing-half);
+  border: var(--border-width-hairline) solid var(--border-strong);
+  /* The heavier bottom edge is what reads as a key. */
+  border-bottom-width: var(--border-width-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--text-size-label);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* The install command. The whole field copies, not a small word at the end of it. */
+.command-field {
+  position: relative;
+  width: 100%;
+  max-width: var(--measure);
+}
+
+.command {
   display: flex;
   align-items: stretch;
-  gap: 0;
+  justify-content: space-between;
   width: 100%;
-  max-width: 34rem;
-  padding: 0;
+  min-height: var(--control-height-large);
   border: var(--border-width-hairline) solid var(--border-strong);
   border-radius: var(--radius-control);
   background: var(--surface-sunken);
-  font-family: var(--font-mono);
+  font-size: var(--text-size-ui);
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
-  transition:
-    border-color 180ms ease,
-    background-color 180ms ease;
+  transition: border-color 180ms ease;
 }
 
 .command:hover {
-  --command-accent: var(--text-accent);
-  border-color: var(--border-accent);
-}
-
-.command[data-state='copied'] {
-  --command-accent: var(--text-ok);
-  border-color: var(--text-ok);
-}
-
-.command[data-state='failed'] {
-  --command-accent: var(--text-locked);
-  border-color: var(--text-locked);
-}
-
-/* The lit edge: the only thing that moves, and it reads at a glance. */
-.command-rule {
-  flex: none;
-  width: 3px;
-  background: var(--command-accent);
-  transition: background-color 180ms ease;
+  border-color: var(--text-accent);
 }
 
 .command-text {
   display: flex;
   align-items: center;
-  gap: 0.5ch;
-  flex: 1;
-  min-width: 0;
-  padding: 0 var(--spacing-2);
-  height: var(--control-height);
-  font-size: 12.5px;
-  white-space: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: var(--spacing-half) var(--spacing-2);
+  font-size: var(--text-size-code);
 }
 
-.command-text::-webkit-scrollbar {
-  display: none;
-}
-
-/* The flags are ceremony. The package name is the payload. */
 .command-dim {
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .command-pkg {
-  color: var(--text-primary);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .command-action {
-  flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
   padding-inline: var(--spacing-2);
-  border-left: var(--border-width-hairline) solid var(--border-hairline);
-  color: var(--command-accent);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  transition: color 180ms ease;
-}
-
-.command-action-label {
-  min-width: 3.6em;
-}
-
-.command:focus-visible {
-  outline: 2px solid var(--text-accent);
-  outline-offset: 2px;
+  color: var(--text-accent);
+  font-family: var(--font-display);
+  font-weight: 600;
 }
 
 .command-status {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  position: absolute;
+  top: 100%;
+  left: 0;
   color: var(--text-ok);
-  min-height: 1em;
+  font-size: var(--text-size-note);
 }
 
 .command-status[data-state='failed'] {
@@ -737,353 +752,103 @@ html[data-booting] *::after {
 }
 
 /* ============================================================================
-   Toggle groups — a single-choice control, so it behaves like a radio group
+   The experiment: two buttons, one of them hardcoded
    ========================================================================== */
 
-.instrument {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  border: var(--border-width-hairline) solid var(--border-hairline);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-  padding: calc(var(--spacing-unit) / 2);
-}
-
-.instrument-label {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  padding-inline: calc(var(--spacing-unit) / 1.5);
-}
-
-.switch {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  background: transparent;
-  border: 0;
-  border-radius: calc(var(--radius-control) - 1px);
-  padding: 5px 10px;
-  cursor: pointer;
-  transition:
-    color 140ms ease,
-    background-color 140ms ease;
-}
-
-.switch:hover {
-  color: var(--text-primary);
-  background: color-mix(in oklab, var(--text-primary) 8%, transparent);
-}
-
-/* The selected pill, matched against `<html>` rather than against `aria-checked`.
-
-   `aria-checked` comes from React, which does not know the restored theme until it has
-   hydrated — so styling on it meant the highlight rendered on the default and then
-   visibly jumped to the saved value on every load. These attributes are correct before
-   the first paint, so the right pill is lit from the start. Enumerated because a selector
-   cannot compare an ancestor's attribute value with the element's own. */
-html[data-theme='blueprint'] .switch[data-axis='theme'][data-value='blueprint'],
-html[data-theme='paper'] .switch[data-axis='theme'][data-value='paper'],
-html[data-density='tight'] .switch[data-axis='density'][data-value='tight'],
-html[data-density='regular'] .switch[data-axis='density'][data-value='regular'],
-html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
-  background: var(--surface-accent);
-  color: var(--text-on-accent);
-}
-
-/* ============================================================================
-   Hint — a quiet line, not a callout
-   ========================================================================== */
-
-.hint {
-  align-self: flex-start;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-/*
-  A ghost affordance. It has to read as clickable without competing with the
-  install command directly above it, so the whole cue is a colour shift and an
-  underline that only exists on hover.
-*/
-.hint-action {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-unit);
-  padding: 0;
-  border: 0;
-  background: none;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color 160ms ease;
-}
-
-.hint-action-label {
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  transition: text-decoration-color 160ms ease;
-}
-
-.hint-action:hover {
-  color: var(--text-accent);
-}
-
-.hint-action:hover .hint-action-label,
-.hint-action:focus-visible .hint-action-label {
-  text-decoration-color: currentColor;
-}
-
-.hint-action:hover .kbd {
-  border-color: var(--border-accent);
-}
-
-/* Without hover there is no inspection, so do not offer the button. */
-.hint-no-hover {
-  display: none;
-}
-
-@media (hover: none) {
-  .hint-action {
-    display: none;
-  }
-
-  .hint-no-hover {
-    display: block;
-  }
-}
-
-.kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-
-  /* Mono, because on this page every measured or literal value is mono, and a
-     keystroke is a literal. shadcn's default `font-sans` reads as prose. */
-  font-family: var(--font-mono);
-  font-size: var(--kbd-font-size);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  letter-spacing: 0;
-
-  height: var(--kbd-height);
-  min-width: var(--kbd-height);
-  padding-inline: calc(var(--spacing-unit) / 1.5);
-
-  color: var(--text-primary);
-  background: var(--surface-raised);
-  border: var(--border-width-hairline) solid var(--border-strong);
-  /* The heavier bottom edge is the whole illusion: it reads as a key with depth
-     without resorting to a drop shadow. */
-  border-bottom-width: var(--border-width-key);
-  border-radius: var(--radius-control);
-  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--text-primary) 8%, transparent);
-
-  user-select: none;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-/* Single glyphs (⇧ ⌘ X) want to be square; words (Ctrl, Shift) want to breathe. */
-.kbd[data-glyph] {
-  padding-inline: 0;
-}
-
-.kbd svg {
-  width: 1em;
-  height: 1em;
-}
-
-/* The cap is one step lighter than the page, which is what reads as raised. */
-
-/* ============================================================================
-   Cards / grids
-   ========================================================================== */
-
-.card {
-  border: var(--border-width-hairline) solid var(--border-hairline);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
+.experiment {
+  display: grid;
+  align-content: start;
+  gap: var(--spacing-3);
   padding: var(--spacing-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-unit);
+  border: var(--border-width-hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  scroll-margin-top: var(--spacing-1);
 }
 
-.card-kind {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-.card-title {
+.experiment-title {
   font-family: var(--font-display);
   font-variation-settings: 'wdth' 106;
-  font-weight: 620;
-  font-size: 1.05rem;
-  letter-spacing: -0.01em;
+  font-weight: 650;
+  font-size: var(--text-size-subtitle);
+  letter-spacing: var(--tracking-subtitle);
+  line-height: 1.2;
 }
 
-.card-body {
-  color: var(--text-muted);
-  font-size: 0.94rem;
-  line-height: 1.6;
-}
-
-.card-example {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-faint);
-  border-top: var(--border-width-hairline) dashed var(--border-hairline);
-  padding-top: var(--spacing-unit);
-  margin-top: auto;
-  word-break: break-all;
-}
-
-/* A live box next to its caption, in each verdict card. See VerdictSpecimen.tsx —
-   the box is a real element carrying a real hardcoded value; the overlay reports
-   on it exactly as it would on anything else on the page. */
-.verdict-specimen-row {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.verdict-specimen {
-  flex: none;
-}
-
-/* ============================================================================
-   Demo bench — the side-by-side that ends arguments
-   ========================================================================== */
-
-.bench {
-  border: var(--border-width-hairline) solid var(--border-hairline);
-  border-radius: var(--radius-control);
-  background:
-    repeating-linear-gradient(
-      45deg,
-      transparent,
-      transparent 7px,
-      color-mix(in oklab, var(--text-faint) 12%, transparent) 7px,
-      color-mix(in oklab, var(--text-faint) 12%, transparent) 8px
-    ),
-    var(--surface-sunken);
-  padding: var(--spacing-6) var(--spacing-3);
-
-  /*
-    A grid, not a flex row: the delta bracket has to land on the button tops
-    exactly. `align-items: end` puts both controls on one baseline so a height
-    difference is the only thing that can move.
-  */
+.sample {
   display: grid;
-  grid-template-areas:
-    'left delta right'
-    'left-label delta-label right-label';
-  grid-template-columns: 1fr auto 1fr;
-  align-items: end;
-  justify-items: center;
+  grid-template-columns: 4.5rem 9.5rem minmax(0, 1fr);
+  align-items: center;
   column-gap: var(--spacing-2);
-  row-gap: var(--spacing-unit);
+  min-height: var(--sample-height);
 }
 
-.specimen-caption {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  text-align: center;
-}
-
-.specimen-code {
+.sample-size {
   font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-primary);
-  transition: color 200ms ease;
+  font-size: var(--text-size-reading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-title);
+  line-height: 1;
 }
 
-.specimen-code[data-drifted='true'] {
+.sample[data-off] .sample-size,
+.sample[data-wrong] .sample-verdict {
   color: var(--text-locked);
 }
 
-.specimen-label {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-}
-
-/* --- the delta annotation ------------------------------------------------- */
-
-.delta {
+.sample-button {
   position: relative;
-  width: 86px;
-  display: flex;
-  justify-content: center;
+  justify-self: start;
+  margin-left: var(--spacing-2);
 }
 
-.delta-bracket {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  width: 1px;
-  background: var(--border-strong);
-  transition:
-    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 220ms ease;
-}
-
-.delta-bracket[data-drifted='true'] {
-  background: var(--text-locked);
-}
-
-/* Extension lines, the way a drawing marks the two edges being compared. */
-.delta-bracket::before,
-.delta-bracket::after {
+/* The dimension line, exactly as tall as the button beside it. */
+.sample-button::before {
   content: '';
   position: absolute;
-  left: -36px;
-  width: 73px;
-  height: 1px;
-  background: inherit;
-  opacity: 0.75;
-}
-
-.delta-bracket::before {
   top: 0;
-}
-
-.delta-bracket::after {
   bottom: 0;
+  right: calc(100% + var(--spacing-1));
+  width: var(--dimension-tick);
+  border-block: var(--border-width-hairline) solid var(--text-faint);
+  background: linear-gradient(var(--text-faint), var(--text-faint)) center / 1px 100% no-repeat;
 }
 
-.delta-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
-  white-space: nowrap;
-  transition: color 200ms ease;
-  align-self: start;
+.sample[data-off] .sample-button::before {
+  border-color: var(--text-locked);
+  background-image: linear-gradient(var(--text-locked), var(--text-locked));
 }
 
-.delta-label[data-drifted='true'] {
-  color: var(--text-locked);
+/* Where to look when the overlay was opened without being pointed at anything. */
+.sample-button[data-find]::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--spacing-half));
+  border: var(--border-width-strong) solid var(--text-accent);
+  border-radius: var(--radius-control);
+  pointer-events: none;
+  animation: find 420ms var(--ease-out) both;
 }
 
-/* The tokenised control: follows density. */
+@keyframes find {
+  from {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+.sample-note {
+  display: grid;
+  color: var(--text-muted);
+  font-size: var(--text-size-note);
+  line-height: 1.45;
+}
+
+.sample-note code {
+  color: var(--text-primary);
+  font-size: var(--text-size-label);
+}
+
 .btn-tokenised {
   height: var(--control-height);
   padding-inline: var(--spacing-2);
@@ -1092,15 +857,16 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   background: var(--surface-raised);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 12px;
-  transition: all 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  font-size: var(--text-size-code);
+  transition:
+    height 220ms var(--ease-out),
+    padding 220ms var(--ease-out);
 }
 
 /*
-  The forked control. Every value below is a literal that happens to equal a
-  token at `regular` density — which is exactly the bug xray reports, and why
-  this button does not move when the density does. Left hardcoded on purpose:
-  hover it with the overlay open.
+  The forked control. Every value below is a literal that happens to equal a token at
+  `regular` density in `blueprint`, which is exactly the bug xray reports, and why this
+  button does not move when the page does. Hardcoded on purpose.
 */
 .btn-forked {
   height: 36px;
@@ -1110,206 +876,448 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   background: #0f131a;
   color: #e6e9ef;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 14px;
+}
+
+.cue {
+  margin-top: calc(-1 * var(--spacing-2));
+  color: var(--text-muted);
+  font-size: var(--text-size-note);
+}
+
+.cue[data-active] {
+  color: var(--text-accent);
+}
+
+.with-touch {
+  display: none;
+}
+
+@media (hover: none) {
+  .with-touch {
+    display: inline;
+  }
+
+  .with-pointer {
+    display: none;
+  }
+}
+
+@media (max-width: 639px) {
+  .experiment {
+    gap: var(--spacing-2);
+    padding: var(--spacing-2);
+  }
+
+  .cue {
+    margin-top: calc(-1 * var(--spacing-1));
+  }
+
+  /* One line each, so both buttons and what is wrong with them stay above xray's sheet. */
+  .sample {
+    grid-template-columns: 4rem max-content minmax(0, 1fr);
+    min-height: var(--sample-height-narrow);
+  }
+
+  .sample-note code {
+    display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .sample {
+    grid-template-columns: 4rem minmax(0, 1fr);
+  }
+
+  .sample-note {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ============================================================================
-   Mechanism list
+   Verdicts: a schedule, worst first
    ========================================================================== */
 
-.beat {
+.verdict {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--spacing-3);
+  gap: var(--spacing-2);
   padding-block: var(--spacing-3);
   border-top: var(--border-width-hairline) solid var(--border-hairline);
 }
 
-.beat:first-child {
-  border-top: 0;
+@media (min-width: 768px) {
+  .verdict {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) minmax(0, 6fr);
+    column-gap: var(--spacing-4);
+    align-items: center;
+  }
 }
 
-.beat-n {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: var(--text-accent);
-  padding-top: 6px;
+.verdict:last-child {
+  padding-bottom: 0;
 }
 
-.beat-title {
+.verdict-name {
   font-family: var(--font-display);
   font-variation-settings: 'wdth' 106;
-  font-weight: 620;
-  font-size: 1.12rem;
-  letter-spacing: -0.01em;
-  margin-bottom: 6px;
+  font-weight: 650;
+  font-size: var(--text-size-subtitle);
+  letter-spacing: var(--tracking-subtitle);
 }
 
-.beat-body {
-  color: var(--text-muted);
-  text-wrap: pretty;
+.verdict[data-kind='locked'] .verdict-name {
+  color: var(--text-locked);
 }
 
-.beat-body code {
-  font-family: var(--font-mono);
-  font-size: 0.86em;
-  color: var(--text-primary);
-  background: color-mix(in oklab, var(--text-primary) 7%, transparent);
-  padding: 1px 5px;
-  border-radius: 3px;
+.verdict[data-kind='off-scale'] .verdict-name {
+  color: var(--text-offscale);
 }
 
-/* ============================================================================
-   Entrance choreography — one orchestrated load, then get out of the way
-   ========================================================================== */
-
-.rise {
-  animation: rise 800ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.verdict[data-kind='drift'] .verdict-name {
+  color: var(--text-drift);
 }
 
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.verdict[data-kind='ok'] .verdict-name {
+  color: var(--text-ok);
 }
 
-.stagger > * {
-  animation: rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.stagger > *:nth-child(1) {
-  animation-delay: 60ms;
-}
-.stagger > *:nth-child(2) {
-  animation-delay: 130ms;
-}
-.stagger > *:nth-child(3) {
-  animation-delay: 200ms;
-}
-.stagger > *:nth-child(4) {
-  animation-delay: 270ms;
-}
-.stagger > *:nth-child(5) {
-  animation-delay: 340ms;
-}
-.stagger > *:nth-child(6) {
-  animation-delay: 410ms;
-}
-.stagger > *:nth-child(7) {
-  animation-delay: 480ms;
-}
-.stagger > *:nth-child(8) {
-  animation-delay: 550ms;
-}
-
-/* ============================================================================
-   Verdict grid — four items, four cells, weighted by severity
-   ========================================================================== */
-
-.verdicts {
+.verdict-body {
   display: grid;
   gap: var(--spacing-2);
-  grid-template-columns: 1fr;
+}
+
+.verdict-body > p {
+  max-width: var(--measure-wide);
+}
+
+.specimen {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.specimen code {
+  font-size: var(--text-size-code);
+}
+
+.specimen-stage {
+  flex: none;
+}
+
+.verdict-specimen {
+  width: var(--specimen-width);
+  height: var(--specimen-size);
+  border: var(--border-width-hairline) solid var(--text-faint);
+  border-radius: var(--radius-control);
+}
+
+/* Shows the padding, which is the value this one is about. */
+.specimen-fill {
+  display: block;
+  height: 100%;
+  background: var(--border-strong);
+}
+
+.readings {
+  display: flex;
+  gap: var(--spacing-3);
+  font-size: var(--text-size-note);
+}
+
+.readings div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-1);
+}
+
+.readings dt {
+  color: var(--text-muted);
+}
+
+.readings dd {
+  color: var(--text-locked);
+  font-family: var(--font-mono);
+  font-size: var(--text-size-code);
+}
+
+.readings [data-active] dd {
+  color: var(--text-primary);
+}
+
+/* ============================================================================
+   Notes: four short answers in two columns
+   ========================================================================== */
+
+.notes {
+  display: grid;
+  gap: var(--spacing-4) var(--spacing-4);
+}
+
+@media (min-width: 640px) {
+  .notes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.note-title {
+  margin-bottom: var(--spacing-half);
+  font-family: var(--font-display);
+  font-variation-settings: 'wdth' 104;
+  font-weight: 650;
+  font-size: var(--text-size-subtitle);
+  letter-spacing: var(--tracking-subtitle);
+  line-height: 1.3;
+}
+
+.notes :is(p, dd) {
+  color: var(--text-muted);
+}
+
+:is(.notes, .section-intro) code {
+  color: var(--text-primary);
+}
+
+/* ============================================================================
+   Code and terminal output
+   ========================================================================== */
+
+.listing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+}
+
+.listing figcaption {
+  color: var(--text-muted);
+  font-size: var(--text-size-note);
+}
+
+.listing pre {
+  flex: 1;
+  overflow-x: auto;
+  padding: var(--spacing-2);
+  border: var(--border-width-hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  font-size: var(--text-size-code);
+  line-height: 1.6;
+}
+
+.listing pre[data-wrap] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.listing pre code {
+  font-size: var(--text-size-code);
+}
+
+@media (max-width: 639px) {
+  .listing pre code {
+    font-size: var(--text-size-label);
+  }
+}
+
+.out-locked {
+  color: var(--text-locked);
+}
+
+.listings {
+  display: grid;
+  gap: var(--spacing-3);
+}
+
+.codes {
+  display: grid;
+  gap: var(--spacing-half);
+  max-width: var(--measure);
+}
+
+.codes div {
+  display: flex;
+  gap: var(--spacing-2);
+}
+
+.codes dt {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-size-code);
+  line-height: 1.8;
+}
+
+.codes dd {
+  color: var(--text-muted);
+}
+
+.setups {
+  display: grid;
+  gap: var(--spacing-3);
 }
 
 @media (min-width: 768px) {
-  .verdicts {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-areas:
-      'lead offscale drift'
-      'lead ok ok';
-  }
-
-  .card-lead {
-    grid-area: lead;
-  }
-
-  .verdicts > .card:nth-child(2) {
-    grid-area: offscale;
-  }
-
-  .verdicts > .card:nth-child(3) {
-    grid-area: drift;
-  }
-
-  .verdicts > .card:nth-child(4) {
-    grid-area: ok;
+  .setups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-.card-lead {
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--text-locked) 7%, transparent),
-      transparent 42%
-    ),
-    var(--surface-raised);
-  border-color: color-mix(in oklab, var(--text-locked) 28%, var(--border-hairline));
-}
-
-.card-kind {
-  margin-left: 0;
-  align-self: start;
-}
-
-/* Two swatches a hair apart: the card demonstrates its own verdict. */
-.swatch-pair {
+.setup-end {
   display: flex;
-  border: var(--border-width-hairline) solid var(--border-hairline);
-  border-radius: 2px;
-  overflow: hidden;
-  height: 28px;
-  width: 92px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-3);
 }
 
-.swatch {
-  flex: 1;
-}
-
-/* A hairline so it reads as two swatches that look identical, rather than one. */
-.swatch + .swatch {
-  border-left: var(--border-width-hairline) solid var(--border-strong);
+.setup-end p {
+  max-width: var(--measure-wide);
 }
 
 /* ============================================================================
-   Limits — a definition list, because that is what it is
+   Panel: a recording of the overlay, for the docs
    ========================================================================== */
 
-.limits {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
+.panel {
+  border: var(--border-width-hairline) solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-size-label);
+  line-height: 1.55;
+  overflow: hidden;
 }
 
-.limits > div {
-  padding-block: var(--spacing-2);
+.panel > * {
+  padding: var(--spacing-1) var(--spacing-2);
+}
+
+.panel > * + * {
   border-top: var(--border-width-hairline) solid var(--border-hairline);
 }
 
-.limits > div:first-child {
-  border-top: 0;
-  padding-top: 0;
+.panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
 }
 
-.limits dt {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  letter-spacing: 0.02em;
-  color: var(--text-primary);
-  margin-bottom: 4px;
+.panel-tag {
+  margin-right: auto;
+  color: var(--text-accent);
+  font-weight: 500;
 }
 
-.limits dd {
-  margin: 0;
+.panel-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+
+.panel-src {
+  display: block;
+  color: var(--text-faint);
+}
+
+.panel-axes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-half);
+}
+
+.panel-axis {
+  min-width: 8ch;
+  color: var(--text-faint);
+}
+
+.panel-chip {
+  padding-inline: var(--spacing-1);
+  border-radius: var(--radius-control);
   color: var(--text-muted);
-  font-size: 0.94rem;
-  line-height: 1.55;
-  max-width: 48ch;
+}
+
+.panel-chip[data-on='true'] {
+  background: var(--surface-accent);
+  color: var(--text-on-accent);
+}
+
+.finding-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-1);
+}
+
+.finding-row .badge {
+  margin-left: auto;
+}
+
+.finding-val {
+  color: var(--text-offscale);
+}
+
+.finding-msg {
+  color: var(--text-muted);
+}
+
+.finding-tokens {
+  color: var(--text-ok);
+  overflow-wrap: anywhere;
+}
+
+.panel-foot {
+  color: var(--text-muted);
+}
+
+.badge {
+  flex: none;
+  padding-inline: var(--spacing-half);
+  border: var(--border-width-hairline) solid currentColor;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+}
+
+.badge:is([data-kind='variant-locked'], [data-kind='unresolved']) {
+  color: var(--text-locked);
+}
+
+.badge[data-kind='off-scale'] {
+  color: var(--text-offscale);
+}
+
+.badge[data-kind='literal'] {
+  color: var(--text-drift);
+}
+
+/* Only mentioned, as in the overlay: a value that matches no token may be what was meant. */
+.badge[data-kind='untokenized'] {
+  border-color: transparent;
+}
+
+.variant-table {
+  width: 100%;
+  margin-top: var(--spacing-half);
+  border-collapse: collapse;
+}
+
+.variant-table th,
+.variant-table td {
+  font-weight: 400;
+  text-align: left;
+  color: var(--text-muted);
+}
+
+.variant-table td.v {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.variant-table tr[data-active='true'] :is(th, td) {
+  color: var(--text-accent);
+}
+
+.variant-table tr[data-wrong='true'] td.v {
+  color: var(--text-locked);
 }

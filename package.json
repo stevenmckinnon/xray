@@ -1,7 +1,7 @@
 {
   "name": "@stevenmckinnon/xray",
   "version": "0.4.2",
-  "description": "Hover any element in your running app and see which design tokens its computed styles map to — and which of them are locked to a single theme or density.",
+  "description": "See which design token each computed style in your running app comes from, and which hardcoded values only work in one theme or density.",
   "type": "module",
   "license": "MIT",
   "author": "Steven McKinnon",
@@ -15,7 +15,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./client": "./dist/client.js",
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
     "./next": {
       "types": "./dist/next/index.d.ts",
       "default": "./dist/next/index.js"
@@ -40,6 +43,7 @@
     "test": "vitest run",
     "preguard:playground": "pnpm build",
     "guard:playground": "node scripts/guard-playground.mjs",
+    "bench": "pnpm build && node scripts/bench.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "changeset": "changeset",
@@ -49,17 +53,19 @@
   },
   "keywords": [
     "vite-plugin",
+    "nextjs",
     "design-tokens",
     "design-system",
     "css-custom-properties",
     "devtools",
-    "theming"
+    "theming",
+    "dark-mode"
   ],
   "peerDependencies": {
     "next": ">=15.0.0",
     "playwright": "^1.40.0",
     "react": ">=18.0.0",
-    "vite": "^5.0.0 || ^6.0.0 || ^7.0.0"
+    "vite": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0"
   },
   "peerDependenciesMeta": {
     "next": {
@@ -101,7 +107,7 @@
   "bugs": {
     "url": "https://github.com/stevenmckinnon/xray/issues"
   },
-  "homepage": "https://github.com/stevenmckinnon/xray#readme",
+  "homepage": "https://xray-styles.vercel.app",
   "publishConfig": {
     "access": "public"
   },

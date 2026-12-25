@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   diffFails,
   diffRecordings,
   findingIdentity,
+  findingsProblem,
   formatDiff,
   formatRecording,
   RECORDING_VERSION,
@@ -72,6 +74,32 @@ describe('findingIdentity', () => {
   it('keeps unattributed findings apart from a file called <unattributed>', () => {
     const nameless = findingIdentity(finding({ file: null }));
     expect(nameless.startsWith('<unattributed>|')).toBe(true);
+  });
+});
+
+describe('findingsProblem', () => {
+  it('accepts what xray writes, and what 0.4.2 wrote', () => {
+    expect(findingsProblem([finding(), finding({ file: null, line: null, token: null })])).toBeNull();
+    const old = JSON.parse(readFileSync(new URL('./fixtures/baseline-0.4.2.json', import.meta.url), 'utf8')) as Recording;
+    expect(old.findings).toHaveLength(5);
+    expect(findingsProblem(old.findings)).toBeNull();
+  });
+
+  it.each(['file', 'line', 'prop', 'kind', 'computed', 'token', 'elements'] as const)('notices a missing `%s`', (field) => {
+    const { [field]: _gone, ...rest } = finding();
+    expect(findingsProblem([finding(), finding(), rest])).toBe(`finding 3 has no \`${field}\``);
+  });
+
+  it.each([
+    [null, 'finding 1 is not an object'],
+    ['x', 'finding 1 is not an object'],
+    [[], 'finding 1 is not an object'],
+    [{ ...finding(), file: 3 }, 'finding 1 has the wrong type for `file`, which must be text or null'],
+    [{ ...finding(), prop: null }, 'finding 1 has the wrong type for `prop`, which must be text'],
+    [{ ...finding(), line: '3' }, 'finding 1 has the wrong type for `line`, which must be a number or null'],
+    [{ ...finding(), elements: '3' }, 'finding 1 has the wrong type for `elements`, which must be a number'],
+  ])('notices the wrong type: %j', (value, problem) => {
+    expect(findingsProblem([value])).toBe(problem);
   });
 });
 
@@ -219,7 +247,7 @@ describe('formatRecording', () => {
     // An untokenised value is low severity, but calling the row DRIFT would say
     // something false about it.
     const text = formatRecording(recording([finding({ kind: 'untokenized', severity: 'low' })]));
-    expect(text).toContain('UNTOKENIZED');
+    expect(text).toContain('UNTOKENISED');
     expect(text).not.toContain('DRIFT');
   });
 
@@ -347,10 +375,29 @@ describe('formatRecording', () => {
   });
 });
 
+describe('counts of one', () => {
+  const one = { elements: 1, analysed: 1, locations: 1, truncated: false, durationMs: 5 };
+
+  it('are singular in the line about what was swept', () => {
+    expect(formatRecording(recording([], { scanned: one }))).toContain('1 of 1 element · 1 location · 5ms');
+    expect(formatRecording(recording([]))).toContain('40 of 120 elements · 12 locations · 210ms');
+    expect(formatRecording(recording([], { scanned: { ...one, elements: 0, analysed: 0, locations: 0 } }))).toContain(
+      '0 of 0 elements · 0 locations',
+    );
+  });
+
+  it('are singular against a baseline, and no others are', () => {
+    const same = (...findings: RecordedFinding[]) => formatDiff(diffRecordings(recording(findings), recording(findings)));
+    expect(same()).toBe('No change against the baseline (0 findings).');
+    expect(same(finding())).toBe('No change against the baseline (1 finding).');
+    expect(same(finding(), finding({ prop: 'gap' }))).toBe('No change against the baseline (2 findings).');
+  });
+});
+
 describe('formatDiff', () => {
   it('is quiet when nothing moved', () => {
     const diff = diffRecordings(recording([finding()]), recording([finding()]));
-    expect(formatDiff(diff)).toBe('No change against the baseline (1 findings).');
+    expect(formatDiff(diff)).toBe('No change against the baseline (1 finding).');
   });
 
   it('separates new, spread and fixed', () => {
@@ -365,5 +412,87 @@ describe('formatDiff', () => {
   it('says when a location is only approximate', () => {
     const diff = diffRecordings(recording([]), recording([finding({ exact: false })]));
     expect(formatDiff(diff)).toContain('(in a child)');
+  });
+
+  it('prints no em-dash, even from a message stored with one', () => {
+    const dashed = finding({ message: 'Off by a hair \u2014 meant to be the token.' });
+    const text = formatDiff(diffRecordings(recording([]), recording([dashed])));
+    expect(text).toContain('padding-left: 8px - Off by a hair: meant to be the token.');
+    expect(text).not.toContain('\u2014');
+    expect(dashed.message).toContain('\u2014');
+  });
+});
+
+describe('formatting options', () => {
+  const many = recording(Array.from({ length: 14 }, (_, i) => finding({ prop: `padding-${i}` })));
+
+  it('says how to see the rest only when told how', () => {
+    expect(formatRecording(many)).toMatch(/… 4 more$/);
+    expect(formatRecording(many, { moreHint: 'Pass --full.' })).toMatch(/… 4 more\. Pass --full\.$/);
+  });
+
+  it('adds colour without changing a single visible character', () => {
+    const plain = formatRecording(many);
+    const colored = formatRecording(many, { color: true });
+    expect(plain).not.toContain('\u001b');
+    expect(colored).toContain('\u001b[31mLOCKED');
+    expect(colored.replace(/\u001b\[\d+m/g, '')).toBe(plain);
+
+    const diff = diffRecordings(recording([finding({ prop: 'gone' })]), many);
+    expect(formatDiff(diff)).not.toContain('\u001b');
+    expect(formatDiff(diff, { color: true }).replace(/\u001b\[\d+m/g, '')).toBe(formatDiff(diff));
+  });
+
+  it('still prints warnings when nothing was found', () => {
+    expect(formatRecording(recording([], { warnings: ['The page threw'] }))).toContain('warning: The page threw');
+  });
+});
+
+describe('ignored elements', () => {
+  const ignored: Recording['ignored'] = {
+    elements: 3,
+    by: [
+      { by: 'data-xray-ignore', selector: null, reason: 'must stay white', file: 'src/Qr.tsx', line: 3, example: 'div.qr', elements: 2 },
+      { by: 'ignore option', selector: '.google', reason: null, file: null, line: null, example: 'button.google', elements: 1 },
+    ],
+    files: [null, 'src/Qr.tsx'],
+  };
+  const qr = finding({ file: 'src/Qr.tsx', prop: 'background-color' });
+
+  it('are not called fixed, while a finding from any other file is', () => {
+    const diff = diffRecordings(recording([qr, finding(), finding({ file: null })]), recording([], { ignored }));
+    expect(diff.removed.map((f) => f.file)).toEqual(['src/App.tsx']);
+    expect(diff.fixedOrIgnored?.map((f) => f.file).sort()).toEqual([null, 'src/Qr.tsx'].sort());
+    const text = formatDiff(diff);
+    expect(text).toContain('Fixed (1)');
+    expect(text).toContain('No longer counted, because ignored or fixed (2):');
+    expect(diffFails(diff, 'low')).toBe(false);
+  });
+
+  it('do not hide a new finding in the same file', () => {
+    const diff = diffRecordings(recording([]), recording([qr], { ignored }));
+    expect(diff.added).toHaveLength(1);
+    expect(diffFails(diff, 'high')).toBe(true);
+  });
+
+  it('are one line of the report, naming only the ways in use', () => {
+    expect(formatRecording(recording([], { ignored }))).toContain('3 elements ignored (data-xray-ignore, ignore option)');
+    const one = { ...ignored, elements: 1, by: ignored.by.slice(1) };
+    expect(formatRecording(recording([], { ignored: one }))).toContain('1 element ignored (ignore option)');
+    expect(formatRecording(recording([]))).not.toContain('ignored');
+  });
+
+  it('are elements fewer or more of a finding that others still have, as for any other reason', () => {
+    const [all, some] = [recording([{ ...qr, elements: 4 }]), recording([{ ...qr, elements: 2 }], { ignored })];
+    expect(diffRecordings(all, some)).toMatchObject({ added: [], removed: [], spread: [], unchanged: 1 });
+    const back = diffRecordings(some, all);
+    expect(back.spread).toMatchObject([{ was: 2, now: 4 }]);
+    expect(diffFails(back, 'low')).toBe(false);
+  });
+
+  it('change nothing about a comparison without any', () => {
+    const diff = diffRecordings(recording([qr]), recording([]));
+    expect(Object.keys(diff)).toEqual(['truncated', 'added', 'removed', 'spread', 'unchanged']);
+    expect(diff.removed).toHaveLength(1);
   });
 });

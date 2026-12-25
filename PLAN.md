@@ -74,7 +74,8 @@ Status: pending, running, review, done, blocked.
 | T14 | Engine fixes from the review (three workers: variant swap, axis discovery, cascade and values) | `src/client/{tokens,cssom,analyse,color,affinity,scheme,record}.ts`, their tests | review | merged; one follow-up running (scroll restore on pages with size containers) |
 | T15 | Overlay and integration fixes from the review (three workers: integrations, overlay host, overlay events) | `src/index.ts`, `src/plugin/**`, `src/next/**`, `src/client/{index,overlay,placement}.ts`, `src/client/ui/**`, their tests | review | merged; one follow-up running (a flaky test and a repeated announcement) |
 | T16 | CLI, packaging and site fixes from the review (two workers) | `src/cli/**`, `src/shared/recording.ts`, `package.json`, `playground/package.json`, `site/src/**` | review | done, plus one worker on the Next 15.0 to 15.2 config key |
-| T17 | Final docs and changeset pass after the fix round | `README.md`, `site/content/**`, `.changeset/**` | T14, T15, T16 | running |
+| T17 | Final docs and changeset pass after the fix round | `README.md`, `site/content/**`, `.changeset/**` | T14, T15, T16 | done |
+| T18 | Fixes from the confirmation review of the fix round (E4: component variants read by a child are not a theme, library hooks are not missing tokens; E5: exact matches with neutrally named tokens, Tailwind v3 channel tokens, rounded values; overlay: theme chips on a page in its light state, phone toolbar against the visible viewport, totals never claim a clean page from a partial scan) | `src/client/**`, tests | T14 to T17 | The reviewer's reproductions give the right verdicts in both directions; guard holds; site has zero findings outside specimens; full suite green | running |
 | T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | running |
 | T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
 | T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
@@ -319,6 +320,8 @@ size, sweep speed, the Salt sample) are re-measured.
 | 25 Dec | Vite 8 joins the peer range, and the playground runs on it while the root stays on 7. | The first command in the README failed in a new Vite app. Two majors are now exercised by the guard and the tests. |
 | 25 Dec | Where seeing another variant could move a scrolled page (size containers), xray restores the scroll position in the same task rather than holding back. Holding back stays only where a restore cannot be exact. | Measured: holding back turned locked findings into low drift on scrolled pages with an `html.dark` theme and a container query, which is an ordinary setup. One scroll event at an unchanged position is the lesser cost. |
 | 25 Dec | Source maps are not shipped. | They pointed at `src/`, which is not in the tarball. The client is unminified, so traces stay readable. |
+| 25 Dec | A second independent review of the fix round, on real apps built from the packed tarball, before the pull request. Its verdict was do not release yet, and I hold the release for it. | It found one false locked verdict that is worse than 0.4.2 (a callout's variants taken for a theme) and that most hardcoded colours on a shadcn app were reported as low drift. Both are central to what the product claims. |
+| 25 Dec | Scroll listeners attach on first use and come off on `stop()`, never at load. | The safety page promises one listener while inactive. A worker's first version registered them at load; sent back. |
 
 ## Outstanding
 

@@ -1,0 +1,209 @@
+# xray: production readiness plan
+
+Conductor plan for taking xray from a working 0.4.2 to a production grade 0.5.0.
+Kept current as work lands. Last updated: 25 Dec 2026.
+
+## Goal
+
+xray becomes a desirable, production grade tool: fast, a great experience in the
+overlay, the CLI and on the site, and shipped to production (npm and
+xray-styles.vercel.app).
+
+## Definition of done
+
+1. The overlay is something you would choose to keep open: persistent toolbar, a
+   readable panel, keyboard and touch support, a whole page findings view, copyable
+   fixes, and no visible jank on a large page.
+2. Performance is measured and guarded by a test, not asserted.
+3. The CLI fails with messages a person can act on, and can annotate a pull request.
+4. The site scores well on performance, accessibility and SEO, works on a phone, and
+   its copy follows the house rules.
+5. Every existing check still passes: `pnpm typecheck`, `pnpm test` with the browser
+   required, `pnpm guard:playground`, both `playground-next` builds, the site build.
+6. Released: 0.5.0 on npm, the site deployed from `main` and running that release.
+
+## Baseline (25 Dec 2026, before any change)
+
+- `pnpm typecheck` clean. `pnpm test`: 186 passed (12 files), browser test included.
+- Site builds (13 static pages). Home transfers 880 kB over 17 requests.
+- Overlay: 420px panel, 11px text, fading banner, mouse only, no keyboard navigation,
+  no page level view, no copy, no colour swatches, tokens truncated at four.
+- CLI: a refused connection prints a raw Playwright call log. No `--version`, no
+  machine readable output.
+- Engine: media conditions are evaluated as they are now, so a design system themed
+  with `@media (prefers-color-scheme)` has no axis and its values read as `drift`.
+
+## Constraints (inherited by every worker)
+
+- pnpm only. Root is a workspace (`.`, `playground`, `playground-next`); `site/` is
+  deliberately outside it and installs the published package with
+  `pnpm install --frozen-lockfile --ignore-workspace`.
+- Two rules of the engine: never break the host app, never report something xray is
+  not sure about. `test/probe-safety.browser.test.ts` guards the first.
+- Public API stays compatible: plugin options, `<Xray />` props, `__xray.*`, the CLI
+  flags and exit codes, the recording JSON (`RECORDING_VERSION`, `kind` values).
+- Neither integration may reach a production build (`playground-next` asserts this).
+- Site fixtures are load bearing: `.btn-forked` and the four verdict specimens keep
+  their hardcoded values and their verdicts; token names stay semantic.
+- Copy: no em-dashes in shipping copy (UI strings, CLI output, site, README). UK
+  English in prose and display labels. Identifiers and JSON values do not change.
+- Accessibility is measured: contrast ratios computed, reduced motion respected,
+  keyboard operable, mobile inputs at 16px or more.
+- Design: cohesive and restrained. Subtraction over effects. No decorative icon
+  chips, filler subtitles or templated patterns.
+- No new runtime dependencies without the conductor's say so.
+- Local browser: the repo pins Playwright 1.62.1; run with
+  `PLAYWRIGHT_BROWSERS_PATH=/tmp/claude-0/s/381521670677/scratchpad/pw`.
+
+## Tasks
+
+Status: pending, running, review, done, blocked.
+
+| ID | Task | Owns | Depends on | Status |
+|----|------|------|------------|--------|
+| T1 | Overlay v2: toolbar, panel, interaction | `src/client/overlay.ts`, `src/client/index.ts`, `src/client/placement.ts`, `src/client/ui/**`, their tests | none | pending |
+| T2 | Engine performance and resilience | `src/client/{analyse,tokens,cssom,record,affinity,color}.ts`, their tests, `scripts/bench*` | none | pending |
+| T3 | CLI polish | `src/cli/**`, `src/shared/recording.ts`, their tests | none | pending |
+| T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | pending |
+| T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | pending |
+| T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | pending |
+| T7 | README, contributing notes, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**` | T1 to T6 | pending |
+| T8 | Independent review of the whole diff, then PR 1 and release 0.5.0 | none (review) | T7 | pending |
+| T9 | Site adopts 0.5.0: docs for new features, touch demo | `site/**` | T8 released | pending |
+| T10 | PR 2, deploy, production verification | none | T9 | pending |
+
+### T1 Overlay v2
+
+Acceptance criteria:
+
+1. A persistent toolbar is visible for as long as xray is active, replaces the fading
+   banner, shows state (inspecting or pinned), the exit shortcut and a close button,
+   and never overlaps the panel.
+2. Panel: text at 12px or larger; every text and control colour pair measures 4.5:1
+   or better; width is `min(420px, 100vw - 24px)`; findings are ordered worst first;
+   `ok` findings collapse into one disclosure; colour values show a swatch; every
+   candidate token is reachable (no dead "+73").
+3. Each finding with a best matching token has a copy control that puts
+   `var(--token)` on the clipboard and confirms it visibly.
+4. Pinning is visible (panel and outline both change), a pinned panel has a close
+   control, clicking another element while pinned pins that element, and `Esc`
+   unpins then exits.
+5. Keyboard: with an element pinned, arrow keys move to parent, first child and
+   siblings; every control is a real button with an accessible name and a visible
+   focus ring; `Tab` reaches the panel.
+6. Touch and pen: tapping an element inspects and pins it; under 480px the panel is a
+   bottom sheet that scrolls internally and does not cover the tapped element when
+   it can avoid it.
+7. `prefers-reduced-motion: reduce` removes all overlay transitions.
+8. The source link opens the editor on Vite and Next dev servers, and otherwise
+   copies the path, saying which happened.
+9. Hovering the same element twice does not re-analyse; the report cache is dropped
+   on refresh and on an axis flip.
+10. New browser tests cover 1, 3, 4, 5, 6 and 7. All existing checks pass.
+    `__xray` API unchanged. No em-dashes in UI strings; UK spelling in labels.
+
+### T2 Engine performance and resilience
+
+Acceptance criteria:
+
+1. A reproducible benchmark fixture (about 3,000 elements, 1,500 tokens, two axes)
+   and a script that prints refresh time, inspect p50 and p95, and sweep time.
+2. Before and after numbers reported. No metric regresses.
+3. Warm `inspect()` p95 on the fixture is at most 8 ms in local headless Chromium,
+   or the worker shows with a profile why not and what the floor is.
+4. `recordPageAsync` exported from `record.ts`: same result as `recordPage`, yields
+   to the main thread so no slice exceeds 50 ms, reports progress, honours an
+   `AbortSignal`.
+5. A browser test enforces 3 and 4 with margins loose enough for CI.
+6. Hostile CSS never throws: invalid selectors, `@container`, `@scope`, `@property`,
+   nesting, `:has()`, `color-mix()`, `light-dark()`, relative colour syntax, empty
+   and detached elements. Each has a test.
+7. All existing checks pass. Verdicts on the playground are unchanged
+   (`pnpm guard:playground`). Message strings carry no em-dashes.
+
+### T3 CLI polish
+
+Acceptance criteria:
+
+1. `--version` and `-v` print the package version.
+2. Unreachable URL, timeout, missing browser binary and missing Playwright each
+   produce a one or two line message saying what to do, with no Playwright call
+   log, and exit 2.
+3. `--format text|json|github`. `json` prints only JSON on stdout. `github` emits
+   workflow annotations with file, line and column for the findings that fail.
+4. Colour when stdout is a TTY; none when piped; `NO_COLOR` and `FORCE_COLOR`
+   honoured.
+5. A truncated list says how to see the rest.
+6. Existing flags, defaults and exit codes are unchanged, and unit tests cover 1 to 5.
+7. No em-dashes in output; display labels in UK spelling; JSON `kind` unchanged.
+
+### T4 Site quality
+
+Acceptance criteria:
+
+1. Lighthouse (mobile) on the static export, home and one docs page: performance 90
+   or more, accessibility 100, best practices 95 or more, SEO 100. Before and after
+   reported.
+2. Every text colour pair in both themes measures WCAG AA; visible focus on every
+   control; skip link; landmarks and heading order correct; reduced motion respected.
+3. No horizontal scroll and no clipped content from 320px to 1440px.
+4. Metadata: `metadataBase`, canonical, Open Graph and Twitter image, per page titles
+   and descriptions, `sitemap.xml`, `robots.txt`, a designed 404.
+5. No em-dashes in landing page or docs copy (the generated changelog is exempt). UK
+   English.
+6. `.btn-forked` still reports five locked findings at blueprint and regular, and
+   each verdict specimen still yields its stated verdict, checked against the engine.
+7. `pnpm typecheck` and `pnpm build` pass in `site/`. `site/README.md` is accurate.
+8. Before and after screenshots at 390px and 1440px for the conductor to review.
+
+### T5 Page findings view
+
+Acceptance criteria:
+
+1. The toolbar shows the page totals by severity, computed with the async sweep so
+   opening xray never blocks input.
+2. A findings list groups by source location, worst first; choosing an entry scrolls
+   to the element and pins it.
+3. The list is keyboard operable and updates after a refresh or an axis flip.
+4. `__xray.recordAsync()` is exposed and documented in the type.
+5. Browser tests cover 1 to 3. All existing checks pass.
+
+### T6 Colour scheme axis
+
+Acceptance criteria:
+
+1. Tokens that differ under `@media (prefers-color-scheme)` or use `light-dark()`
+   produce a `scheme` axis with `light` and `dark`, and literals equal to such a
+   token are reported as locked with both values shown.
+2. Values for the scheme not in effect are resolved by the browser, never guessed.
+3. If the full axis cannot be made sound, the fallback is a `diagnose()` field and a
+   panel warning that say the page themes by media query and xray cannot see it.
+4. Unit and browser tests for the new behaviour. No existing verdict changes.
+
+### T7 Docs and metadata
+
+README reflects 0.5.0, `package.json` homepage points at the site, a minor changeset
+describes the release, `CONTRIBUTING.md` matches the checks that exist.
+
+## Delivery
+
+1. PR 1: package changes plus the site quality work. Merge to `main` when CI is green.
+2. CI opens the release PR. Merging it publishes 0.5.0 and bumps the site.
+3. PR 2: the site adopts 0.5.0 (docs for new features, touch demo). Merge, then
+   verify production.
+
+## Decisions
+
+| Date | Decision | Why |
+|------|----------|-----|
+| 25 Dec | Workers run on the `opus` model in isolated git worktrees and commit locally; the conductor squash merges each accepted task. | The request named Opus 5.5, which is not an available model here; `opus` is the closest. Worktrees stop concurrent builds racing on `dist/`. |
+| 25 Dec | Two pull requests rather than one. | The site installs the published package, so site work that needs 0.5.0 cannot be verified until 0.5.0 exists. |
+| 25 Dec | Minor bump to 0.5.0, not 1.0.0. | New features, compatible API. Calling it 1.0 is a statement for Steve to make. |
+| 25 Dec | Display labels move to UK spelling ("untokenised"); JSON `kind` values do not. | The prose already uses UK spelling; the JSON is an API. |
+| 25 Dec | Client bundle stays unminified. | It runs in someone else's dev server, where a readable stack trace matters more than bytes. |
+| 25 Dec | Site keeps its blueprint identity; this pass fixes quality rather than rebranding. | A redesign needs Steve's eye before it ships. Renders go in the final report. |
+| 25 Dec | Wider framework support (SvelteKit, Astro, Nuxt, plain webpack) is out of scope and listed as outstanding. | Each needs its own injection path and fixture; not safe to bolt on inside this job. |
+
+## Outstanding
+
+Nothing yet.

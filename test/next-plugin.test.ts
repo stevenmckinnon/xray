@@ -56,14 +56,14 @@ describe('withXray', () => {
   });
 
   it('keeps the caller’s own settings', () => {
-    const out = withXray({ output: 'export', images: { unoptimized: true } });
+    const out = withXray<NextConfigLike>({ output: 'export', images: { unoptimized: true } });
     expect(out['output']).toBe('export');
     expect(out['images']).toEqual({ unoptimized: true });
   });
 
   it('calls a webpack hook the caller already had, and keeps its result', () => {
     let called = false;
-    const out = withXray({
+    const out = withXray<NextConfigLike>({
       webpack(config) {
         called = true;
         (config as FakeWebpackConfig)['marker'] = true;
@@ -83,12 +83,108 @@ describe('withXray', () => {
   });
 
   it('keeps turbopack rules the caller already had', () => {
-    const out = withXray({ turbopack: { rules: { '*.svg': { loaders: ['svg-loader'] } } } });
+    const out = withXray<NextConfigLike>({ turbopack: { rules: { '*.svg': { loaders: ['svg-loader'] } } } });
     expect(Object.keys(out.turbopack?.rules ?? {}).sort()).toEqual(['*.jsx', '*.svg', '*.tsx']);
   });
 
+  // Next accepts all of these. A function used to be taken, spread, and lost.
+  describe('a config that is not an object yet', () => {
+    const stampedAndKept = (config: NextConfigLike) => {
+      expect(config['basePath']).toBe('/x');
+      expect(rulesAdded(config)).toBe(1);
+      expect(Object.keys(config.turbopack?.rules ?? {})).toContain('*.tsx');
+    };
+
+    it('wraps what a function returns, and passes on what Next gave it', () => {
+      const seen: unknown[] = [];
+      const out = withXray((phase: string, context: { defaultConfig: unknown }) => {
+        seen.push(phase, context);
+        return { basePath: '/x' };
+      });
+      const context = { defaultConfig: {} };
+      stampedAndKept(out('phase-development-server', context));
+      expect(seen).toEqual(['phase-development-server', context]);
+    });
+
+    it('wraps what an async function resolves to', async () => {
+      const out = withXray(async () => ({ basePath: '/x' }));
+      stampedAndKept(await out());
+    });
+
+    it('wraps a promise', async () => {
+      stampedAndKept(await withXray(Promise.resolve({ basePath: '/x' })));
+    });
+
+    it('leaves Next to complain about something that is not a config', () => {
+      expect(withXray(() => undefined)()).toBeUndefined();
+    });
+
+    it('returns the same function outside development', () => {
+      process.env['NODE_ENV'] = 'production';
+      const config = () => ({ basePath: '/x' });
+      expect(withXray(config)).toBe(config);
+    });
+  });
+
+  // Each shape was run through a real dev server, on the Next version that has it.
+  describe('a turbopack rule the caller has for the same files', () => {
+    const LOADER = expect.stringMatching(/next[\\/]loader\.js$/);
+    const ours = { loaders: [LOADER] };
+    const user = { loader: 'user-loader', options: { a: 1 } };
+
+    it.each([
+      ['a list of loaders', ['a', user], [LOADER, 'a', user, LOADER]],
+      ['an object', { loaders: [user], as: '*.js' }, { loaders: [user, LOADER], as: '*.js' }],
+      ['`false`', false, ours],
+      [
+        'a condition (Next 16)',
+        { condition: 'browser', loaders: [user] },
+        [ours, { condition: 'browser', loaders: [user] }],
+      ],
+      ['a type (Next 16)', { type: 'ecmascript' }, [ours, { type: 'ecmascript' }]],
+      ['a list of rules (Next 16)', [user, { loaders: ['a'] }], [ours, user, { loaders: ['a'] }]],
+      [
+        'named conditions (Next 15)',
+        { browser: { loaders: [user] }, node: false },
+        { default: ours, browser: { loaders: [user, LOADER] }, node: ours },
+      ],
+    ])('keeps %s', (_, rule, expected) => {
+      const out = withXray<NextConfigLike>({ turbopack: { rules: { '*.tsx': rule } } });
+      expect(out.turbopack!.rules!['*.tsx']).toEqual(expected);
+      expect(out.turbopack!.rules!['*.jsx']).toEqual(ours);
+    });
+
+    it('keeps the ones Next 15 reads from experimental.turbo', () => {
+      const out = withXray<NextConfigLike>({ experimental: { turbo: { rules: { '*.tsx': ['a'], '*.svg': ['b'] } } } });
+      expect(out['experimental']).toEqual({
+        turbo: { rules: { '*.tsx': [LOADER, 'a', LOADER], '*.svg': ['b'], '*.jsx': ours } },
+      });
+      // Rules here would make Next 15 drop those, and Next 16 needs the key to exist.
+      expect(out.turbopack).toEqual({});
+    });
+
+    it('does not write to the caller’s config', () => {
+      const rules = { '*.tsx': { loaders: ['a'] } };
+      withXray({ turbopack: { rules } });
+      expect(rules).toEqual({ '*.tsx': { loaders: ['a'] } });
+    });
+  });
+
+  it('keeps a webpack rule the caller added for the same files', () => {
+    const mine = { test: /\.tsx$/, use: ['mine'] };
+    const out = withXray<NextConfigLike>({
+      webpack(config) {
+        config.module!.rules!.push(mine);
+        return config;
+      },
+    });
+    const { module } = out.webpack!({ module: { rules: [] } }, context());
+    expect(module!.rules).toHaveLength(2);
+    expect(module!.rules![0]).toBe(mine);
+  });
+
   it('skips the loader entirely when source links are turned off', () => {
-    const out = withXray({}, { source: false });
+    const out = withXray<NextConfigLike>({}, { source: false });
     expect(out.webpack).toBeUndefined();
     expect(out.turbopack).toBeUndefined();
   });

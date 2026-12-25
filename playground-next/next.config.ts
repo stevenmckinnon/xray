@@ -1,4 +1,5 @@
 import { withXray } from '@stevenmckinnon/xray/next';
+import type { NextConfig } from 'next';
 
 /**
  * The whole point of this file: `withXray` is exercised here exactly as a consumer
@@ -12,4 +13,6 @@ import { withXray } from '@stevenmckinnon/xray/next';
  * failed with "Could not find the Next.js package". Left alone, Next infers the root
  * from the nearest lockfile, which is the workspace root, which is correct.
  */
-export default withXray({});
+const nextConfig: NextConfig = {};
+
+export default withXray(nextConfig);

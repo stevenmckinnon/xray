@@ -6,7 +6,7 @@
  * itself is shared, so both integrations attribute findings identically.
  */
 
-import { injectSource } from '../plugin/source-transform.js';
+import { injectSource, sourcePath } from '../plugin/source-transform.js';
 
 /**
  * The slice of webpack's loader context this needs.
@@ -29,7 +29,10 @@ export default function xrayLoader(this: LoaderContext, source: string): void {
   // links, and a dev tool that breaks compilation gets removed.
   let result: ReturnType<typeof injectSource> = null;
   try {
-    result = injectSource(source, this.resourcePath, this.rootContext);
+    // `withXray` can put this in a chain twice. The second time, whatever is not stamped
+    // was written by another loader, on lines the file does not have.
+    const stamped = source.includes(`data-xray-src="${sourcePath(this.resourcePath, this.rootContext)}:`);
+    if (!stamped) result = injectSource(source, this.resourcePath, this.rootContext);
   } catch {
     result = null;
   }

@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Plugin } from 'vite';
+import type { Plugin, ResolvedConfig } from 'vite';
 import { injectSource } from './plugin/source-transform.js';
 import { formatHotkey, HotkeyError, parseHotkeys } from './shared/hotkey.js';
 import {
@@ -44,6 +45,19 @@ function resolveOptions(options: XrayOptions): ResolvedOptions {
   };
 }
 
+/** Prints the hotkey next to the server's URLs, the first time it is called. */
+function announcer(config: ResolvedConfig, { hotkeys }: ResolvedOptions): () => void {
+  let announced = false;
+  return () => {
+    if (announced) return;
+    announced = true;
+    const shown = hotkeys.length
+      ? hotkeys.map((chord) => formatHotkey(chord, process.platform === 'darwin')).join(' or ')
+      : 'disabled. Run __xray.start() in the browser console';
+    config.logger.info(`  \x1b[36m➜\x1b[0m  \x1b[1mxray\x1b[0m:    ${shown}`);
+  };
+}
+
 /**
  * Dev-only overlay that maps an element's computed styles back to design tokens
  * and flags the ones that only work in the variant you happen to be looking at.
@@ -51,6 +65,9 @@ function resolveOptions(options: XrayOptions): ResolvedOptions {
 export default function xray(options: XrayOptions = {}): Plugin {
   const resolved = resolveOptions(options);
   let root = process.cwd();
+  // While serving, Vite reduces a relative or absolute-URL `base` to the path it serves under.
+  let base = '/';
+  let announce = (): void => {};
 
   return {
     name: 'xray',
@@ -59,13 +76,16 @@ export default function xray(options: XrayOptions = {}): Plugin {
 
     configResolved(config) {
       root = config.root;
+      base = config.base;
+      announce = announcer(config, resolved);
     },
 
     configureServer(server) {
-      const shown = resolved.hotkeys.length
-        ? resolved.hotkeys.map((chord) => formatHotkey(chord, process.platform === 'darwin')).join(' or ')
-        : 'disabled. Run __xray.start() in the browser console';
-      server.config.logger.info(`  \x1b[36m➜\x1b[0m  \x1b[1mxray\x1b[0m:    ${shown}`);
+      // A page xray never gets into has no hotkey, so do not promise one. With an
+      // index.html Vite serves the page itself. Without one the page may come from a
+      // backend that never asks Vite to transform it, so wait until something does.
+      const { appType } = server.config;
+      if (appType !== 'custom' && existsSync(join(root, 'index.html'))) announce();
     },
 
     resolveId(id) {
@@ -85,11 +105,20 @@ export default function xray(options: XrayOptions = {}): Plugin {
       // The MutationObserver in the client catches sheets added at runtime, but
       // an HMR CSS update rewrites an existing <style> in place and mutates
       // nothing observable. Vite tells us instead.
+      //
+      // Reading every stylesheet again is only worth it while someone is looking, or
+      // while a sweep is reading them. Otherwise forget the resolver, which is what makes
+      // the next `inspect()` or `record()` collect afresh. `start()` always does.
       return [
         clientBundle(),
         `__xrayClient.start(${JSON.stringify(config)});`,
         `if (import.meta.hot) {`,
-        `  import.meta.hot.on('vite:afterUpdate', () => window.__xray && window.__xray.refresh());`,
+        `  import.meta.hot.on('vite:afterUpdate', () => {`,
+        `    const xray = window.__xray;`,
+        `    if (!xray) return;`,
+        `    if (xray.active || xray.sweeps.size) xray.refresh();`,
+        `    else xray.resolver = null;`,
+        `  });`,
         `}`,
         ``,
       ].join('\n');
@@ -103,10 +132,11 @@ export default function xray(options: XrayOptions = {}): Plugin {
     },
 
     transformIndexHtml() {
+      announce();
       return [
         {
           // Vite spells the leading null byte `__x00__` in URLs.
-          attrs: { type: 'module', src: `/@id/__x00__${VIRTUAL_ID}` },
+          attrs: { type: 'module', src: posix.join(base, `/@id/__x00__${VIRTUAL_ID}`) },
           tag: 'script',
           injectTo: 'head',
         },

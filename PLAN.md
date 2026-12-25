@@ -67,11 +67,12 @@ Status: pending, running, review, done, blocked.
 | T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | done |
 | T11 | Site design, layout and copy rethink | `site/**` | T4 | done |
 | T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | done |
-| T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | running |
-| T7 | README, contributing notes, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**` | T1 to T6 | pending |
-| T8 | Independent review of the whole diff, then PR 1 and release 0.5.0 | none (review) | T7 | pending |
-| T9 | Site adopts 0.5.0: docs for new features, touch demo | `site/**` | T8 released | pending |
-| T10 | PR 2, deploy, production verification | none | T9 | pending |
+| T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | done |
+| T7 | Docs for 0.5.0: README, contributing notes, site docs, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**`, `site/content/**`, `src/index.ts`, `src/next/**`, `src/cli/**` (strings only) | T1 to T6 | running |
+| T12 | Polish found in review: token names, tooling hosts on hover, phone toolbar | `src/client/affinity.ts`, `src/client/index.ts`, `src/client/ui/**`, their tests | T5, T6 | running |
+| T8 | Independent review of the whole diff, then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | pending |
+| T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
+| T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
 
 ### T1 Overlay v2
 
@@ -198,17 +199,32 @@ Acceptance criteria:
    panel warning that say the page themes by media query and xray cannot see it.
 4. Unit and browser tests for the new behaviour. No existing verdict changes.
 
-### T7 Docs and metadata
+### T7 Docs for 0.5.0
 
-README reflects 0.5.0, `package.json` homepage points at the site, a minor changeset
-describes the release, `CONTRIBUTING.md` matches the checks that exist.
+1. README and the site docs describe what 0.5.0 does: the toolbar, pinning, touch,
+   page totals and findings list, the scheme axis, `recordAsync`, the CLI flags and
+   output formats, and an honest list of limits.
+2. Every command, flag, option and number in the docs is checked against the code.
+3. `package.json` homepage points at the site; a minor changeset describes the
+   release; `CONTRIBUTING.md` matches the checks that exist.
+4. No em-dashes in shipping copy, including strings the package prints.
+
+### T12 Polish found in review
+
+1. Colour tokens with common short names (`--bg`, `--fg`, `--color-bg`) are
+   recognised for the property they are named for, so a hardcoded value that breaks
+   another theme is locked, not low drift. No playground or site verdict changes.
+2. Hovering or stepping onto a dev server's own host (Next portal and similar)
+   selects nothing, with a test.
+3. On a 390px phone the toolbar's counts and chevron sit on one line when they fit.
 
 ## Delivery
 
-1. PR 1: package changes plus the site quality work. Merge to `main` when CI is green.
-2. CI opens the release PR. Merging it publishes 0.5.0 and bumps the site.
-3. PR 2: the site adopts 0.5.0 (docs for new features, touch demo). Merge, then
-   verify production.
+1. One pull request with the package and the site. Merge to `main` when CI is green.
+   The site deploys from `main` and works with the published 0.4.2 client.
+2. CI opens the release PR. Merging it publishes 0.5.0 and bumps the site's
+   dependency, which redeploys the site on the new client.
+3. Verify production: npm version, live site, overlay on the live site.
 
 ## Decisions
 
@@ -226,7 +242,11 @@ describes the release, `CONTRIBUTING.md` matches the checks that exist.
 | 25 Dec | Counts are by verdict, not by severity, everywhere. | A missing token is not off-scale and an untokenised value is not drift. The CLI already worded its totals by verdict; the overlay now matches. |
 | 25 Dec | Near misses need a token named for the property; a rule's own variables and viewport-sized tokens are never candidates. | Found by comparing old and new engine on 2,223 real elements. All three were producing confident findings from coincidences, against the rule that xray never reports what it is not sure of. |
 | 25 Dec | The site must pass its own tool. | Visitors are invited to inspect any element, and the new engine sees Tailwind arbitrary values the old one could not. |
+| 25 Dec | A value the page already overrides correctly for the other theme is drift, not locked. | The browser is asked what the element renders in the other variant. Reporting it as broken was a false positive on any page that hand-rolls a second theme. |
+| 25 Dec | T9 folded into T7 and T12 added. | With one pull request the site docs can be written with the README. T12 collects three small defects found while verifying T5, T6 and T11, one of them older than this job (`--bg` and `--fg` were not recognised as colour token names). |
 
 ## Outstanding
 
-Nothing yet.
+- Wider framework support (SvelteKit, Astro, Nuxt, plain webpack).
+- The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.
+- `src/plugin/source-transform.ts` stamps paths relative to the Vite root, while open-in-editor resolves from the working directory.

@@ -89,17 +89,23 @@ The terminal output in the CI section came from `xray record` run against the pl
 record a baseline, add `style={{ marginTop: 8 }}` to `.flexy` in `playground/src/App.tsx`, and
 run it again with and without `--format github`. Take it again if the CLI's wording changes.
 
-The panel in the docs is a recording, `src/data/report.json`, lifted out of the playground
-in the repo root. With the playground running on :5199:
+The panel in the docs is a recording, `src/data/report.json`: what `__xray.inspect()` says
+about `.hand-button` in the playground in the repo root. Take it again when xray's verdicts or
+messages change. Build the client in the repo root first, because the playground runs that one:
 
 ```bash
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-  --headless=new --disable-gpu --virtual-time-budget=8000 --dump-dom \
-  "http://localhost:5199/?xray-dump=.hand-button" > /tmp/dom.html
-# then lift the <pre id="xray-dump"> payload into src/data/report.json
+cd ..
+pnpm install && pnpm build
+pnpm --filter xray-playground dev --port 5199   # leave it running
+
+# in another terminal, from site/
+node scripts/capture-report.mjs                 # or pass the playground's URL
 ```
 
-The `?xray-dump=<selector>` hook lives in `playground/src/main.tsx`.
+Do not edit the file by hand. `PanelView.tsx` counts the verdicts and names them the way the
+overlay does (`untokenized` in the JSON, "untokenised" on the page), and `SHOWN` in `mdx.tsx`
+picks which findings are listed. The caption says how many that leaves out. The script opens
+the page with `?xray-dump=<selector>`, a hook in `playground/src/main.tsx`.
 
 It is drawn in HTML by `PanelView.tsx`. A screenshot was tried instead and reverted: at
 this column width the panel text is illegible, a light-mode capture fights a dark page, and

@@ -129,8 +129,8 @@
   --text-size-reading: 1.75rem;
   /* Sized from the space the longer line needs, so the headline is two lines everywhere. */
   --text-size-display: clamp(1.6rem, calc((100vw - 2 * var(--spacing-page)) / 10.3), 6.5rem);
-  /* Mono next to the serif, brought down to the same x-height. */
-  --text-size-inline-code: 0.86em;
+  /* Mono next to the serif, brought down to the same x-height, but never below the smallest size. */
+  --text-size-inline-code: max(var(--text-size-label), 0.86em);
 
   --tracking-display: -0.035em;
   --tracking-title: -0.02em;
@@ -245,6 +245,11 @@ pre {
   font-family: var(--font-mono);
   font-size: var(--text-size-inline-code);
   font-variant-numeric: tabular-nums;
+}
+
+/* The block has been scaled already. */
+pre code {
+  font-size: inherit;
 }
 
 p,
@@ -1250,7 +1255,7 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   color: var(--text-muted);
 }
 
-.badge:is([data-kind='locked'], [data-kind='unresolved']) {
+.badge:is([data-kind='variant-locked'], [data-kind='unresolved']) {
   color: var(--text-locked);
 }
 
@@ -1258,12 +1263,13 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   color: var(--text-offscale);
 }
 
-.badge[data-kind='drift'] {
+.badge[data-kind='literal'] {
   color: var(--text-drift);
 }
 
-.badge[data-kind='ok'] {
-  color: var(--text-ok);
+/* Only mentioned, as in the overlay: a value that matches no token may be what was meant. */
+.badge[data-kind='untokenized'] {
+  border-color: transparent;
 }
 
 .variant-table {

@@ -70,6 +70,11 @@
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
+/* Fumadocs' smallest size is 12px, in the search dialog. This site's is 13px. */
+:root {
+  --text-xs: var(--text-size-label);
+}
+
 /* Fumadocs ships its own stack; these are the three the rest of the site uses. */
 #nd-docs-layout,
 #nd-sidebar,
@@ -100,6 +105,12 @@
 #nd-docs-layout kbd,
 #nd-docs-layout pre {
   font-family: var(--font-mono);
+}
+
+/* A blank line is as tall as the lines around it. Fumadocs does this for `.line:empty`, but in
+   a block with no language Shiki leaves an empty span inside the line, so that never matches. */
+#nd-docs-layout .shiki .line {
+  min-height: 1lh;
 }
 
 /* The nav wordmark, matching the landing page's.

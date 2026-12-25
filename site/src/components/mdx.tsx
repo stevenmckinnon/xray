@@ -5,6 +5,9 @@ import defaultComponents from 'fumadocs-ui/mdx';
 import type { MDXComponents } from 'mdx/types';
 import type { ComponentProps } from 'react';
 
+/** Enough of the button's findings to show each verdict it earns, and a lock on each axis. */
+const SHOWN = ['height', 'background-color', 'padding (right, left)', 'border-width', 'border-color'];
+
 /**
  * The panel, as a recording of the playground's hand-written Salt button.
  *
@@ -15,7 +18,7 @@ function Panel() {
   return (
     // Fumadocs styles tables inside prose, and the panel's variant tables are not prose.
     <div className="not-prose my-6">
-      <PanelView report={report as PanelReport} />
+      <PanelView report={report as PanelReport} show={SHOWN} />
     </div>
   );
 }

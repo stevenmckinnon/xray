@@ -17,6 +17,7 @@
 import { fileURLToPath } from 'node:url';
 import { formatHotkey, HotkeyError, parseHotkeys } from '../shared/hotkey.js';
 import { DEFAULT_HOTKEY, type XrayOptions } from '../shared/types.js';
+import { nextVersion } from './version.js';
 
 /**
  * The slice of Next's config this reads and writes.
@@ -26,7 +27,12 @@ import { DEFAULT_HOTKEY, type XrayOptions } from '../shared/types.js';
  */
 export interface NextConfigLike {
   webpack?: (config: WebpackConfigLike, context: { dev: boolean; isServer: boolean }) => WebpackConfigLike;
-  turbopack?: { rules?: Record<string, unknown>; [key: string]: unknown };
+  turbopack?: TurbopackConfigLike;
+  [key: string]: unknown;
+}
+
+interface TurbopackConfigLike {
+  rules?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -149,11 +155,21 @@ function addLoader(nextConfig: unknown): unknown {
 function addToConfig(nextConfig: NextConfigLike): NextConfigLike {
   const previousWebpack = nextConfig.webpack;
 
-  // Next 15 also reads rules from `experimental.turbo`, but not once `turbopack` has any.
-  // Next 16 ignores them there, and moving them would bring back what it has dropped.
-  const experimental = nextConfig['experimental'] as { turbo?: NextConfigLike['turbopack'] } | undefined;
+  const experimental = nextConfig['experimental'] as { turbo?: TurbopackConfigLike } | undefined;
   const turbo = experimental?.turbo;
-  const legacy = turbo?.rules && !nextConfig.turbopack?.rules;
+  const turboRules = turbo?.rules ?? rulesFromLoaders(turbo?.['loaders']);
+
+  // Where the rules go. Next warns about a key it does not know, so only one is written.
+  // Next 15.0 to 15.2 know `experimental.turbo`. From 15.3 it is `turbopack`, and the rest
+  // of Next 15 still reads the old key if `turbopack` has no rules. Next 16 does not.
+  // With no version to go by, assume the newer key, unless the old one is in use.
+  const [major, minor] = nextVersion() ?? [15, 3];
+  const beforeTurbopack = major === 15 && minor < 3;
+  // Next 15.0 and 15.1 list `turbo` as an experiment at startup, which is only noise to
+  // someone running webpack. Next sets TURBOPACK before the server reads the config.
+  const inTurbo = beforeTurbopack
+    ? Boolean(process.env['TURBOPACK'])
+    : major === 15 && turboRules !== undefined && !nextConfig.turbopack?.rules;
 
   return {
     ...nextConfig,
@@ -171,14 +187,19 @@ function addToConfig(nextConfig: NextConfigLike): NextConfigLike {
       return next;
     },
 
-    // Present even when it is empty: with a `webpack` hook and no `turbopack`, Next 16
-    // takes the config for one that was never migrated, and stops.
-    turbopack: {
-      ...nextConfig.turbopack,
-      ...(legacy ? {} : { rules: addRules(nextConfig.turbopack?.rules) }),
-    },
-    ...(legacy ? { experimental: { ...experimental, turbo: { ...turbo, rules: addRules(turbo.rules) } } } : {}),
+    // From 15.3, present even when it is empty: with a `webpack` hook and no `turbopack`,
+    // Next 16 takes the config for one that was never migrated, and stops.
+    ...(beforeTurbopack
+      ? {}
+      : { turbopack: { ...nextConfig.turbopack, ...(inTurbo ? {} : { rules: addRules(nextConfig.turbopack?.rules) }) } }),
+    ...(inTurbo ? { experimental: { ...experimental, turbo: { ...turbo, rules: addRules(turboRules) } } } : {}),
   };
+}
+
+/** `experimental.turbo.loaders`, by extension, is what Next 15 reads when there are no `rules`. */
+function rulesFromLoaders(loaders: unknown): Record<string, unknown> | undefined {
+  if (!loaders) return undefined;
+  return Object.fromEntries(Object.entries(loaders).map(([extension, list]) => [`*${extension}`, list]));
 }
 
 /**

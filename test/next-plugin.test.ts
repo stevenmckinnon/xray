@@ -1,5 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withXray, type NextConfigLike } from '../src/next/index';
+import { nextVersion } from '../src/next/version';
+
+// Each test states the version of Next it means, rather than getting an installed one.
+vi.mock('../src/next/version', () => ({ nextVersion: vi.fn() }));
+const useNext = (version: [number, number] | null) => vi.mocked(nextVersion).mockReturnValue(version);
 
 /**
  * `withXray` reads NODE_ENV to decide whether to do anything at all, so each test
@@ -10,9 +19,11 @@ let originalEnv: string | undefined;
 beforeEach(() => {
   originalEnv = process.env['NODE_ENV'];
   process.env['NODE_ENV'] = 'development';
+  useNext([16, 5]);
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   if (originalEnv === undefined) delete process.env['NODE_ENV'];
   else process.env['NODE_ENV'] = originalEnv;
 });
@@ -154,19 +165,105 @@ describe('withXray', () => {
       expect(out.turbopack!.rules!['*.jsx']).toEqual(ours);
     });
 
-    it('keeps the ones Next 15 reads from experimental.turbo', () => {
-      const out = withXray<NextConfigLike>({ experimental: { turbo: { rules: { '*.tsx': ['a'], '*.svg': ['b'] } } } });
-      expect(out['experimental']).toEqual({
-        turbo: { rules: { '*.tsx': [LOADER, 'a', LOADER], '*.svg': ['b'], '*.jsx': ours } },
-      });
-      // Rules here would make Next 15 drop those, and Next 16 needs the key to exist.
-      expect(out.turbopack).toEqual({});
-    });
-
     it('does not write to the caller’s config', () => {
       const rules = { '*.tsx': { loaders: ['a'] } };
       withXray({ turbopack: { rules } });
       expect(rules).toEqual({ '*.tsx': { loaders: ['a'] } });
+    });
+  });
+
+  // Every version warns about the key it does not know, so where the rules are is not enough:
+  // the other key must not be there. Checked against dev servers of 15.0, 15.2, 15.5 and 16.5.
+  describe('the key each version of Next reads rules from', () => {
+    const LOADER = expect.stringMatching(/next[\\/]loader\.js$/);
+    const ours = { loaders: [LOADER] };
+    const added = { '*.tsx': ours, '*.jsx': ours };
+    const svg = { '*.svg': ['b'] };
+
+    beforeEach(() => vi.stubEnv('TURBOPACK', '1'));
+
+    it.each([[15, 0], [15, 1], [15, 2]])('is experimental.turbo, and only that, on %i.%i', (...version) => {
+      useNext(version as [number, number]);
+      const out = withXray<NextConfigLike>({ basePath: '/x' });
+      expect(out).toEqual({ basePath: '/x', webpack: expect.any(Function), experimental: { turbo: { rules: added } } });
+      expect(out).not.toHaveProperty('turbopack');
+    });
+
+    it.each([[15, 3], [15, 5], [16, 0], [17, 0]])('is turbopack, and only that, on %i.%i', (...version) => {
+      useNext(version as [number, number]);
+      const out = withXray<NextConfigLike>({ basePath: '/x' });
+      expect(out).toEqual({ basePath: '/x', webpack: expect.any(Function), turbopack: { rules: added } });
+      expect(out).not.toHaveProperty('experimental');
+    });
+
+    it('is neither on 15.0 to 15.2 when the bundler is webpack', () => {
+      useNext([15, 0]);
+      vi.stubEnv('TURBOPACK', undefined);
+      const experimental = { turbo: { rules: svg } };
+      expect(withXray<NextConfigLike>({})).toEqual({ webpack: expect.any(Function) });
+      expect(withXray<NextConfigLike>({ experimental })['experimental']).toBe(experimental);
+    });
+
+    it('is the one for the installed version in a function’s config too', async () => {
+      useNext([15, 2]);
+      const expected = { webpack: expect.any(Function), experimental: { turbo: { rules: added } } };
+      expect(withXray(() => ({}))()).toEqual(expected);
+      expect(await withXray(async () => ({}))()).toEqual(expected);
+    });
+
+    it('keeps everything else under experimental.turbo on 15.2', () => {
+      useNext([15, 2]);
+      const turbo = { resolveAlias: { a: 'b' }, rules: { '*.tsx': ['a'], ...svg } };
+      const out = withXray<NextConfigLike>({ experimental: { ppr: true, turbo } });
+      expect(out['experimental']).toEqual({
+        ppr: true,
+        turbo: { resolveAlias: { a: 'b' }, rules: { '*.tsx': [LOADER, 'a', LOADER], '*.jsx': ours, ...svg } },
+      });
+      expect(turbo.rules['*.tsx']).toEqual(['a']);
+    });
+
+    // 15.2 ignores `turbopack` and warns about it. That is for the user to hear about.
+    it('leaves a turbopack key alone on 15.2', () => {
+      useNext([15, 2]);
+      const turbopack = { rules: svg };
+      const out = withXray<NextConfigLike>({ turbopack });
+      expect(out.turbopack).toBe(turbopack);
+      expect(out['experimental']).toEqual({ turbo: { rules: added } });
+    });
+
+    it.each([
+      ['15.5', [15, 5]],
+      ['an unknown version', null],
+    ] as const)('is still experimental.turbo on %s if the caller’s rules are there', (_, version) => {
+      useNext(version as [number, number] | null);
+      const out = withXray<NextConfigLike>({ experimental: { turbo: { rules: svg } } });
+      expect(out['experimental']).toEqual({ turbo: { rules: { ...added, ...svg } } });
+      // Rules here would make Next 15 drop those.
+      expect(out.turbopack).toEqual({});
+    });
+
+    it.each([[15, 2], [15, 5]])('keeps experimental.turbo.loaders on %i.%i', (...version) => {
+      useNext(version as [number, number]);
+      const loaders = { '.tsx': ['a'], '.svg': ['b'] };
+      const out = withXray<NextConfigLike>({ experimental: { turbo: { loaders } } });
+      // Next only reads `loaders` when there are no `rules`.
+      expect(out['experimental']).toEqual({
+        turbo: { loaders, rules: { '*.tsx': [LOADER, 'a', LOADER], '*.jsx': ours, ...svg } },
+      });
+    });
+
+    it('is turbopack on 16 whatever is left under experimental.turbo', () => {
+      const experimental = { turbo: { rules: svg } };
+      const out = withXray<NextConfigLike>({ experimental });
+      expect(out['experimental']).toBe(experimental);
+      expect(out.turbopack).toEqual({ rules: added });
+    });
+
+    it('is turbopack when Next cannot be found', () => {
+      useNext(null);
+      const out = withXray<NextConfigLike>({ turbopack: { rules: svg } });
+      expect(out.turbopack).toEqual({ rules: { ...added, ...svg } });
+      expect(out).not.toHaveProperty('experimental');
     });
   });
 
@@ -200,5 +297,81 @@ describe('withXray', () => {
     expect(() => withXray({}, { hotkey: 'alt+f8' })).not.toThrow();
     expect(() => withXray({}, { hotkey: ['mod+shift+x', 'shift shift'] })).not.toThrow();
     expect(() => withXray({}, { hotkey: false })).not.toThrow();
+  });
+});
+
+describe('nextVersion', () => {
+  let root: string;
+  let actual: typeof nextVersion;
+  const argv1 = process.argv[1];
+
+  /** A folder with this version of Next in it, or with none. */
+  const project = (name: string, version?: string) => {
+    const dir = join(root, name);
+    mkdirSync(join(dir, 'node_modules/next/dist/bin'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules/next/dist/bin/next'), '');
+    if (version) writeFileSync(join(dir, 'node_modules/next/package.json'), JSON.stringify({ name: 'next', version }));
+    return dir;
+  };
+  const running = (script: string | undefined, cwd: string) => {
+    process.argv[1] = script as string;
+    vi.spyOn(process, 'cwd').mockReturnValue(cwd);
+  };
+
+  beforeEach(async () => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'xray-next-')));
+    ({ nextVersion: actual } = await vi.importActual<typeof import('../src/next/version')>('../src/next/version'));
+  });
+
+  afterEach(() => {
+    process.argv[1] = argv1!;
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('is the Next that is running, not the one in the working directory', () => {
+    const app = project('app', '15.2.9');
+    const bin = join(app, 'node_modules/next/dist/bin/next');
+    const repo = project('repo', '16.5.3');
+    running(bin, repo);
+    expect(actual()).toEqual([15, 2]);
+
+    // How npm runs it.
+    mkdirSync(join(app, 'node_modules/.bin'));
+    symlinkSync(bin, join(app, 'node_modules/.bin/next'));
+    running(join(app, 'node_modules/.bin/next'), repo);
+    expect(actual()).toEqual([15, 2]);
+  });
+
+  it('is the one in the working directory when something else loads the config', () => {
+    const app = project('app', '15.3.0-canary.46');
+    const server = join(project('tool', '16.5.3'), 'server.js');
+    writeFileSync(server, '');
+    running(server, app);
+    expect(actual()).toEqual([15, 3]);
+    running(undefined, project('other', '15.10.1'));
+    expect(actual()).toEqual([15, 10]);
+  });
+
+  it('is null when the version is not one', () => {
+    running(undefined, project('odd', 'workspace'));
+    expect(actual()).toBeNull();
+  });
+
+  // In a process of its own: pnpm sets NODE_PATH, which would find this repo's Next.
+  it.each([
+    ['15.0.4', { experimental: { turbo: { rules: ['*.tsx', '*.jsx'] } } }],
+    [undefined, { turbopack: { rules: ['*.tsx', '*.jsx'] } }],
+  ])('gives the built package the right key with Next %s in the project', (version, expected) => {
+    const { NODE_PATH: _, ...env } = process.env;
+    const script = `
+      const { withXray } = await import(process.env.XRAY);
+      console.log(JSON.stringify(withXray({}), (key, value) => (key === 'rules' ? Object.keys(value) : value)));`;
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: project('app', version),
+      env: { ...env, TURBOPACK: '1', XRAY: new URL('../dist/next/index.js', import.meta.url).href },
+      encoding: 'utf8',
+    });
+    expect(JSON.parse(out.trim().split('\n').at(-1)!)).toEqual(expected);
   });
 });

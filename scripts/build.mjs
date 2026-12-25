@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 
 const watch = process.argv.includes('--watch');
@@ -35,6 +36,12 @@ const esmOptions = {
   outfile: 'dist/client.mjs',
   format: 'esm',
 };
+
+// Everything in `dist` is published, so nothing may be left there from an earlier build.
+if (!watch) rmSync('dist', { recursive: true, force: true });
+mkdirSync('dist', { recursive: true });
+// By hand, because tsc does not emit a `.d.ts` it was given.
+copyFileSync('src/client-script.d.ts', 'dist/client.d.ts');
 
 function buildNode() {
   const result = spawnSync('npx', ['tsc', '-p', 'tsconfig.json'], { stdio: 'inherit' });

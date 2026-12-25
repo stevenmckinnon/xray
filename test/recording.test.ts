@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   diffFails,
   diffRecordings,
   findingIdentity,
+  findingsProblem,
   formatDiff,
   formatRecording,
   RECORDING_VERSION,
@@ -72,6 +74,32 @@ describe('findingIdentity', () => {
   it('keeps unattributed findings apart from a file called <unattributed>', () => {
     const nameless = findingIdentity(finding({ file: null }));
     expect(nameless.startsWith('<unattributed>|')).toBe(true);
+  });
+});
+
+describe('findingsProblem', () => {
+  it('accepts what xray writes, and what 0.4.2 wrote', () => {
+    expect(findingsProblem([finding(), finding({ file: null, line: null, token: null })])).toBeNull();
+    const old = JSON.parse(readFileSync(new URL('./fixtures/baseline-0.4.2.json', import.meta.url), 'utf8')) as Recording;
+    expect(old.findings).toHaveLength(5);
+    expect(findingsProblem(old.findings)).toBeNull();
+  });
+
+  it.each(['file', 'line', 'prop', 'kind', 'computed', 'token', 'elements'] as const)('notices a missing `%s`', (field) => {
+    const { [field]: _gone, ...rest } = finding();
+    expect(findingsProblem([finding(), finding(), rest])).toBe(`finding 3 has no \`${field}\``);
+  });
+
+  it.each([
+    [null, 'finding 1 is not an object'],
+    ['x', 'finding 1 is not an object'],
+    [[], 'finding 1 is not an object'],
+    [{ ...finding(), file: 3 }, 'finding 1 has the wrong type for `file`, which must be text or null'],
+    [{ ...finding(), prop: null }, 'finding 1 has the wrong type for `prop`, which must be text'],
+    [{ ...finding(), line: '3' }, 'finding 1 has the wrong type for `line`, which must be a number or null'],
+    [{ ...finding(), elements: '3' }, 'finding 1 has the wrong type for `elements`, which must be a number'],
+  ])('notices the wrong type: %j', (value, problem) => {
+    expect(findingsProblem([value])).toBe(problem);
   });
 });
 

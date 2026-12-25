@@ -17,6 +17,7 @@ function command(overrides: Partial<RecordCommand> = {}): RecordCommand {
     maxElements: 2000,
     wait: null,
     timeout: 30_000,
+    allowHttpErrors: false,
     full: false,
     format: 'text',
     debug: false,

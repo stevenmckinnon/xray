@@ -29,6 +29,8 @@ export interface RecordCommand {
   /** Wait for this selector before sweeping. */
   wait: string | null;
   timeout: number;
+  /** Sweep a page that answers with an HTTP error, rather than call it unchecked. */
+  allowHttpErrors: boolean;
   /** Print every finding: the whole report before any diff, with no list cut short. */
   full: boolean;
   format: Format;
@@ -52,7 +54,10 @@ Options
   --per-source <n>      Elements to analyse per source location. Default 3
   --max-elements <n>    Cap on elements swept. Default 2000
   --wait <selector>     Wait for this selector before sweeping
-  --timeout <ms>        How long to wait for the page. Default 30000
+  --timeout <ms>        How long to wait for the page. Default 30000. The sweep
+                        itself gets 120000, or this if it is longer
+  --allow-http-errors   Sweep the page even if it answers with HTTP 400 or above,
+                        which otherwise exits 2
   --full                List every finding, and print the whole report as well
                         as the diff
   --format <format>     text | json | github. Default text
@@ -115,6 +120,7 @@ const FLAGS = [
   '--max-elements',
   '--wait',
   '--timeout',
+  '--allow-http-errors',
   '--full',
   '--format',
   '--debug',
@@ -166,6 +172,7 @@ export function parseArgs(argv: string[]): RecordCommand | 'help' | 'version' {
     maxElements: 2000,
     wait: null,
     timeout: 30_000,
+    allowHttpErrors: false,
     full: false,
     format: 'text',
     debug: false,
@@ -197,6 +204,9 @@ export function parseArgs(argv: string[]): RecordCommand | 'help' | 'version' {
         break;
       case '--timeout':
         out.timeout = positiveInt(arg, requireValue(arg, rest[++i]));
+        break;
+      case '--allow-http-errors':
+        out.allowHttpErrors = true;
         break;
       case '--full':
         out.full = true;

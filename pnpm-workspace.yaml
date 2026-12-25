@@ -1,11 +1,8 @@
-# The playgrounds join the root package so all three resolve one copy of Vite.
+# The root package is on Vite 7 and `playground` on Vite 8, on purpose: between them
+# the tests, the guard and the typecheck cover the two newest majors the peer range
+# claims. Moving both to one major leaves the other claimed and untested.
 #
-# Two copies produced plugin types that were nominally incompatible — Vite's
-# EnvironmentPluginContainer has a private member, and TypeScript compares types
-# with private members by declaration identity — so `plugins: [xray()]` needed a
-# cast in the fixture while working fine for real consumers.
-#
-# Membership also means `workspace:*` instead of a hand-built tarball, so a fixture
+# Membership means `workspace:*` instead of a hand-built tarball, so a fixture
 # exercises the working tree rather than whatever was last packed.
 #
 # `site/` is deliberately absent. It installs the *published* package so the live

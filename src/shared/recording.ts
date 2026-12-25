@@ -98,6 +98,44 @@ export function findingIdentity(finding: RecordedFinding): string {
   ].join('|');
 }
 
+interface FieldType {
+  is: (value: unknown) => boolean;
+  name: string;
+}
+const TEXT: FieldType = { is: (value) => typeof value === 'string', name: 'text' };
+const NUMBER: FieldType = { is: (value) => typeof value === 'number', name: 'a number' };
+const orNull = ({ is, name }: FieldType): FieldType => ({
+  is: (value) => value === null || is(value),
+  name: `${name} or null`,
+});
+
+/** What a comparison reads from a finding: its identity, how far it spread, and where it is. */
+const COMPARED = {
+  file: orNull(TEXT),
+  line: orNull(NUMBER),
+  prop: TEXT,
+  kind: TEXT,
+  token: orNull(TEXT),
+  computed: TEXT,
+  elements: NUMBER,
+} satisfies Partial<Record<keyof RecordedFinding, FieldType>>;
+
+/** What stops these findings, read back from a file, from being compared. Null when nothing does. */
+export function findingsProblem(findings: unknown[]): string | null {
+  for (const [index, finding] of findings.entries()) {
+    const which = `finding ${index + 1}`;
+    if (typeof finding !== 'object' || finding === null || Array.isArray(finding)) {
+      return `${which} is not an object`;
+    }
+    for (const [field, { is, name }] of Object.entries(COMPARED)) {
+      const value = (finding as Record<string, unknown>)[field];
+      if (value === undefined) return `${which} has no \`${field}\``;
+      if (!is(value)) return `${which} has the wrong type for \`${field}\`, which must be ${name}`;
+    }
+  }
+  return null;
+}
+
 export interface RecordingDiff {
   /** True when the element cap cut the current sweep short. */
   truncated: boolean;

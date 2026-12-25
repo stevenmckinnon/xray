@@ -186,8 +186,9 @@ try {
   // binary, which turns a missing dependency into a slow, confusing success.
   server = spawn(
     'pnpm',
-    ['exec', 'vite', '--port', String(PORT), '--strictPort', '--config', 'playground/vite.config.ts', 'playground'],
-    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
+    ['exec', 'vite', '--port', String(PORT), '--strictPort'],
+    // In its own folder, so this is the playground's Vite and not the root's older one.
+    { cwd: join(root, 'playground'), stdio: ['ignore', 'pipe', 'pipe'] },
   );
   server.stdout.on('data', (chunk) => (output += chunk));
   server.stderr.on('data', (chunk) => (output += chunk));
@@ -196,6 +197,7 @@ try {
   });
 
   await waitForServer(() => output);
+  console.log(`[guard] on Vite ${/VITE.*?v(\d[\w.-]*)/.exec(output)?.[1] ?? 'of an unknown version'}`);
 
   const recordingPath = join(scratch, 'recording.json');
   // --wait, because a sweep that races the first render reports a page that was never

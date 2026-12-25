@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "url": "http://127.0.0.1:5532/page.html",
+  "createdAt": "2026-12-25T03:40:49.839Z",
+  "axes": [
+    {
+      "name": "dark",
+      "variants": [
+        "base",
+        "dark"
+      ],
+      "active": "base"
+    }
+  ],
+  "scanned": {
+    "elements": 3,
+    "analysed": 3,
+    "locations": 3,
+    "truncated": false,
+    "durationMs": 17
+  },
+  "findings": [
+    {
+      "file": null,
+      "line": null,
+      "column": null,
+      "exact": true,
+      "prop": "color",
+      "kind": "unresolved",
+      "severity": "high",
+      "computed": "rgb(0, 0, 0)",
+      "authored": "var(--gone)",
+      "token": "--gone",
+      "nearest": null,
+      "axis": null,
+      "wrongIn": [],
+      "message": "--gone is not in scope here — the declaration is dropped and the property falls back to its inherited or initial value.",
+      "elements": 1,
+      "example": "i"
+    },
+    {
+      "file": "src/Card.tsx",
+      "line": 3,
+      "column": 5,
+      "exact": true,
+      "prop": "background-color",
+      "kind": "variant-locked",
+      "severity": "high",
+      "computed": "rgb(255, 255, 255)",
+      "authored": "rgb(255, 255, 255)",
+      "token": "--surface",
+      "nearest": null,
+      "axis": "dark",
+      "wrongIn": [
+        "dark"
+      ],
+      "message": "rgb(255, 255, 255) is --surface at base only. That token changes with dark — hardcoding it breaks dark.",
+      "elements": 1,
+      "example": "p.card"
+    },
+    {
+      "file": "src/Card.tsx",
+      "line": 3,
+      "column": 5,
+      "exact": true,
+      "prop": "margin-top",
+      "kind": "off-scale",
+      "severity": "medium",
+      "computed": "7px",
+      "authored": "7px",
+      "token": null,
+      "nearest": {
+        "name": "--space-100",
+        "delta": 1,
+        "unit": "px"
+      },
+      "axis": null,
+      "wrongIn": [],
+      "message": "7px is 1px off --space-100 (8px). Off-scale by a hair — almost certainly meant to be the token.",
+      "elements": 1,
+      "example": "p.card"
+    },
+    {
+      "file": "src/Card.tsx",
+      "line": 3,
+      "column": 5,
+      "exact": true,
+      "prop": "color",
+      "kind": "literal",
+      "severity": "low",
+      "computed": "rgb(20, 20, 20)",
+      "authored": "rgb(20, 20, 20)",
+      "token": "--ink",
+      "nearest": null,
+      "axis": null,
+      "wrongIn": [],
+      "message": "rgb(20, 20, 20) is exactly --ink, though no token here is named for this property.",
+      "elements": 1,
+      "example": "p.card"
+    },
+    {
+      "file": "src/Card.tsx",
+      "line": 3,
+      "column": 5,
+      "exact": true,
+      "prop": "padding",
+      "kind": "literal",
+      "severity": "low",
+      "computed": "8px",
+      "authored": "8px",
+      "token": "--space-100",
+      "nearest": null,
+      "axis": null,
+      "wrongIn": [],
+      "message": "8px is exactly --space-100. Same value today, but it will not follow the token.",
+      "elements": 1,
+      "example": "p.card"
+    }
+  ],
+  "totals": {
+    "high": 2,
+    "medium": 1,
+    "low": 2,
+    "ok": 0
+  },
+  "warnings": []
+}

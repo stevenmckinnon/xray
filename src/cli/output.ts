@@ -57,6 +57,17 @@ export function truncationWarning({ scanned }: Recording): string {
   );
 }
 
+/**
+ * What to say about a baseline that was itself cut short. The command refuses to write
+ * one, but 0.4 did not, and `--out` still does.
+ */
+export function partialBaselineWarning(path: string): string {
+  return (
+    `The baseline at ${path} was recorded from only part of the page, so findings in the rest of it are listed as new. ` +
+    'Re-record it with --update-baseline.'
+  );
+}
+
 export interface Rendered {
   stdout: string;
   stderr: string;
@@ -98,8 +109,11 @@ export function render(
 
   // The report prints its own warnings; a diff does not, and a sweep of half a
   // page is exactly when a clean diff misleads.
-  const warnings = (color: boolean) =>
-    recording.warnings.map((w) => `${painter(color)('yellow', 'warning:')} ${w}`);
+  const paintWarnings = (list: string[], color: boolean) =>
+    list.map((w) => `${painter(color)('yellow', 'warning:')} ${w}`);
+  const warnings = (color: boolean) => paintWarnings(recording.warnings, color);
+  // About the comparison and not the sweep, so it stays out of the recording.
+  const aboutBaseline = baseline?.scanned?.truncated ? [partialBaselineWarning(command.baseline!)] : [];
 
   if (command.format === 'json') {
     const body: Recording | JsonDiff = diff
@@ -112,7 +126,7 @@ export function render(
           failed,
           ...(recording.client ? { client: recording.client } : {}),
           ...diff,
-          warnings: recording.warnings,
+          warnings: [...recording.warnings, ...aboutBaseline],
           ...(command.full ? { recording } : {}),
         }
       : recording;
@@ -128,6 +142,7 @@ export function render(
     const human: string[] = [];
     if (command.full) human.push(report(stderrColor), '');
     else human.push(...warnings(stderrColor));
+    human.push(...paintWarnings(aboutBaseline, stderrColor));
     if (wrote) {
       human.push(wrote);
     } else if (diff) {
@@ -148,6 +163,9 @@ export function render(
     if (recording.scanned.truncated) {
       annotations.unshift(runAnnotation('warning', 'xray saw only part of the page', truncationWarning(recording)));
     }
+    for (const warning of aboutBaseline) {
+      annotations.unshift(runAnnotation('warning', 'xray has a partial baseline', warning));
+    }
     return {
       stdout: annotations.join('\n'),
       stderr: human.join('\n'),
@@ -165,7 +183,10 @@ export function render(
   if (failed) out.push('', failure(diff, painter(stdoutColor)('red', 'Failing:')));
   return {
     stdout: out.join('\n'),
-    stderr: command.full ? '' : warnings(stderrColor).join('\n'),
+    stderr: [
+      ...(command.full ? [] : warnings(stderrColor)),
+      ...paintWarnings(aboutBaseline, stderrColor),
+    ].join('\n'),
     code,
   };
 }

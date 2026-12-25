@@ -13,9 +13,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { painter, RECORDING_VERSION, type Recording } from '../shared/recording.js';
+import { findingsProblem, painter, RECORDING_VERSION, type Recording } from '../shared/recording.js';
 import { parseArgs, UsageError, USAGE, type RecordCommand } from './args.js';
 import { wantsColor } from './color.js';
+import { CLIENT_WAIT, stageLimits, within } from './deadline.js';
 import { CliError, describeFailure, stripAnsi } from './errors.js';
 import { BROKEN, render, truncationWarning } from './output.js';
 import { packageVersion } from './version.js';
@@ -25,15 +26,21 @@ interface BrowserLike {
   close(): Promise<void>;
 }
 
+interface ResponseLike {
+  status(): number;
+  url(): string;
+  request(): { isNavigationRequest(): boolean };
+  frame(): unknown;
+}
+
 interface PageLike {
-  goto(
-    url: string,
-    options: { waitUntil: 'load'; timeout: number },
-  ): Promise<{ status(): number } | null>;
+  goto(url: string, options: { waitUntil: 'load'; timeout: number }): Promise<unknown>;
+  mainFrame(): unknown;
   waitForSelector(selector: string, options: { timeout: number }): Promise<unknown>;
   addScriptTag(options: { path: string }): Promise<unknown>;
   evaluate<T>(fn: string): Promise<T>;
   on(event: 'pageerror', handler: (error: Error) => void): void;
+  on(event: 'response', handler: (response: ResponseLike) => void): void;
 }
 
 async function launch(): Promise<BrowserLike> {
@@ -89,6 +96,12 @@ function readBaseline(path: string): Recording {
         `(${parsed.version}, this build reads ${RECORDING_VERSION}). Re-record it with --update-baseline.`,
     );
   }
+  const problem = findingsProblem(parsed.findings);
+  if (problem) {
+    throw new CliError(
+      `The baseline at ${path} is damaged: ${problem}. Restore it, or re-record it with --update-baseline.`,
+    );
+  }
   return parsed as Recording;
 }
 
@@ -115,18 +128,6 @@ function mapFile(file: string): string {
   return fromRoot.startsWith('..') ? file : fromRoot;
 }
 
-/**
- * How long to wait for the page to load a client of its own.
- *
- * `<Xray />` imports it from an effect, so it is never there at the load event. On
- * `playground-next` it arrives about 75ms later with Turbopack and 150ms with webpack,
- * and up to a second later with the CPU slowed six times.
- *
- * Both integrations stamp `data-xray-src` on the page's elements, in development only. A
- * page that carries it is going to load a client, so it is worth waiting for. Any other
- * page probably has none, and pays the short wait every time.
- */
-const CLIENT_WAIT = { stamped: 5000, unstamped: 1000 };
 const CLIENT_POLL = 25;
 
 interface ClientFound {
@@ -162,58 +163,127 @@ async function ensureClient(page: PageLike): Promise<ClientFound> {
   }
 }
 
-async function sweep(command: RecordCommand, debug: (note: string) => Promise<void>): Promise<Recording> {
+/** The same address, whether or not the browser has added a slash or dropped a hash. */
+function sameUrl(a: string, b: string): boolean {
+  const plain = (url: string) => new URL(url).href.split('#')[0];
+  return plain(a) === plain(b);
+}
+
+/**
+ * Follow the status of the document on screen, after redirects and any move the page makes
+ * by itself. A page with no HTTP status is allowed.
+ */
+function watchHttpErrors(page: PageLike, command: RecordCommand) {
+  let failed: { status: number; url: string } | null = null;
+  page.on('response', (response) => {
+    if (!response.request().isNavigationRequest() || response.frame() !== page.mainFrame()) return;
+    failed = response.status() >= 400 ? { status: response.status(), url: response.url() } : null;
+  });
+  const error = () => {
+    if (!failed) return null;
+    const from = sameUrl(failed.url, command.url) ? '' : ` (from ${command.url})`;
+    return `${failed.url}${from} answered with HTTP ${failed.status}`;
+  };
+  return {
+    error,
+    /** An error page says nothing about the app, and a sweep of one reads as progress. */
+    refuse() {
+      const what = error();
+      if (!what || command.allowHttpErrors) return;
+      throw new CliError(
+        `${what}, so the page was not checked.\n` +
+          'Fix the page or the url, or pass --allow-http-errors to sweep the error page.',
+      );
+    },
+  };
+}
+
+/** How long to let the browser close tidily. It is killed when this process exits. */
+const CLOSE_LIMIT = 5000;
+
+type Debug = (note: string) => Promise<void>;
+
+async function sweep(command: RecordCommand, debug: Debug): Promise<Recording> {
   const browser = await launch();
   try {
     const page = await browser.newPage();
-    const pageErrors: string[] = [];
-    page.on('pageerror', (error) => pageErrors.push(error.message));
-
-    const response = await page.goto(command.url, { waitUntil: 'load', timeout: command.timeout });
-    if (command.wait) {
-      await page.waitForSelector(command.wait, { timeout: command.timeout });
+    const http = watchHttpErrors(page, command);
+    try {
+      return await sweepPage(page, command, http, debug);
+    } catch (cause) {
+      // The status explains a timeout or an interrupted sweep better than they explain themselves.
+      http.refuse();
+      throw cause;
     }
+  } finally {
+    // A failure to close must not hide the result, or the reason there is none.
+    await within(browser.close(), CLOSE_LIMIT, 'The browser did not close.').catch(() => {});
+  }
+}
 
-    // After `--wait`, so the client has had that long to arrive as well.
-    const { client, expected, waited } = await ensureClient(page);
-    await debug(
-      client === 'page'
-        ? `used the page's own client, found after ${waited}ms`
-        : `used its own client with the default options: the page had none after ${waited}ms`,
-    );
+async function sweepPage(
+  page: PageLike,
+  command: RecordCommand,
+  http: ReturnType<typeof watchHttpErrors>,
+  debug: Debug,
+): Promise<Recording> {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
 
-    const recording = await page.evaluate<Recording>(
+  await page.goto(command.url, { waitUntil: 'load', timeout: command.timeout });
+  http.refuse();
+  if (command.wait) {
+    await page.waitForSelector(command.wait, { timeout: command.timeout });
+  }
+
+  // After `--wait`, so the client has had that long to arrive as well.
+  const limits = stageLimits(command.timeout);
+  const { client, expected, waited } = await within(
+    ensureClient(page),
+    limits.client,
+    `${command.url} stopped responding after it loaded: xray could not start on it within ${limits.client}ms.\n` +
+      'Look for a script that never finishes. If the page is only slow, raise --timeout.',
+  );
+  await debug(
+    client === 'page'
+      ? `used the page's own client, found after ${waited}ms`
+      : `used its own client with the default options: the page had none after ${waited}ms`,
+  );
+
+  const recording = await within(
+    page.evaluate<Recording>(
       `window.__xray.record(${JSON.stringify({
         perSource: command.perSource,
         maxElements: command.maxElements,
       })})`,
+    ),
+    limits.sweep,
+    `The sweep of ${command.url} did not finish within ${limits.sweep}ms.\n` +
+      `Look for a script that never finishes. If the page is only large, set --timeout above ${limits.sweep}.`,
+  );
+  // Again, because a page can move to an error page while xray waits for its client.
+  http.refuse();
+
+  recording.client = client;
+  if (client === 'injected' && expected) {
+    recording.warnings.push(
+      `The page is set up for xray but its own client did not load within ${CLIENT_WAIT.stamped / 1000}s, ` +
+        `so this sweep used the default options and not the app's.`,
     );
-
-    recording.client = client;
-    if (client === 'injected' && expected) {
-      recording.warnings.push(
-        `The page is set up for xray but its own client did not load within ${CLIENT_WAIT.stamped / 1000}s, ` +
-          `so this sweep used the default options and not the app's.`,
-      );
-    }
-    if (recording.scanned.truncated) recording.warnings.push(truncationWarning(recording));
-
-    const status = response?.status() ?? 200;
-    if (status >= 400) {
-      recording.warnings.push(`The page answered with HTTP ${status}, so this may be a sweep of an error page.`);
-    }
-
-    // The page throwing is not our failure, but it does mean the DOM may be half
-    // rendered, and a sweep of half a page makes a misleading baseline.
-    if (pageErrors.length) {
-      recording.warnings.push(
-        `The page threw ${pageErrors.length} error${pageErrors.length > 1 ? 's' : ''} while loading: ${pageErrors[0]}`,
-      );
-    }
-    return recording;
-  } finally {
-    await browser.close();
   }
+  if (recording.scanned.truncated) recording.warnings.push(truncationWarning(recording));
+
+  const error = http.error();
+  if (error) recording.warnings.push(`${error}, so this may be a sweep of an error page.`);
+
+  // The page throwing is not our failure, but it does mean the DOM may be half
+  // rendered, and a sweep of half a page makes a misleading baseline.
+  if (pageErrors.length) {
+    recording.warnings.push(
+      `The page threw ${pageErrors.length} error${pageErrors.length > 1 ? 's' : ''} while loading: ${pageErrors[0]}`,
+    );
+  }
+  return recording;
 }
 
 function wantsDebug(argv: string[]): boolean {

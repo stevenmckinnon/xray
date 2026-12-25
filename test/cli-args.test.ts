@@ -31,10 +31,16 @@ describe('parseArgs', () => {
       maxElements: 2000,
       wait: null,
       timeout: 30_000,
+      allowHttpErrors: false,
       full: false,
       format: 'text',
       debug: false,
     });
+  });
+
+  it('sweeps an error page only when told to', () => {
+    expect(parse('record', 'http://a.test', '--allow-http-errors').allowHttpErrors).toBe(true);
+    expect(USAGE).toContain('--allow-http-errors');
   });
 
   it('reads every flag', () => {

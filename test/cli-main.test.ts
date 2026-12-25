@@ -65,6 +65,22 @@ describe('xray', () => {
     expect(xray(['record', 'http://a.test', '--baseline', wrong]).stderr).toContain('not an xray recording');
   });
 
+  it('names the baseline and the finding that is damaged, with no stack trace', () => {
+    const path = join(scratch, 'damaged.json');
+    for (const [findings, problem] of [
+      ['[null]', 'finding 1 is not an object'],
+      ['[{"file":3}]', 'finding 1 has the wrong type for `file`, which must be text or null'],
+    ]) {
+      writeFileSync(path, `{"version":1,"findings":${findings}}`);
+      const { status, stdout, stderr } = xray(['record', 'http://a.test', '--baseline', path]);
+      expect(status).toBe(2);
+      expect(stdout).toBe('');
+      expect(stderr).toBe(
+        `xray: The baseline at ${path} is damaged: ${problem}. Restore it, or re-record it with --update-baseline.\n`,
+      );
+    }
+  });
+
   it('explains a missing Playwright, and shows the cause with --debug', () => {
     // A copy with no node_modules above it, which is what a user without the peer has.
     const bare = join(scratch, 'bare');

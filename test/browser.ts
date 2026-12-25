@@ -46,11 +46,21 @@ export async function bundleRecord(): Promise<string> {
 }
 
 /** A fresh page showing `html`, with xray running and no hotkeys bound. */
-export async function openPage(browser: Browser, html: string, scripts: string[] = []): Promise<Page> {
-  const page = await browser.newPage();
+export async function openPage(
+  browser: Browser,
+  html: string,
+  scripts: string[] = [],
+  { colorScheme, files = {} }: { colorScheme?: 'light' | 'dark'; files?: Record<string, string> } = {},
+): Promise<Page> {
+  const page = await browser.newPage({ colorScheme });
+  // Stylesheets by URL. One on any other host is cross-origin, and so unreadable.
+  for (const [url, body] of Object.entries(files)) {
+    await page.route(url, (route) => route.fulfill({ status: 200, contentType: 'text/css', body }));
+  }
   // A real origin: reading `cssRules` off a sheet with an opaque one throws, which would
   // test the unreadable-stylesheet path instead of the one meant.
   await page.route('http://xray.test/**', (route) => {
+    if (files[route.request().url()] !== undefined) return route.fallback();
     const { pathname } = new URL(route.request().url());
     return pathname === '/'
       ? route.fulfill({ status: 200, contentType: 'text/html', body: html })

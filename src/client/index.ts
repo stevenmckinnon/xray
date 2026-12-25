@@ -51,6 +51,8 @@ export interface Diagnostics {
    */
   dismissedAxes: { name: string; variants: string[]; tokens: number }[];
   unreadableStylesheets: string[];
+  /** Stylesheets that follow the system colour scheme in a way xray could not model, and why. */
+  unmodelledScheme: { sheet: string; why: string }[];
   shadowRoots: number;
 }
 
@@ -282,6 +284,7 @@ class Xray {
     this.observer = null;
     this.overlay?.destroy();
     this.overlay = null;
+    this.resolver?.release();
   }
 
   // ---------------------------------------------------------------- inspection
@@ -375,6 +378,7 @@ class Xray {
       })),
       dismissedAxes: this.dismissedAxes(),
       unreadableStylesheets: collected.skippedSheets,
+      unmodelledScheme: this.resolver?.unmodelledScheme ?? [],
       shadowRoots: this.roots.size - (this.roots.has(document) ? 1 : 0),
     };
   }

@@ -17,7 +17,7 @@ import { RECORDING_VERSION } from '../shared/recording.js';
 import { atLeast, severityRank, type Severity } from '../shared/types.js';
 import { analyseElement, ProbeNeeded, type ElementReport, type Finding } from './analyse.js';
 import type { Collected } from './cssom.js';
-import { activeVariant, parentOf, type TokenResolver } from './tokens.js';
+import { activeVariant, isTooling, parentOf, type TokenResolver } from './tokens.js';
 
 export interface RecordOptions {
   /** Where to start. Default `document.body`. */
@@ -75,19 +75,18 @@ const MAX_DEFERRED = 8;
  *
  * Anything xray injected is skipped along with its subtree — probe hosts are
  * transient, but the overlay is not, and inspecting our own panel produces
- * findings about our own hardcoded styling.
+ * findings about our own hardcoded styling. So are the hosts dev servers add.
  */
 function* walk(root: Element, out: Element[], cap: number): Generator<Step, boolean> {
   // Off the prototype, because a form exposes its controls as properties of itself: with
   // an `<input name="children">` inside, `form.children` is that input.
   const childrenOf = Object.getOwnPropertyDescriptor(Element.prototype, 'children')!.get!;
-  const hasAttribute = Element.prototype.hasAttribute;
 
   const queue: Element[] = [root];
   // Indexed rather than `shift`ed, which moves the whole queue along every time.
   for (let i = 0; i < queue.length; i++) {
     const el = queue[i]!;
-    if (hasAttribute.call(el, 'data-xray')) continue;
+    if (isTooling(el)) continue;
     if (!SKIP_TAGS.has(el.tagName)) {
       if (out.length >= cap) return true;
       out.push(el);

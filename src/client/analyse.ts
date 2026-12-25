@@ -10,8 +10,8 @@
 
 import { isPlausible, rankScored, type Ranked } from './affinity.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
-import { matchedRules, ownTokens, specifiedValue, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
-import { activeVariant, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type TokenIndex, type TokenResolver } from './tokens.js';
+import { matchedRules, mayFollowAxis, mayFollowScheme, ownTokens, specifiedValue, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
+import { activeVariant, isSchemeAxis, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type TokenIndex, type TokenResolver } from './tokens.js';
 
 import type { FindingKind, Severity } from '../shared/types.js';
 
@@ -131,6 +131,66 @@ function tokenRefs(value: string): string[] {
   return [...value.matchAll(VAR_REF)].map((m) => m[1]!);
 }
 
+/** What a value comes to through its `var()`s, in one element's scope. */
+interface References {
+  /** The tokens that decide it: each first choice in scope, or what stood in for it. */
+  used: string[];
+  /** Tokens out of scope where a value the author wrote out is used instead. */
+  defaulted: string[];
+  /** Tokens out of scope with nothing to use instead, so the declaration is dropped. */
+  dropped: string[];
+}
+
+/**
+ * Follow each `var()` in `value` to what it stands for.
+ *
+ * `var(--a, var(--b))` with `--a` out of scope is not a mistake: it is how a component
+ * offers an override, and Tailwind writes most of its utilities that way. What renders is
+ * `--b`, so that is the token this value is, and only a chain that ends in a value the
+ * author typed, or in nothing at all, has gone wrong.
+ */
+function resolveRefs(el: Element, value: string): References {
+  const refs = tokenRefs(value);
+  const missing = new Set(missingTokens(el, refs));
+  if (!missing.size && !value.includes(',')) return { used: refs, defaulted: [], dropped: [] };
+  const follow = (text: string): References => {
+    const out: References = { used: [], defaulted: [], dropped: [] };
+    for (let from = 0; ; ) {
+      const start = text.indexOf('var(', from);
+      if (start === -1) return out;
+      from = closing(text, start + 3) + 1;
+      const [, name, fallback] = /^\s*(--[^\s,)]+)\s*(?:,([^]*))?$/.exec(text.slice(start + 4, from - 1)) ?? [];
+      if (!name) continue;
+      if (!missing.has(name)) {
+        out.used.push(name);
+        continue;
+      }
+      const inner = follow(fallback ?? '');
+      out.used.push(...inner.used);
+      if (inner.dropped.length) out.dropped.push(name, ...inner.dropped);
+      else if (fallback === undefined) out.dropped.push(name);
+      else if (inner.defaulted.length || !inner.used.length) out.defaulted.push(name, ...inner.defaulted);
+    }
+  };
+  return follow(value);
+}
+
+/** Where the bracket opening at `text[open]` closes, or the end of the text. */
+function closing(text: string, open: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === '\\') i++;
+    else if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) return i;
+  }
+  return text.length;
+}
+
 const fmtPx = (n: number) => `${Math.round(n * 1000) / 1000}px`;
 
 export interface AnalyseOptions {
@@ -166,6 +226,8 @@ interface Scope {
   deferProbes: boolean;
   /** Tokens that cannot explain this value, because the same block set them. */
   own: ReadonlySet<string>;
+  prop: string;
+  spec: SpecifiedValue;
 }
 
 export function analyseElement(
@@ -174,6 +236,7 @@ export function analyseElement(
   resolver: TokenResolver,
   options: AnalyseOptions,
 ): ElementReport {
+  resolver.sync(collected);
   const computed = getComputedStyle(el);
   // Detached, or a child its shadow host does not slot. Every property reads back empty,
   // which looks exactly like every token being out of scope.
@@ -220,7 +283,7 @@ export function analyseElement(
       if (options.deferProbes && !resolver.hasIndex(el)) throw new ProbeNeeded(() => resolver.index(el));
       index = resolver.index(el);
     }
-    const scope: Scope = { el, index, resolver, collected, deferProbes: options.deferProbes === true, own: ownTokens(el, spec) };
+    const scope: Scope = { el, index, resolver, collected, deferProbes: options.deferProbes === true, own: ownTokens(el, spec), prop, spec };
     const finding = isColor
       ? analyseColor(prop, computedValue, spec, scope, options)
       : analyseLength(prop, computedValue, spec, scope, options);
@@ -246,6 +309,8 @@ export function analyseElement(
     warnings.push('Some values come from a rule whose condition xray cannot evaluate, such as a container query.');
   }
 
+  warnings.push(...resolver.schemeWarnings(collected));
+
   return {
     tag: describe(el),
     source: el.getAttribute('data-xray-src'),
@@ -268,7 +333,8 @@ const LAID_OUT = /^(?:width|height|top|right|bottom|left|border-.*-width|margin-
 function isRefuted(el: Element, prop: string, value: string, computedValue: string): boolean {
   if (value.includes('var(')) {
     // Whether a token exists is only a finding if the declaration using it is in force.
-    return missingTokens(el, tokenRefs(value)).length > 0;
+    const { defaulted, dropped } = resolveRefs(el, value);
+    return defaulted.length + dropped.length > 0;
   }
   if (IS_COLOR_PROP.has(prop)) {
     const authored = parseColor(value);
@@ -387,22 +453,22 @@ function tokenizedFinding(
   computedValue: string,
   spec: SpecifiedValue,
 ): Finding {
-  const refs = tokenRefs(spec.value);
   // Ask the element, not our parsed rules. A token declared in a stylesheet we
   // are not allowed to read still resolves here, and reporting it as missing
   // would be a confident lie. This also narrows the claim from "not declared
   // anywhere" to "not in scope at this element", which is what actually matters.
-  const missing = missingTokens(el, refs);
+  const { used, defaulted, dropped } = resolveRefs(el, spec.value);
+  const hasFallback = dropped.length === 0;
+  const missing = [...new Set(hasFallback ? defaulted : dropped)];
 
   if (missing.length) {
-    const hasFallback = /var\(\s*--[^\s,)]+\s*,/.test(spec.value);
     return {
       prop,
       computed: computedValue,
       specified: spec,
       kind: 'unresolved',
       severity: hasFallback ? 'medium' : 'high',
-      tokens: refs,
+      tokens: tokenRefs(spec.value),
       nearest: null,
       variants: null,
       message: hasFallback
@@ -416,7 +482,7 @@ function tokenizedFinding(
     specified: spec,
     kind: 'tokenized',
     severity: 'ok',
-    tokens: refs,
+    tokens: [...new Set(used)],
     nearest: null,
     variants: null,
     message: spec.viaShorthand ? `set via the \`${spec.viaShorthand}\` shorthand` : '',
@@ -438,10 +504,10 @@ const SAME_COLOR = 0.001;
 const MAX_LITERALS = 600;
 
 /** Every distinct hardcoded value in a set of stylesheets, by the property it is set on. */
-const literalsIn = new WeakMap<Collected, { prop: string; px: number | null; lab: Lab | null }[]>();
+const literalsIn = new WeakMap<CollectedRule[], { prop: string; px: number | null; lab: Lab | null }[]>();
 
 function literals(collected: Collected) {
-  const known = literalsIn.get(collected);
+  const known = literalsIn.get(collected.rules);
   if (known) return known;
   const seen = new Set<string>();
   const out: { prop: string; px: number | null; lab: Lab | null }[] = [];
@@ -459,7 +525,7 @@ function literals(collected: Collected) {
       }
     }
   }
-  literalsIn.set(collected, out);
+  literalsIn.set(collected.rules, out);
   return out;
 }
 
@@ -522,7 +588,7 @@ function colorMatches(
  * measure.
  */
 function variantBreakdown(
-  { el, index, resolver, collected, deferProbes }: Scope,
+  { el, index, resolver, collected, deferProbes, prop, spec }: Scope,
   tokens: string[],
   literal: string,
 ): VariantBreakdown | null {
@@ -534,6 +600,15 @@ function variantBreakdown(
       const resolved = probe();
       if (new Set(resolved.values()).size < 2) continue;
 
+      // Another rule may be looking after the other variants. Only then is it worth finding
+      // out what the element comes to there, which costs a restyle of the page for each.
+      let rendered: ReturnType<TokenResolver['renderedAcross']> | null = null;
+      if (isSchemeAxis(axis) ? mayFollowScheme(el, prop, spec, collected) : mayFollowAxis(el, prop, collected, axis.variants)) {
+        const render = () => resolver.renderedAcross(el, axis, ALL_PROPS);
+        if (deferProbes && !resolver.hasRendered(el, axis)) throw new ProbeNeeded(render);
+        rendered = render();
+      }
+
       const active = activeVariant(el, axis);
       const values = axis.variants.map((variant) => {
         const value = resolved.get(variant.raw) ?? '';
@@ -544,7 +619,7 @@ function variantBreakdown(
           // A token the theme never declares for this variant is not evidence of
           // breakage — say "not set" rather than counting it as a wrong value.
           unset: value === '',
-          wrong: value !== '' && value !== literal,
+          wrong: value !== '' && value !== literal && !sameValue(rendered?.get(variant.raw)?.get(prop), value),
           active: variant.raw === active?.raw,
         };
       });
@@ -554,6 +629,15 @@ function variantBreakdown(
     }
   }
   return null;
+}
+
+/** Whether a computed value is the one a token resolves to, however each is written. */
+function sameValue(computed: string | undefined, token: string): boolean {
+  if (computed === undefined) return false;
+  if (computed === token) return true;
+  const [a, b] = [parseColor(computed), parseColor(token)];
+  if (a && b) return colorDistance(a, b) < SAME_COLOR;
+  return computed.endsWith('px') && token.endsWith('px') && Math.abs(parseFloat(computed) - parseFloat(token)) < 0.01;
 }
 
 function analyseLength(

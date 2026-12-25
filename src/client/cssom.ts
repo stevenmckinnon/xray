@@ -7,6 +7,8 @@
  * match them against the element ourselves, and recover the *specified* value.
  */
 
+import { allowsBoth, currentScheme, extendHold, isHeld, swapScheme, type Scheme, type SchemeSites } from './scheme.js';
+
 export interface Declaration {
   prop: string;
   /** Raw authored text, e.g. `var(--salt-spacing-100)` or `8px`. */
@@ -34,6 +36,8 @@ export interface CollectedRule {
    * CSSOM splits off what sits in a nested `@media` or after a nested rule.
    */
   ownTokens?: Set<string>;
+  /** Set when the rule applies in the current colour scheme and not in the other one. */
+  schemeOnly?: boolean;
   declarations: Declaration[];
   /**
    * The live declaration block. Kept because enumeration yields whatever the
@@ -259,6 +263,27 @@ export interface Collected {
    * no trace of the units it was written in.
    */
   typedTokens?: Set<string>;
+  /** Where the rules were read from. */
+  root?: Document | ShadowRoot;
+  scheme?: SchemeFacts;
+}
+
+/** What a set of stylesheets does differently in light and dark. */
+export interface SchemeFacts extends SchemeSites {
+  /** The scheme showing when the rules were read, which decided what is in `rules`. */
+  readIn: Scheme | null;
+  /** Rules that apply only in the other scheme. Not in `rules`, since they do not apply now. */
+  elsewhere: CollectedRule[];
+  /** Custom properties declared by any rule that applies in only one of the two. */
+  tokens: Set<string>;
+  /** Custom properties some rule writes with `light-dark()`. */
+  lightDark: Set<string>;
+  /** Selectors of the rules whose `color-scheme` leaves the choice to the system. */
+  followers: string[];
+  /** True when a rule that applies in only one scheme sets `color-scheme` itself. */
+  setsColorScheme: boolean;
+  /** Sheets that apply in only one scheme and cannot be read. */
+  unreadable: string[];
 }
 
 /** One cascade layer. Children are in order of first appearance, which is their order. */
@@ -306,6 +331,9 @@ interface Surroundings {
    * start, whose root is wherever the `<style>` element sits: not something a selector can say.
    */
   scopeRoot: string | null;
+  /** Whether the conditions around the rule hold now, and whether they would in the other scheme. */
+  now: boolean;
+  other: boolean;
 }
 
 /** `matches(':scope')` is true of whatever element is asked, so these have to be replaced. */
@@ -355,6 +383,8 @@ export function resolveNested(selector: string, parents: string[]): string {
   return found ? out : `${whole} ${selector}`;
 }
 
+const LIGHT_DARK = /\blight-dark\(/i;
+
 /** Does this media query apply right now? Anything that cannot be asked is assumed to. */
 function mediaMatches(media: string | undefined): boolean {
   if (!media) return true;
@@ -382,14 +412,54 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
   const skippedSheets: string[] = [];
   const typedTokens = new Set<string>();
   const unlayered = newLayer();
+  const scheme: SchemeFacts = {
+    readIn: null,
+    media: [],
+    styles: [],
+    elsewhere: [],
+    tokens: new Set(),
+    lightDark: new Set(),
+    followers: [],
+    setsColorScheme: false,
+    unreadable: [],
+  };
+
+  /** Step inside a media condition. Null when what it guards applies in neither scheme. */
+  const enter = <T extends { now: boolean; other: boolean }>(media: MediaList | undefined, at: T): T | null => {
+    const text = media?.mediaText;
+    if (!text) return at;
+    const swapped = swapScheme(text);
+    const now = at.now && mediaMatches(text);
+    let other = now;
+    if (swapped !== text) {
+      scheme.media.push(media!);
+      other = at.other && mediaMatches(swapped);
+    } else if (at.now !== at.other) {
+      other = at.other && mediaMatches(text);
+    }
+    if (!now && !other) return null;
+    return now === at.now && other === at.other ? at : { ...at, now, other };
+  };
 
   const add = (style: CSSStyleDeclaration, selectors: { text: string; specificity: Specificity }[], at: Surroundings) => {
     const declarations = declarationsOf(style);
     if (!declarations.length) return;
-    for (const { prop } of declarations) if (prop.startsWith('--')) at.own.add(prop);
+    const oneScheme = at.now !== at.other;
+    for (const { prop, value } of declarations) {
+      if (prop.startsWith('--')) {
+        at.own.add(prop);
+        if (oneScheme) scheme.tokens.add(prop);
+        if (LIGHT_DARK.test(value)) scheme.lightDark.add(prop);
+      } else if (prop === 'color-scheme') {
+        if (oneScheme) scheme.setsColorScheme = true;
+        if (!allowsBoth(value) && !isHeld(style)) continue;
+        scheme.styles.push(style);
+        scheme.followers.push(...selectors.map((s) => s.text));
+      }
+    }
     for (const { text, specificity } of selectors) {
-      layers.push(at.layer);
-      rules.push({
+      if (at.now) layers.push(at.layer);
+      (at.now ? rules : scheme.elsewhere).push({
         selector: text,
         specificity,
         order: rules.length,
@@ -397,6 +467,7 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
         conditional: at.conditional,
         ...(at.scopes.length ? { scopes: at.scopes } : null),
         ownTokens: at.own,
+        ...(oneScheme && at.now ? { schemeOnly: true } : null),
         declarations,
         style,
         sheetHref: at.href,
@@ -446,7 +517,8 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
 
       if (type === 'CSSMediaRule') {
         const media = rule as CSSMediaRule;
-        if (mediaMatches(media.media.mediaText)) walk(media.cssRules, at);
+        const inside = enter(media.media, at);
+        if (inside) walk(media.cssRules, inside);
         continue;
       }
 
@@ -464,12 +536,14 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
 
       if (type === 'CSSLayerBlockRule') {
         const block = rule as CSSLayerBlockRule;
-        walk(block.cssRules, { ...at, layer: layerIn(at.layer, block.name) });
+        // One that does not apply now has not been declared yet, and naming it here would
+        // give it a place in the order it does not have.
+        walk(block.cssRules, at.now ? { ...at, layer: layerIn(at.layer, block.name) } : at);
         continue;
       }
 
       if (type === 'CSSLayerStatementRule') {
-        for (const name of (rule as CSSLayerStatementRule).nameList) layerIn(at.layer, name);
+        if (at.now) for (const name of (rule as CSSLayerStatementRule).nameList) layerIn(at.layer, name);
         continue;
       }
 
@@ -495,14 +569,15 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
         const imported = rule as CSSImportRule & { layerName?: string | null; supportsText?: string | null };
         const { styleSheet: sheet, layerName } = imported;
         // Null when it never loaded, which includes a `supports()` that did not hold.
-        if (!sheet || !mediaMatches(imported.media.mediaText)) continue;
-        readSheet(sheet, layerName == null ? at.layer : layerIn(at.layer, layerName));
+        const inside = sheet && enter(imported.media, at);
+        if (!inside) continue;
+        readSheet(sheet, layerName == null || !inside.now ? inside : { ...inside, layer: layerIn(at.layer, layerName) });
         continue;
       }
 
       if (type === 'CSSPropertyRule') {
         const { name, syntax } = rule as CSSPropertyRule;
-        if (syntax !== '*') typedTokens.add(name);
+        if (syntax !== '*' && at.now) typedTokens.add(name);
         continue;
       }
 
@@ -516,21 +591,31 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
     }
   };
 
-  const readSheet = (sheet: CSSStyleSheet, layer: Layer) => {
+  const readSheet = (sheet: CSSStyleSheet, outside: Pick<Surroundings, 'layer' | 'now' | 'other'>) => {
     // `<link media="print">` and a switched-off theme are in the list, but style nothing.
-    if (sheet.disabled || !mediaMatches(sheet.media?.mediaText)) return;
+    const at = sheet.disabled ? null : enter(sheet.media, outside);
+    if (!at) return;
     let list: CSSRuleList;
     try {
       list = sheet.cssRules;
     } catch {
-      skippedSheets.push(sheet.href ?? '(inline)');
+      const name = sheet.href ?? '(inline)';
+      if (at.now) skippedSheets.push(name);
+      if (at.now !== at.other) scheme.unreadable.push(name);
       return;
     }
-    walk(list, { layer, conditional: false, href: sheet.href, parents: null, own: new Set(), scopes: [], scopeRoot: ':root' });
+    const { layer, now, other } = at;
+    walk(list, { layer, now, other, conditional: false, href: sheet.href, parents: null, own: new Set(), scopes: [], scopeRoot: ':root' });
   };
 
-  for (const sheet of Array.from(root.styleSheets)) readSheet(sheet as CSSStyleSheet, unlayered);
-  for (const sheet of Array.from(root.adoptedStyleSheets ?? [])) readSheet(sheet, unlayered);
+  const top = { layer: unlayered, now: true, other: true };
+  for (const sheet of Array.from(root.styleSheets)) readSheet(sheet as CSSStyleSheet, top);
+  for (const sheet of Array.from(root.adoptedStyleSheets ?? [])) readSheet(sheet, top);
+
+  // A sheet that arrived while the page was flipped is still showing the system's scheme.
+  // Once it has joined in, different rules apply.
+  if (extendHold(scheme)) return collectRules(root);
+  if (scheme.media.length) scheme.readIn = currentScheme();
 
   rankLayers(unlayered);
   rules.forEach((rule, i) => (rule.layer = layers[i]!.rank));
@@ -552,6 +637,8 @@ export function collectRules(root: Document | ShadowRoot = document): Collected 
     declarationsByToken,
     skippedSheets,
     typedTokens,
+    root,
+    scheme,
   };
 }
 
@@ -709,9 +796,12 @@ function inScope(el: Element, { start, end }: Scope): boolean {
   return false;
 }
 
-/** Every rule matching an element, in document order. Compute once per element. */
-export function matchedRules(el: Element, collected: Collected): CollectedRule[] {
-  const { buckets } = collected;
+/**
+ * Rules that might match `el`, going by what each needs an element to have.
+ *
+ * `extra` is classes to answer as if the element had them.
+ */
+function candidateRules(el: Element, { buckets }: Collected, extra: string[] = []): Set<CollectedRule> {
   const candidates: CollectedRule[] = [...buckets.unkeyed];
 
   const byTag = buckets.byTag.get(el.tagName.toLowerCase());
@@ -723,14 +813,18 @@ export function matchedRules(el: Element, collected: Collected): CollectedRule[]
     const byId = buckets.byId.get(id);
     if (byId) candidates.push(...byId);
   }
-  for (const cls of el.classList) {
+  for (const cls of [...el.classList, ...extra]) {
     const byClass = buckets.byClass.get(cls);
     if (byClass) candidates.push(...byClass);
   }
-
-  const out: CollectedRule[] = [];
   // A Set, because a rule filed under two classes turns up twice on an element with both.
-  for (const rule of new Set(candidates)) {
+  return new Set(candidates);
+}
+
+/** Every rule matching an element, in document order. Compute once per element. */
+export function matchedRules(el: Element, collected: Collected): CollectedRule[] {
+  const out: CollectedRule[] = [];
+  for (const rule of candidateRules(el, collected)) {
     try {
       if (el.matches(rule.selector) && (rule.scopes ?? []).every((scope) => inScope(el, scope))) out.push(rule);
     } catch {
@@ -739,6 +833,71 @@ export function matchedRules(el: Element, collected: Collected): CollectedRule[]
   }
   // Buckets are visited out of order; the cascade needs document order back.
   return out.sort((a, b) => a.order - b.order);
+}
+
+/** Is `prop` set by this block, by itself or through any shorthand? */
+function setsProperty(style: CSSStyleDeclaration, prop: string): boolean {
+  const names = [prop, ...(SHORTHANDS[prop] ?? []), ...(prop === 'background-color' ? ['background'] : [])];
+  return names.some((name) => style.getPropertyValue(name) !== '');
+}
+
+/**
+ * Whether some rule sets `prop` on `el` depending on one of `variants`, so that the
+ * declaration that won here might not be the one that wins under another of them.
+ *
+ * `.card { background: #fff }` beside `.dark .card { background: #111 }` is hardcoded twice
+ * and wrong in neither. Which would win is not worked out here. This only finds the few
+ * elements worth asking the browser about, so it errs towards yes.
+ */
+export function mayFollowAxis(
+  el: Element,
+  prop: string,
+  collected: Collected,
+  variants: { kind: string; name: string }[],
+): boolean {
+  const mentioning = rulesMentioning(variants, collected);
+  if (!mentioning.size) return false;
+  const classes = variants.filter((v) => v.kind === 'class').map((v) => v.name);
+  for (const rule of candidateRules(el, collected, classes)) {
+    if (mentioning.has(rule) && setsProperty(rule.style, prop)) return true;
+  }
+  return false;
+}
+
+/** By rule list, since a collection can be read again in place, then by the names looked for. */
+const mentions = new WeakMap<CollectedRule[], Map<string, Set<CollectedRule>>>();
+
+/** Rules written against one of `variants` that do more than declare tokens. */
+function rulesMentioning(variants: { kind: string; name: string }[], { rules }: Collected): Set<CollectedRule> {
+  const names = variants.filter((v) => v.kind !== 'base').map((v) => v.name);
+  let byNames = mentions.get(rules);
+  if (!byNames) mentions.set(rules, (byNames = new Map()));
+  const key = names.join('\n');
+  let found = byNames.get(key);
+  if (!found) {
+    found = new Set();
+    for (const rule of rules) {
+      const selector = unescapeIdent(rule.selector);
+      if (!names.some((name) => selector.includes(name))) continue;
+      if (rule.declarations.some((d) => !d.prop.startsWith('--'))) found.add(rule);
+    }
+    byNames.set(key, found);
+  }
+  return found;
+}
+
+/** The same question about the system's colour scheme, which conditions ask for and selectors do not. */
+export function mayFollowScheme(el: Element, prop: string, spec: SpecifiedValue, collected: Collected): boolean {
+  if (winners.get(spec)?.schemeOnly) return true;
+  return (collected.scheme?.elsewhere ?? []).some((rule) => {
+    if (!setsProperty(rule.style, prop) || rule.style.getPropertyValue(prop).trim() === spec.value) return false;
+    if (spec.origin === 'inline' && rule.style.getPropertyPriority(prop) !== 'important') return false;
+    try {
+      return el.matches(rule.selector);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

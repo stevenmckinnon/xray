@@ -1,0 +1,173 @@
+/**
+ * Verdicts that were wrong on real pages: optional tokens called missing, framework
+ * internals reported as the author's, and values called broken in a theme that a second
+ * rule takes care of.
+ */
+import type { Browser, Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Finding } from '../src/client/analyse';
+import type { RecordDeps } from '../src/client/record';
+import { bundleRecord, findChromium, openPage } from './browser';
+
+const chromium = await findChromium();
+
+const TOKENS = `
+  :root { --space-100: 8px; --space-200: 16px; --radius-100: 4px; --leading-100: 20px; --empty-on-purpose: ;
+    --surface: #ffffff; --text-primary: #141414; --border-subtle: #dddddd }`;
+const CLASS = `${TOKENS} .dark { --surface: #0b0e14; --text-primary: #f0f0f0; --border-subtle: #3c3c3c }`;
+const ATTR = `${TOKENS} [data-mode='dark'] { --surface: #0b0e14; --text-primary: #f0f0f0; --border-subtle: #3c3c3c }
+  [data-mode='dim'] { --surface: #303030; --text-primary: #eeeeee; --border-subtle: #444444 }`;
+
+describe.skipIf(!chromium)('verdicts, in a real browser', () => {
+  let browser: Browser;
+  let page: Page;
+
+  beforeAll(async () => {
+    browser = await chromium!.launch({ headless: true });
+  }, 60_000);
+  afterAll(async () => {
+    await browser?.close();
+  });
+  afterEach(async () => {
+    await page?.close();
+  });
+
+  const open = async (css: string, body: string, attrs = '', scripts: string[] = []) => {
+    page = await openPage(browser, `<!doctype html><html ${attrs}><head><style>${css}</style></head><body>${body}</body></html>`, scripts);
+  };
+  const find = (prop: string, selector = '#t'): Promise<Finding | undefined> =>
+    page.evaluate(
+      ([prop, selector]) => window.__xray!.inspect(document.querySelector(selector!)!).findings.find((f) => f.prop === prop),
+      [prop, selector],
+    );
+
+  describe('var() with a fallback', () => {
+    it.each<[string, string, string[]]>([
+      ['a token', 'var(--gone, var(--space-100))', ['--space-100']],
+      ['a token, with one of its own that is not needed', 'var(--gone, var(--space-100, 3px))', ['--space-100']],
+      ['a token two levels down', 'var(--gone, var(--gone-too, var(--space-100)))', ['--space-100']],
+      ['an expression built from a token', 'var( --gone , calc(var(--space-100) * 2))', ['--space-100']],
+      ['tokens beside others', 'calc(var(--space-200) + var(--gone, var(--space-100)))', ['--space-200', '--space-100']],
+      ['something missing that is never reached', 'var(--space-100, var(--gone))', ['--space-100']],
+    ])('is tokenised when what renders is a token: %s', async (_, value, tokens) => {
+      await open(`${TOKENS} #t { padding-top: ${value} }`, '<p id="t"></p>');
+      expect(await find('padding-top')).toMatchObject({ kind: 'tokenized', severity: 'ok', tokens });
+    });
+
+    it.each([
+      ['directly', 'var(--gone, 4px)', '--gone'],
+      ['two levels down', 'var(--gone, var(--gone-too, 4px))', '--gone, --gone-too'],
+      ['beside a token', 'calc(var(--space-100) + var(--gone, 4px))', '--gone'],
+    ])('is still unresolved when what renders is hardcoded: %s', async (_, value, names) => {
+      await open(`${TOKENS} #t { padding-top: ${value} }`, '<p id="t"></p>');
+      expect(await find('padding-top')).toMatchObject({
+        kind: 'unresolved',
+        severity: 'medium',
+        message: `${names} is not in scope here, so the fallback is what renders.`,
+      });
+    });
+
+    it.each([
+      ['no fallback', 'var(--gone)', '--gone'],
+      ['a fallback that is missing too', 'var(--gone, var(--gone-too))', '--gone, --gone-too'],
+    ])('is a dropped declaration when nothing renders: %s', async (_, value, names) => {
+      await open(`${TOKENS} #t { padding-top: ${value} }`, '<p id="t"></p>');
+      const finding = await find('padding-top');
+      expect(finding).toMatchObject({ kind: 'unresolved', severity: 'high' });
+      expect(finding!.message).toContain(`${names} is not in scope here: the declaration is dropped`);
+    });
+
+    it('leaves Tailwind\'s text utilities alone', async () => {
+      await open(
+        `:root { --text-sm: 14px; --text-sm--line-height: calc(1.25 / 0.875) }
+         .text-sm { font-size: var(--text-sm); line-height: var(--tw-leading, var(--text-sm--line-height)) }`,
+        '<p id="t" class="text-sm"></p>',
+      );
+      expect(await find('line-height')).toMatchObject({ kind: 'tokenized', tokens: ['--text-sm--line-height'] });
+      expect(await page.evaluate(() => window.__xray!.record().findings)).toEqual([]);
+    });
+
+    it('trusts a conditional rule whose fallback resolves', async () => {
+      await open(
+        `${TOKENS} main { container-type: inline-size } #t { padding-top: 3px }
+         @container (min-width: 1px) { #t { padding-top: var(--gone, var(--space-100)) } }`,
+        '<main><p id="t"></p></main>',
+      );
+      expect(await find('padding-top')).toMatchObject({ kind: 'tokenized', tokens: ['--space-100'] });
+    });
+  });
+
+  it('sweeps past what a framework puts in the page while developing', async () => {
+    const hosts = ['next-route-announcer', 'nextjs-portal', 'vite-error-overlay', 'astro-dev-toolbar', 'nuxt-devtools-frame'];
+    const inner = '<style>.inner { padding: 8px; color: #141414 }</style><div class="inner" id="__inner__"></div>';
+    await open(
+      `${TOKENS} .inner, .mine { padding: 8px }`,
+      hosts.map((h) => `<${h}><template shadowrootmode="open">${inner}</template><div class="inner"></div></${h}>`).join('') +
+        `<my-card><template shadowrootmode="open">${inner}</template></my-card><p class="mine"></p>`,
+    );
+    const { findings, scanned } = await page.evaluate(() => window.__xray!.record());
+    // The body, the author's own component with its insides, and the paragraph.
+    expect(scanned.elements).toBe(4);
+    expect([...new Set(findings.map((f) => f.example))].sort()).toEqual(['div.inner', 'p.mine']);
+    expect(findings.every((f) => f.elements === 1)).toBe(true);
+  });
+
+  describe('a second rule for the other theme', () => {
+    const background = (selector?: string) => find('background-color', selector);
+
+    it.each([
+      ['a descendant selector', '.dark #t { background: #0b0e14 }', ''],
+      ['a utility class of its own', '.dark\\:bg-ink:is(.dark *) { background: #0b0e14 }', ''],
+      ['a selector that excludes it', '.t { background: transparent } :root:not(.dark) .t { background: #fff } .dark .t { background: rgb(11 14 20) }', ''],
+      ['a transition on the way', '#t { transition: all 1s 1s } .dark #t { background: #0b0e14 }', ''],
+      ['with the page already in dark', '.dark #t { background: #0b0e14 }', 'class="dark"'],
+      ['through a token', '.dark #t { background: var(--surface) }', ''],
+    ])('is not called broken there: %s', async (_, css, attrs) => {
+      await open(`${CLASS} .t { background: #fff } ${css}`, '<p id="t" class="t dark:bg-ink"></p><p id="bare" class="t"></p>', attrs);
+      const before = await page.content();
+      expect(await background()).toMatchObject({ kind: 'literal', severity: 'low', tokens: ['--surface'], variants: null });
+      if (!attrs && !css.includes('.dark .t')) {
+        expect(await background('#bare')).toMatchObject({ kind: 'variant-locked', variants: { wrongIn: ['dark'] } });
+      }
+      expect(await page.content()).toBe(before);
+    });
+
+    it('is called broken only where it is', async () => {
+      await open(`${ATTR} .t { background: #fff } [data-mode='dark'] .t { background: #0b0e14 }`, '<p id="t" class="t"></p>', 'data-mode="light"');
+      const finding = await background();
+      expect(finding).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { wrongIn: ['dim'] } });
+      expect(finding!.message).toContain('hardcoding it breaks dim.');
+      expect(finding!.variants!.values.find((v) => v.label === 'dark')).toMatchObject({ value: 'rgb(11, 14, 20)', wrong: false });
+    });
+
+    it('is still broken where the second rule sets something else', async () => {
+      await open(`${CLASS} .t { background: #fff } .dark .t { background: #ff0000 }`, '<p id="t" class="t"></p>');
+      expect(await background()).toMatchObject({ kind: 'variant-locked', variants: { wrongIn: ['dark'] } });
+    });
+
+    it('counts for lengths too', async () => {
+      await open(
+        `:root { --space-100: 8px; --space-200: 16px; --radius-100: 4px } .touch { --space-100: 16px; --space-200: 32px; --radius-100: 8px }
+         .t { padding: 8px; border-radius: 4px } .touch .t { padding: 16px }`,
+        '<p id="t" class="t"></p>',
+      );
+      expect(await find('padding')).toMatchObject({ kind: 'literal', tokens: ['--space-100'] });
+      expect(await find('border-radius')).toMatchObject({ kind: 'variant-locked' });
+    });
+
+    it('gives the asynchronous sweep the same answer', async () => {
+      await open(`${CLASS} .t { background: #fff } .dark #t { background: #0b0e14 }`, '<p id="t" class="t"></p><p class="t"></p>', '', [await bundleRecord()]);
+      const kinds = await page.evaluate(async () => {
+        const xray = window.__xray as never as { refresh(): void; resolver: RecordDeps['resolver']; collectedFor: RecordDeps['collectedFor'] };
+        xray.refresh();
+        const recording = await window.__xrayRecord.recordPageAsync({
+          resolver: xray.resolver,
+          collectedFor: (el) => xray.collectedFor(el),
+          analyseOptions: { lengthTolerance: 1, colorTolerance: 0.02 },
+        });
+        return recording.findings.map((f) => f.kind).sort();
+      });
+      expect(kinds).toEqual(['literal', 'variant-locked']);
+    });
+  });
+});

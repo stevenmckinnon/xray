@@ -14,7 +14,19 @@
  */
 
 import { parseColor, type Lab } from './color.js';
-import type { Collected, CollectedRule } from './cssom.js';
+import { collectRules, type Collected, type CollectedRule } from './cssom.js';
+import {
+  allowsBoth,
+  currentScheme,
+  holdScheme,
+  inOtherScheme,
+  opposite,
+  releaseScheme,
+  rootFollowsSystem,
+  schemeIsHeld,
+  type Scheme,
+  type SchemeSites,
+} from './scheme.js';
 import { AXIS_MIN_TOKENS } from '../shared/types.js';
 
 /** Values no real token is likely to hold, used to detect "var() was invalid here". */
@@ -58,8 +70,11 @@ export interface Variant {
    * overrides. Without it the commonest setup in the ecosystem (one root block
    * plus one `.dark` block) has only a single condition and reads as a modifier
    * rather than an axis.
+   *
+   * `scheme` is the operating system's setting. No element carries it, so there is nothing
+   * to match, add or remove: see `scheme.ts`.
    */
-  kind: 'class' | 'attr' | 'base';
+  kind: 'class' | 'attr' | 'base' | 'scheme';
   /** Class name, or attribute name. */
   name: string;
   /** Attribute value, when the selector pinned one. */
@@ -75,7 +90,17 @@ export interface Axis {
   variants: Variant[];
   /** Tokens whose value depends on this axis. */
   tokens: Set<string>;
+  /** The variant in force, for an axis that is a property of the page and not of an element. */
+  current?: () => Variant;
 }
+
+/** The two values of `prefers-color-scheme`, written as the condition each stands for. */
+const SCHEME_VARIANTS: Record<Scheme, Variant> = {
+  light: { raw: '(prefers-color-scheme: light)', kind: 'scheme', name: 'light', value: null, label: 'light' },
+  dark: { raw: '(prefers-color-scheme: dark)', kind: 'scheme', name: 'dark', value: null, label: 'dark' },
+};
+
+export const isSchemeAxis = (axis: Axis): boolean => axis.variants[0]?.kind === 'scheme';
 
 /**
  * The next element up, stepping over shadow boundaries onto the host.
@@ -89,6 +114,24 @@ export function parentOf(el: Element): Element | null {
   return parent instanceof ShadowRoot ? parent.host : null;
 }
 
+/** Elements that frameworks and dev servers add to a page while it is being developed. */
+const DEV_HOSTS = new Set([
+  'astro-dev-toolbar',
+  'next-route-announcer',
+  'nextjs-portal',
+  'nuxt-devtools-frame',
+  'vite-error-overlay',
+]);
+
+/**
+ * Whether `el` is a tool's and not the page's: something xray inserted, or one of the hosts
+ * above. Nothing inside one is the author's to fix, so it goes for the whole subtree.
+ */
+export function isTooling(el: Element): boolean {
+  // Off the prototype, because a form exposes its controls as properties of itself.
+  return Element.prototype.hasAttribute.call(el, 'data-xray') || DEV_HOSTS.has(el.localName);
+}
+
 export const BASE_VARIANT: Variant = {
   raw: ':root',
   kind: 'base',
@@ -98,19 +141,20 @@ export const BASE_VARIANT: Variant = {
 };
 
 export function applyVariant(el: HTMLElement, variant: Variant): void {
+  if (variant.kind === 'scheme') return; // not something an element has
   if (variant.kind === 'base') return; // clearing the others *is* applying base
   if (variant.kind === 'class') el.classList.add(variant.name);
   else el.setAttribute(variant.name, variant.value ?? '');
 }
 
 export function clearVariant(el: HTMLElement, variant: Variant): void {
-  if (variant.kind === 'base') return;
+  if (variant.kind === 'base' || variant.kind === 'scheme') return;
   if (variant.kind === 'class') el.classList.remove(variant.name);
   else el.removeAttribute(variant.name);
 }
 
 export function matchesVariant(el: Element, variant: Variant): boolean {
-  if (variant.kind === 'base') return false;
+  if (variant.kind === 'base' || variant.kind === 'scheme') return false;
   try {
     return el.matches(variant.raw);
   } catch {
@@ -124,6 +168,7 @@ export function matchesVariant(el: Element, variant: Variant): boolean {
  * itself an answer.
  */
 export function activeVariant(el: Element, axis: Axis): Variant | null {
+  if (axis.current) return axis.current();
   for (let node: Element | null = el; node; node = parentOf(node)) {
     const hit = axis.variants.find((v) => matchesVariant(node!, v));
     if (hit) return hit;
@@ -233,6 +278,8 @@ function shortenLabels(variants: Variant[]): Variant[] {
 
 export function discoverAxes(collected: Collected, minTokens = AXIS_MIN_TOKENS): Axis[] {
   const byClassSet = new Map<string, Axis>();
+  /** Axes some rule selects whatever the colour scheme is. */
+  const anchored = new Set<Axis>();
 
   // Both answers are properties of the rule, not of the token, and a theme block declares
   // hundreds of tokens under one selector. Working them out per token made this quadratic
@@ -292,22 +339,112 @@ export function discoverAxes(collected: Collected, minTokens = AXIS_MIN_TOKENS):
     const variants = [...distinguishing.values()].sort((a, b) => a.raw.localeCompare(b.raw));
     if (hasBase) variants.unshift({ ...BASE_VARIANT });
     const key = variants.map((v) => v.raw).join('|');
-    const existing = byClassSet.get(key);
-    if (existing) existing.tokens.add(token);
+    let axis = byClassSet.get(key);
+    if (axis) axis.tokens.add(token);
     else {
-      byClassSet.set(key, {
-        name: axisLabel(variants),
-        variants: shortenLabels(variants),
-        tokens: new Set([token]),
-      });
+      axis = { name: axisLabel(variants), variants: shortenLabels(variants), tokens: new Set([token]) };
+      byClassSet.set(key, axis);
     }
+    // The class in `@media (prefers-color-scheme: dark) { :root:not(.light) { … } }` is a
+    // way out of the system setting, not a theme. On its own it is not an axis, and would
+    // only be mistaken for one with the system in dark.
+    if (rules.some((rule, i) => !rule.schemeOnly && conditionSets[i]!.size > shared.size)) anchored.add(axis);
   }
 
   const real = [...byClassSet.values()]
-    .filter((a) => a.tokens.size >= minTokens)
+    .filter((a) => a.tokens.size >= minTokens && anchored.has(a))
     .sort((a, b) => b.tokens.size - a.tokens.size);
 
-  return dedupeNames(mergeOverlapping(real));
+  const axes = mergeOverlapping(real);
+  const tokens = schemeTokens(collected, axes);
+  // Not held to `minTokens`, which is there to tell a theme from a state class. Nothing but
+  // a theme is written against the system's colour scheme, so one token is enough.
+  if (tokens.size) {
+    axes.push({
+      name: 'scheme',
+      variants: [SCHEME_VARIANTS.light, SCHEME_VARIANTS.dark],
+      tokens,
+      current: () => SCHEME_VARIANTS[currentScheme()],
+    });
+  }
+  return dedupeNames(axes);
+}
+
+const MODE_NAME = /(?:^|[^a-z])(?:light|dark|day|night)(?:[^a-z]|$)/i;
+
+/**
+ * Tokens that take another value when the system's colour scheme changes, apart from those
+ * one of `axes` already accounts for.
+ *
+ * A page that offers a theme switch and defaults to the system setting declares its dark
+ * values twice, once under a class and once under the media query. Those are one axis, and
+ * the class is the one to name, because it is the one the page can be switched with.
+ */
+export function schemeTokens(collected: Collected, axes: Axis[]): Set<string> {
+  const out = new Set<string>();
+  const { scheme, declarationsByToken } = collected;
+  if (!scheme || (!scheme.tokens.size && !scheme.lightDark.size)) return out;
+
+  /**
+   * Every value the scheme's tokens are given, and how: by a rule for one scheme only, or
+   * by one that always applies. In one pass, for the reason `discoverAxes` works by rule.
+   */
+  const declared = new Map<string, { value: string; rule: CollectedRule; bySystem: boolean }[]>();
+  const read = (rules: Iterable<CollectedRule>, there: boolean) => {
+    for (const rule of rules) {
+      for (const { prop, value } of rule.declarations) {
+        if (!scheme.tokens.has(prop)) continue;
+        const entry = { value, rule, bySystem: there || rule.schemeOnly === true };
+        const bucket = declared.get(prop);
+        if (bucket) bucket.push(entry);
+        else declared.set(prop, [entry]);
+      }
+    }
+  };
+  if (scheme.tokens.size) {
+    read(new Set([...scheme.tokens].flatMap((token) => declarationsByToken.get(token) ?? [])), false);
+    read(scheme.elsewhere, true);
+  }
+
+  const covered = (token: string) =>
+    axes.some((axis) => {
+      if (!axis.tokens.has(token)) return false;
+      if (axis.variants.some((v) => MODE_NAME.test(v.value ?? v.name))) return true;
+      // Or it is called something else, and sets the very values the system setting does.
+      const all = declared.get(token) ?? [];
+      const bySystem = all.filter((d) => d.bySystem);
+      const byAxis = new Set(
+        all
+          .filter((d) => !d.bySystem && axis.variants.some((v) => v.kind !== 'base' && d.rule.selector.includes(v.raw)))
+          .map((d) => d.value),
+      );
+      return bySystem.length > 0 && bySystem.every((d) => byAxis.has(d.value));
+    });
+
+  for (const [token, all] of declared) {
+    if (new Set(all.map((d) => d.value)).size > 1 && !covered(token)) out.add(token);
+  }
+
+  // `light-dark()` answers to `color-scheme`, which answers to the system only where the
+  // page lets it. Looked for last, because finding out reads computed styles.
+  const rest = [...scheme.lightDark].filter((token) => !out.has(token) && !covered(token));
+  if (rest.length && somethingFollows(collected)) for (const token of rest) out.add(token);
+  return out;
+}
+
+/** Whether any part of the page takes its used colour scheme from the system. */
+function somethingFollows({ scheme, root }: Collected): boolean {
+  if (scheme!.setsColorScheme || rootFollowsSystem()) return true;
+  return scheme!.followers.some((selector) => {
+    if (schemeIsHeld()) return true;
+    try {
+      // The declaration may have lost, to a class that pins the page to one of the two.
+      const el = root instanceof ShadowRoot && selector.startsWith(':host') ? root.host : root!.querySelector(selector);
+      return el !== null && allowsBoth(getComputedStyle(el).colorScheme);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
@@ -593,6 +730,12 @@ export class TokenResolver {
   private movable = new Map<string, Map<string, boolean>>();
   /** Root font size and viewport, as of everything remembered below. */
   private environment = '';
+  /** Rules of the shadow roots seen so far, for the colour scheme axis. */
+  private shadows = new Map<Node, Collected>();
+  private schemeRules = new Map<Collected, CollectedRule[]>();
+  private pinsRoot: boolean | null = null;
+  /** Set when the browser would not let a stylesheet be put into the other colour scheme. */
+  private refused = false;
   private fontUnits: { size: boolean; metrics: boolean } | null = null;
   /**
    * Which context an element was last seen in, and what it looked like at the time.
@@ -603,11 +746,74 @@ export class TokenResolver {
    * theme does not tell xray it has done so.
    */
   private seen = new WeakMap<Element, { witness: string; signature: string }>();
+  /** What `renderedAcross` has read, by axis, variant and property. */
+  private rendered = new WeakMap<Element, { witness: string; axes: Map<string, Map<string, Map<string, string>>> }>();
+
+  private readonly schemeAxis: Axis | null;
 
   constructor(
     private collected: Collected,
     readonly axes: Axis[],
-  ) {}
+  ) {
+    this.schemeAxis = axes.find(isSchemeAxis) ?? null;
+  }
+
+  /**
+   * Read `collected` again, in place, if the colour scheme has changed since.
+   *
+   * Which rules apply is settled when they are collected. A flip changes that without
+   * touching a stylesheet, and so does the system setting, which nobody is listening to
+   * unless the overlay is up.
+   */
+  sync(collected: Collected): void {
+    const { root, scheme } = collected;
+    if (this.schemeAxis && root && root !== document) this.shadows.set(root, collected);
+    if (!root || !scheme?.readIn || scheme.readIn === currentScheme()) return;
+    Object.assign(collected, collectRules(root));
+    this.schemeRules.delete(collected);
+    if (collected !== this.collected) return;
+    this.overridable = null;
+    this.fontUnits = null;
+    this.movable.clear();
+    this.invalidate();
+  }
+
+  /**
+   * Stylesheets that change with the system's colour scheme in a way xray cannot follow,
+   * and why. Nothing is claimed about the scheme on the strength of these.
+   */
+  get unmodelledScheme(): { sheet: string; why: string }[] {
+    return this.unmodelledIn(this.collected);
+  }
+
+  private unmodelledIn(collected: Collected): { sheet: string; why: string }[] {
+    const { scheme, root } = collected;
+    const out = (scheme?.unreadable ?? []).map((sheet) => ({ sheet, why: 'it is from another origin' }));
+    if (this.refused) out.push({ sheet: 'the page', why: 'the browser would not let its media queries be changed' });
+    if (!this.schemeAxis && scheme && schemeTokens(collected, this.axes).size) {
+      const inside = root instanceof ShadowRoot ? `the shadow root of <${root.host.localName}>` : 'the page';
+      out.push({ sheet: inside, why: root === document ? 'only the configured axes are checked' : 'the document itself does not theme that way' });
+    }
+    return out;
+  }
+
+  /** The same, as something to say in a report about an element styled by `collected`. */
+  schemeWarnings(collected: Collected): string[] {
+    const known = this.schemeWarned.get(collected);
+    if (known?.refused === this.refused && known.scheme === collected.scheme) return known.warnings;
+    const seen = new Map<string, string>();
+    for (const from of new Set([this.collected, collected])) {
+      for (const { sheet, why } of this.unmodelledIn(from)) seen.set(sheet, why);
+    }
+    const warnings = [...seen].map(
+      ([sheet, why]) =>
+        `The system colour scheme changes styles in ${sheet} that xray cannot check, because ${why}. A value that is only right in light or in dark may be missed.`,
+    );
+    this.schemeWarned.set(collected, { refused: this.refused, scheme: collected.scheme, warnings });
+    return warnings;
+  }
+
+  private schemeWarned = new WeakMap<Collected, { refused: boolean; scheme: Collected['scheme']; warnings: string[] }>();
 
   /**
    * Tokens whose value can differ between two elements in this document.
@@ -722,12 +928,14 @@ export class TokenResolver {
     const answer = known.get(token);
     if (answer !== undefined) return answer;
 
-    const names = axis.variants.filter((v) => v.kind !== 'base').map((v) => v.name);
+    const scheme = isSchemeAxis(axis) ? this.collected.scheme : undefined;
+    const names = scheme ? [] : axis.variants.filter((v) => v.kind !== 'base').map((v) => v.name);
     const seen = new Set([token]);
     const moves = () => {
       if (this.collected.skippedSheets.length) return true;
       // A Set visits what is added to it while it is being iterated.
       for (const name of seen) {
+        if (scheme?.tokens.has(name)) return true;
         const rules = this.collected.declarationsByToken.get(name);
         if (!rules) return true;
         for (const rule of rules) {
@@ -753,7 +961,8 @@ export class TokenResolver {
   private context(el: Element): Context {
     // `rem` and `vw` mean something new everywhere at once, and nothing on the element
     // says so.
-    const environment = `${getComputedStyle(document.documentElement).fontSize}/${innerWidth}x${innerHeight}`;
+    let environment = `${getComputedStyle(document.documentElement).fontSize}/${innerWidth}x${innerHeight}`;
+    if (this.schemeAxis) environment += `/${currentScheme()}`;
     if (environment !== this.environment) {
       this.invalidate();
       this.environment = environment;
@@ -802,6 +1011,7 @@ export class TokenResolver {
     for (const axis of this.axes) {
       parts.push(`${axis.name}=${activeVariant(el, axis)?.raw ?? '-'}`);
     }
+    if (this.schemeAxis) parts.push(this.schemeSignature(el));
     const cs = getComputedStyle(el);
     parts.push(`cs=${cs.colorScheme}`, `count=${cs.length}`);
 
@@ -830,6 +1040,73 @@ export class TokenResolver {
     if (metrics) parts.push(`font=${fontMetricsOf(cs)}`);
     else if (size) parts.push(`font=${fontSizeOf(cs)}`);
     return parts.join(';');
+  }
+
+  /** The document's rules, then those of every shadow root `el` could inherit from. */
+  private stylesAbove(el: Element): Collected[] {
+    const roots = new Set<ShadowRoot>();
+    for (let node: Element | null = el; node; node = parentOf(node)) {
+      if (node.parentNode instanceof ShadowRoot) roots.add(node.parentNode);
+      // A slotted element inherits from the slot it is shown in, not from its parent.
+      for (let slot = node.assignedSlot; slot; slot = slot.assignedSlot) roots.add(slot.getRootNode() as ShadowRoot);
+    }
+    return [this.collected, ...[...roots].map((root) => this.shadow(root))];
+  }
+
+  private shadow(root: ShadowRoot): Collected {
+    let known = this.shadows.get(root);
+    if (known) this.sync(known);
+    else this.shadows.set(root, (known = collectRules(root)));
+    return known;
+  }
+
+  /**
+   * What tells two elements apart in the other colour scheme when nothing does in this one.
+   *
+   * `@media (prefers-color-scheme: dark) { .card { --surface: … } }` changes no value while
+   * the system is in light, so a card and what surrounds it look like one context, and
+   * would share an answer about dark that is only right for one of them.
+   */
+  private schemeSignature(el: Element): string {
+    let out = '';
+    for (const collected of this.stylesAbove(el)) {
+      const { root } = collected;
+      let rules = this.schemeRules.get(collected);
+      if (!rules) {
+        const { tokens, elsewhere } = collected.scheme!;
+        const all = new Set([...tokens].flatMap((token) => collected.declarationsByToken.get(token) ?? []));
+        for (const rule of elsewhere) if (rule.declarations.some((d) => d.prop.startsWith('--'))) all.add(rule);
+        rules = [...all].filter((rule) => {
+          try {
+            return root !== document || !document.documentElement.matches(rule.selector);
+          } catch {
+            return false;
+          }
+        });
+        this.schemeRules.set(collected, rules);
+      }
+      if (!rules.length) continue;
+      out += ';in ';
+      if (root instanceof ShadowRoot) {
+        // `:host()` matches from outside, where `closest` cannot follow, so name the host.
+        out += `${root.host.localName}${[...root.host.attributes].map((a) => `[${a.name}=${a.value}]`).join('')}`;
+        out += rules.map((rule) => `${rule.selector}{${rule.style.cssText}}`).join('');
+      }
+      for (const rule of rules) {
+        let hit = false;
+        for (let node: Element | null = el; node && !hit; node = parentOf(node)) {
+          if (node.getRootNode() !== root) continue;
+          try {
+            hit = node.closest(rule.selector) !== null;
+          } catch {
+            /* a selector this engine cannot evaluate */
+          }
+          break;
+        }
+        out += hit ? '1' : '0';
+      }
+    }
+    return out;
   }
 
   /** What each piece of token text means at `at`, measuring only what is not yet known. */
@@ -1009,6 +1286,10 @@ export class TokenResolver {
     }
     const tokens = asked.filter((token) => !fixed.includes(token));
     if (!tokens.length) return out;
+    if (isSchemeAxis(axis)) {
+      this.probeScheme(el, tokens, record);
+      return out;
+    }
 
     // `documentElement` when there is no owner, because a page sitting at the base
     // variant has nothing carrying the axis and still needs its other variants
@@ -1060,10 +1341,19 @@ export class TokenResolver {
     const own = swap.filter((token) => overridden.has(token));
     if (own.length) record(here, this.valuesAt(el, own));
 
-    // Synchronously, so no frame is ever painted in the wrong variant, and in a
-    // `finally` so a throw cannot leave the page stuck in it. Put back from a snapshot
-    // rather than by re-applying `here`, which would reorder the class list, blank the
-    // value of a presence-only attribute, and drop a second variant the owner also had.
+    this.swapThrough(target, axis, here, (variant) => record(variant, this.valuesAt(el, swap)));
+    return out;
+  }
+
+  /**
+   * Put `target` into every variant but the one it is in, calling `read` in each.
+   *
+   * Synchronously, so no frame is ever painted in the wrong variant, and in a `finally` so
+   * a throw cannot leave the page stuck in it. Put back from a snapshot rather than by
+   * re-applying `here`, which would reorder the class list, blank the value of a
+   * presence-only attribute, and drop a second variant the owner also had.
+   */
+  private swapThrough(target: HTMLElement, axis: Axis, here: Variant, read: (variant: Variant) => void): void {
     const restore = snapshot(target, axis);
     try {
       for (const variant of axis.variants) {
@@ -1074,16 +1364,87 @@ export class TokenResolver {
           if (other.kind !== 'attr' || other.name !== variant.name) clearVariant(target, other);
         }
         applyVariant(target, variant);
-        record(variant, this.valuesAt(el, swap));
+        read(variant);
       }
     } finally {
       restore();
     }
+  }
+
+  /** Whether `renderedAcross` would answer from memory. */
+  hasRendered(el: Element, axis: Axis): boolean {
+    return this.renderedFor(el).has(axis.name);
+  }
+
+  /**
+   * What `el` itself computes to for each of `props` in every variant but the current one,
+   * by variant and then property.
+   *
+   * This is the claim a locked finding makes, measured. It restyles the page once per
+   * variant, so it is for elements where some rule gives a reason to doubt the claim.
+   */
+  renderedAcross(el: Element, axis: Axis, props: readonly string[]): Map<string, Map<string, string>> {
+    const memo = this.renderedFor(el);
+    const known = memo.get(axis.name);
+    if (known) return known;
+
+    const out = new Map<string, Map<string, string>>();
+    const read = (variant: Variant) => {
+      const cs = getComputedStyle(el);
+      const values = new Map(props.map((prop) => [prop, cs.getPropertyValue(prop)]));
+      // A property that transitions still has its old value now, and says where it is going.
+      for (const animation of el.getAnimations()) {
+        if (!(animation instanceof CSSTransition) || !values.has(animation.transitionProperty)) continue;
+        const end = (animation.effect as KeyframeEffect | null)?.getKeyframes().at(-1);
+        const name = animation.transitionProperty.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+        if (typeof end?.[name] === 'string') values.set(animation.transitionProperty, end[name]);
+      }
+      out.set(variant.raw, values);
+    };
+
+    if (isSchemeAxis(axis)) {
+      const other = SCHEME_VARIANTS[opposite(currentScheme())];
+      inOtherScheme(sitesIn(this.stylesAbove(el)), true, () => read(other));
+    } else {
+      const target = this.axisOwner(el, axis) ?? document.documentElement;
+      const here = activeVariant(target, axis);
+      if (here) this.swapThrough(target, axis, here, read);
+    }
+    memo.set(axis.name, out);
     return out;
+  }
+
+  private renderedFor(el: Element): Map<string, Map<string, Map<string, string>>> {
+    const witness = `${witnessOf(el)}${el.matches(':hover')}${el.matches(':focus')}${this.schemeAxis ? currentScheme() : ''}`;
+    let known = this.rendered.get(el);
+    if (known?.witness !== witness) this.rendered.set(el, (known = { witness, axes: new Map() }));
+    return known.axes;
+  }
+
+  /**
+   * There is no element to nest that would be in the other scheme, so the page is put into
+   * it for as long as the reading takes. That also means every override on the way down to
+   * `el` applies as it would, with none of the reasoning an axis carried by a class needs.
+   */
+  private probeScheme(el: Element, tokens: string[], record: (variant: Variant, values: Map<string, string>) => void): void {
+    const here = currentScheme();
+    record(SCHEME_VARIANTS[here], this.valuesAt(el, tokens));
+
+    const styles = this.stylesAbove(el);
+    // Only `light-dark()` and the system colours care what `color-scheme` is.
+    this.pinsRoot ??=
+      this.collected.skippedSheets.length > 0 ||
+      [...this.collected.declarationsByToken].some(([token, rules]) =>
+        rules.some((rule) => SCHEME_DEPENDENT.test(rule.style.getPropertyValue(token))),
+      );
+    const values = inOtherScheme(sitesIn(styles), this.pinsRoot || styles.length > 1, () => this.valuesAt(el, tokens));
+    if (values) record(SCHEME_VARIANTS[opposite(here)], values);
+    else this.refused = true;
   }
 
   /** The nearest ancestor that carries one of an axis's variants. */
   axisOwner(el: Element, axis: Axis): HTMLElement | null {
+    if (isSchemeAxis(axis)) return document.documentElement;
     for (let node: Element | null = el; node; node = parentOf(node)) {
       if (axis.variants.some((v) => matchesVariant(node!, v))) return node as HTMLElement;
     }
@@ -1092,6 +1453,7 @@ export class TokenResolver {
 
   /** Switch an axis in the live page so the consequence is visible, not described. */
   flip(el: Element, axis: Axis, variant: Variant): boolean {
+    if (isSchemeAxis(axis)) return this.flipScheme(variant.name as Scheme);
     const owner = this.axisOwner(el, axis);
     if (!owner) return false;
     for (const other of axis.variants) clearVariant(owner, other);
@@ -1100,12 +1462,45 @@ export class TokenResolver {
     return true;
   }
 
+  private flipScheme(to: Scheme): boolean {
+    // Everywhere, not just above the element that was asked about, or half the page switches.
+    const roots: ShadowRoot[] = [];
+    const visit = (root: Document | ShadowRoot) => {
+      for (const el of root.querySelectorAll('*')) {
+        if (!el.shadowRoot || isTooling(el)) continue;
+        roots.push(el.shadowRoot);
+        visit(el.shadowRoot);
+      }
+    };
+    visit(document);
+    const taken = holdScheme(to, sitesIn([this.collected, ...roots.map((root) => this.shadow(root))]));
+    if (!taken) this.refused = true;
+    this.sync(this.collected);
+    this.invalidate();
+    return taken;
+  }
+
+  /**
+   * Undo a flip of the colour scheme, if there is one.
+   *
+   * A class that was flipped is the app's own, and the app can flip it back. This is xray's
+   * own edit to the page's stylesheets, so xray has to undo it before it goes away.
+   */
+  release(): void {
+    releaseScheme();
+    this.sync(this.collected);
+    this.invalidate();
+  }
+
   invalidate(): void {
     this.contexts.clear();
     this.resolutions.clear();
     this.seen = new WeakMap();
+    this.rendered = new WeakMap();
   }
 }
+
+const sitesIn = (styles: Collected[]): SchemeSites[] => styles.flatMap(({ scheme }) => (scheme ? [scheme] : []));
 
 /**
  * Every class and attribute from `el` to the root, plus the inherited state a signature

@@ -62,12 +62,12 @@ Status: pending, running, review, done, blocked.
 | ID | Task | Owns | Depends on | Status |
 |----|------|------|------------|--------|
 | T1 | Overlay v2: toolbar, panel, interaction | `src/client/overlay.ts`, `src/client/index.ts`, `src/client/placement.ts`, `src/client/ui/**`, their tests | none | done |
-| T2 | Engine performance and resilience | `src/client/{analyse,tokens,cssom,record,affinity,color}.ts`, their tests, `scripts/bench*` | none | running |
+| T2 | Engine performance and resilience | `src/client/{analyse,tokens,cssom,record,affinity,color}.ts`, their tests, `scripts/bench*` | none | done |
 | T3 | CLI polish | `src/cli/**`, `src/shared/recording.ts`, their tests | none | done |
 | T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | done |
-| T11 | Site design, layout and copy rethink | `site/**` | T4 | pending |
-| T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | pending |
-| T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | pending |
+| T11 | Site design, layout and copy rethink | `site/**` | T4 | running |
+| T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | running |
+| T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | running |
 | T7 | README, contributing notes, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**` | T1 to T6 | pending |
 | T8 | Independent review of the whole diff, then PR 1 and release 0.5.0 | none (review) | T7 | pending |
 | T9 | Site adopts 0.5.0: docs for new features, touch demo | `site/**` | T8 released | pending |

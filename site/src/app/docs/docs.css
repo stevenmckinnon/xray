@@ -52,7 +52,7 @@
   --color-fd-primary-foreground: var(--text-on-accent);
 
   --color-fd-border: var(--border-hairline);
-  --color-fd-ring: var(--border-accent);
+  --color-fd-ring: var(--text-accent);
 
   /* The callout colours already exist here, as the verdict palette. Reusing them
      means a warning in the docs is the same yellow as an off-scale finding in the
@@ -61,6 +61,13 @@
   --color-fd-warning: var(--text-offscale);
   --color-fd-info: var(--text-drift);
   --color-fd-success: var(--text-ok);
+}
+
+/* The second `@import 'tailwindcss'` above declares a system `--font-mono` on `:root`, and
+   globals.css reads that variable by name. Without this the docs set code in Liberation
+   Mono, and so did the landing page once you had navigated back to it. */
+:root {
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 }
 
 /* Fumadocs ships its own stack; these are the three the rest of the site uses. */
@@ -94,7 +101,19 @@
   font-size: 13px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
+  line-height: 24px;
   color: var(--text-primary);
+}
+
+/* Long identifiers in running text wrap rather than run off a phone. */
+#nd-docs-layout :not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
+/* These two are flush with a clipped or full-width edge, so the ring goes inside them. */
+#nd-docs-layout [role='region']:focus-visible,
+#nd-docs-layout [data-toc-popover-trigger]:focus-visible {
+  outline-offset: -2px;
 }
 
 #nd-docs-layout .site-mark span {

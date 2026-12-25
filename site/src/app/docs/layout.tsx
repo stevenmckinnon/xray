@@ -8,7 +8,9 @@ import './docs.css';
 export default function Layout({ children }: { children: ReactNode }) {
   return (
     <RootProvider
-      search={{ options: { type: 'static' } }}
+      // Not preloaded: the search dialog and its engine are the largest scripts on a docs
+      // page, and most visits never open it. They load on the first ⌘K or click.
+      search={{ options: { type: 'static' }, preload: false }}
       // Off, because this site already has a theme system. The colours here come
       // from `[data-theme]` via docs.css, so next-themes had nothing left to
       // decide — it was only adding a second control that disagreed with the one

@@ -1,3 +1,6 @@
+import { DocsMain } from "@/components/DocsMain";
+import { DocsToc, DocsTocPopover } from "@/components/DocsToc";
+import { shareable } from "@/lib/site";
 import { source } from "@/lib/source";
 import { getMDXComponents } from "@/components/mdx";
 import {
@@ -6,6 +9,8 @@ import {
   DocsPage,
   DocsTitle,
 } from "fumadocs-ui/page";
+import { TOCProvider } from "fumadocs-ui/layouts/docs/page/slots/toc";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 export default async function Page(props: {
@@ -21,6 +26,10 @@ export default async function Page(props: {
     <DocsPage
       toc={page.data.toc}
       full={page.data.full}
+      slots={{
+        container: DocsMain,
+        toc: { provider: TOCProvider, main: DocsToc, popover: DocsTocPopover },
+      }}
       tableOfContent={{
         style: "clerk",
       }}
@@ -41,9 +50,19 @@ export function generateStaticParams() {
 
 export async function generateMetadata(props: {
   params: Promise<{ slug?: string[] }>;
-}) {
+}): Promise<Metadata> {
   const params = await props.params;
   const page = source.getPage(params.slug);
   if (!page) notFound();
-  return { title: page.data.title, description: page.data.description };
+
+  const { title, description } = page.data;
+  return {
+    title,
+    ...shareable({
+      title: `${title} · xray`,
+      description,
+      path: page.url,
+      type: "article",
+    }),
+  };
 }

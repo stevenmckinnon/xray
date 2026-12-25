@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
  *
  * Two buttons: one built from the page's tokens, one forked with literals that
  * happen to equal those tokens at `regular` density. Change the density and only
- * one of them moves — and the disputed pixels get a dimension line, because a
+ * one of them moves, and the disputed pixels get a dimension line, because a
  * measured 8px is an argument and a described 8px is an opinion.
  *
  * Laid out as a grid so the bracket lands on the button tops exactly rather than
@@ -52,7 +52,12 @@ export function Bench() {
       </button>
 
       <div className="specimen-caption" style={{ gridArea: 'left-label' }}>
-        <p className="specimen-code">height: var(--control-height)</p>
+        {/* Unbreakable pieces, so a narrow column cannot split a token name mid-dash. */}
+        <p className="specimen-code">
+          <span>height:</span> <span>var(--control-</span>
+          <wbr />
+          <span>height)</span>
+        </p>
         <p className="specimen-label">follows the density axis</p>
       </div>
 

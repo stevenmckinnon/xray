@@ -9,11 +9,11 @@ the work.
 ## Tokens resolve by asking the browser
 
 The computed value of an unregistered custom property is the substituted token
-stream — `calc(0.5 * 8px)`, not `4px`. So instead of writing a calc evaluator and a
+stream: `calc(0.5 * 8px)`, not `4px`. So instead of writing a calc evaluator and a
 unit resolver, xray hands the value back to the engine: a probe element declares
 `letter-spacing: var(--token)` and the computed length is read back.
 
-Anything the engine can resolve, xray can read — nested `var()` chains, `calc()`,
+Anything the engine can resolve, xray can read: nested `var()` chains, `calc()`,
 `rem`, `em`, `oklch()`.
 
 Probes live *inside* the element being inspected, so every token resolves in that
@@ -22,14 +22,14 @@ element's real cascade context.
 ## Axes are discovered, not configured
 
 A token declared once is a constant. A token declared under several selectors with
-_different_ values varies — and the conditions those selectors disagree on **are**
+_different_ values varies, and the conditions those selectors disagree on **are**
 the axis.
 
 - `.salt-theme.salt-density-high` vs `.salt-theme.salt-density-medium` → a **density** axis. `.salt-theme` is common to both, so it is context, not axis.
 - `.salt-theme[data-mode=light]` vs `[data-mode=dark]` → a **mode** axis, from an attribute rather than a class.
 - `:root` vs `.dark` → a **dark** axis, where the bare `:root` block is the base variant.
 
-Verified against `@salt-ds/theme` — 1,831 tokens, five densities, `[data-mode]` —
+Verified against `@salt-ds/theme` (1,831 tokens, five densities, `[data-mode]`)
 and a shadcn-style `:root`/`.dark` sheet in `oklch()`. Neither needed a line of
 config.
 
@@ -52,11 +52,11 @@ That distinction matters twice.
 
 A token can vary without any two selectors disagreeing about it. Salt declares
 `--salt-spacing-100` once, as a multiple of a density unit, so no density selector
-contradicts another — yet it resolves to 4px at high and 8px at medium. Reading the
+contradicts another, yet it resolves to 4px at high and 8px at medium. Reading the
 declarations would call it constant; probing it does not.
 
-And a token can stop varying. The component override hook every design system ships —
-`.my-card { --spacing-100: 20px }` — pins the token to a literal for everything in that
+And a token can stop varying. The component override hook every design system ships,
+`.my-card { --spacing-100: 20px }`, pins the token to a literal for everything in that
 subtree, so a hardcoded `20px` inside it renders identically at every density. It is
 drift, not a lock. Probing at the element sees that; the axis's token list cannot.
 
@@ -73,7 +73,7 @@ drift, not a lock. Probing at the element sees that; the axis's token list canno
 `var(--spacing-100)`, because it has already erased the difference.
 
 So xray collects every readable style rule, matches them against the element
-itself, and sorts by importance, origin, `@layer`, specificity and document order —
+itself, and sorts by importance, origin, `@layer`, specificity and document order,
 which is the only way to recover what was actually authored.
 
 Matching is bucketed by the rightmost compound selector, the way a browser does it,

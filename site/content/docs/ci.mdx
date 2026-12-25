@@ -4,7 +4,7 @@ description: Sweep a whole page, compare against a baseline, and fail on new fin
 ---
 
 The overlay answers "what is wrong with this element". `xray record` answers "what
-is wrong with this app, and is it getting worse" — which is the question a build can
+is wrong with this app, and is it getting worse", which is the question a build can
 act on.
 
 ```bash
@@ -27,7 +27,7 @@ Failing: 1 new finding. Fix it, or re-record with --update-baseline.
 
 ## Playwright is optional
 
-The analysis needs a resolved cascade, so it needs a real browser — but only this
+The analysis needs a resolved cascade, so it needs a real browser. Only this
 command does, so Playwright is an optional peer dependency rather than a
 dependency.
 
@@ -41,7 +41,7 @@ itself, so both paths report identically.
 
 ## A baseline survives editing the files it describes
 
-Findings are compared by file, property, kind, token and value — deliberately not
+Findings are compared by file, property, kind, token and value, deliberately not
 by line number.
 
 A baseline keyed on lines goes stale the moment someone adds an import, and a diff
@@ -51,7 +51,7 @@ than as part of a finding's name.
 
 ## Flags
 
-| | |
+| Flag | What it does |
 | --- | --- |
 | `--baseline <file>` | Compare against a recorded baseline and fail on new findings |
 | `--update-baseline` | Write the baseline from this run and exit successfully |
@@ -72,8 +72,8 @@ __xray.record(); // aggregated by source location
 __xray.report(); // the same thing as text
 ```
 
-Elements are sampled per source location — the fiftieth row of a list is the same
-JSX line as the first — and token resolution is cached per theme context, which is
+Elements are sampled per source location (the fiftieth row of a list is the same
+JSX line as the first) and token resolution is cached per theme context, which is
 what keeps a full sweep in the tens of milliseconds.
 
 <Callout type="warn" title="Element counts are a sample">

@@ -1,13 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useXrayReady } from '@/lib/xray-client';
 import { Shortcut } from './Kbd';
-
-declare global {
-  interface Window {
-    __xray?: { start(): void; active: boolean };
-  }
-}
 
 /**
  * The way into the live demo.
@@ -18,7 +12,7 @@ declare global {
  * that a shortcut also exists.
  *
  * That the label is clickable used to be conveyed only by `.hint-action`'s own
- * hover styling — an underline that stays transparent until the pointer arrives.
+ * hover styling, an underline that stays transparent until the pointer arrives.
  * Which means a reader who never hovers it, which is most readers scanning a page
  * once, had no way to learn it was a button rather than a caption describing the
  * keycaps next to it. The copy now says "click" and "or" outright, so the two ways
@@ -34,41 +28,18 @@ declare global {
  * nothing, say so.
  */
 export function InspectTrigger() {
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    if (window.__xray) {
-      setReady(true);
-      return;
-    }
-    // The client is injected with `afterInteractive`, so it may not be here yet.
-    let tries = 0;
-    const timer = setInterval(() => {
-      if (window.__xray) {
-        setReady(true);
-        clearInterval(timer);
-      } else if (++tries > 30) {
-        clearInterval(timer);
-      }
-    }, 100);
-    return () => clearInterval(timer);
-  }, []);
+  const ready = useXrayReady();
 
   return (
     <>
       {ready ? (
-        <button
-          type="button"
-          className="hint-action"
-          onClick={() => window.__xray?.start()}
-          aria-label="Inspect this page with xray"
-        >
+        <button type="button" className="hint-action" onClick={() => window.__xray?.start()}>
           <span className="hint-action-label">Click to inspect this page</span>
-          <span aria-hidden="true">or press</span>
+          <span>or press</span>
           <Shortcut />
         </button>
       ) : (
-        <p className="hint">
+        <p className="hint needs-hover">
           Press <Shortcut /> to inspect this page with xray.
         </p>
       )}

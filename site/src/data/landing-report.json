@@ -1,0 +1,171 @@
+{
+  "tag": "button.btn-forked",
+  "source": null,
+  "counts": {
+    "locked": 5,
+    "drift": 1,
+    "untokenized": 1
+  },
+  "axes": [
+    {
+      "name": "theme",
+      "variants": [
+        {
+          "label": "blueprint",
+          "active": true
+        },
+        {
+          "label": "paper",
+          "active": false
+        }
+      ]
+    },
+    {
+      "name": "density",
+      "variants": [
+        {
+          "label": "loose",
+          "active": false
+        },
+        {
+          "label": "regular",
+          "active": true
+        },
+        {
+          "label": "tight",
+          "active": false
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "prop": "background-color",
+      "value": "rgb(15, 19, 26)",
+      "kind": "locked",
+      "message": "rgb(15, 19, 26) is --surface-raised at blueprint only. That token changes with theme — hardcoding it breaks paper.",
+      "tokens": [
+        "--surface-raised"
+      ],
+      "variants": [
+        {
+          "label": "blueprint",
+          "value": "rgb(15, 19, 26)",
+          "active": true,
+          "wrong": false
+        },
+        {
+          "label": "paper",
+          "value": "rgb(232, 228, 217)",
+          "active": false,
+          "wrong": true
+        }
+      ]
+    },
+    {
+      "prop": "border-color",
+      "value": "rgb(43, 51, 65)",
+      "kind": "locked",
+      "message": "rgb(43, 51, 65) is --border-strong at blueprint only. That token changes with theme — hardcoding it breaks paper.",
+      "tokens": [
+        "--border-strong"
+      ],
+      "variants": [
+        {
+          "label": "blueprint",
+          "value": "rgb(43, 51, 65)",
+          "active": true,
+          "wrong": false
+        },
+        {
+          "label": "paper",
+          "value": "rgb(185, 178, 160)",
+          "active": false,
+          "wrong": true
+        }
+      ]
+    },
+    {
+      "prop": "border-radius",
+      "value": "3px",
+      "kind": "locked",
+      "message": "3px is --radius-control at regular only. This element is locked to one density — it renders wrong at loose, tight.",
+      "tokens": [
+        "--radius-control"
+      ],
+      "variants": [
+        {
+          "label": "loose",
+          "value": "5px",
+          "active": false,
+          "wrong": true
+        },
+        {
+          "label": "regular",
+          "value": "3px",
+          "active": true,
+          "wrong": false
+        },
+        {
+          "label": "tight",
+          "value": "2px",
+          "active": false,
+          "wrong": true
+        }
+      ]
+    },
+    {
+      "prop": "color",
+      "value": "rgb(230, 233, 239)",
+      "kind": "locked",
+      "message": "rgb(230, 233, 239) is --text-primary at blueprint only. That token changes with theme — hardcoding it breaks paper.",
+      "tokens": [
+        "--text-primary"
+      ],
+      "variants": [
+        {
+          "label": "blueprint",
+          "value": "rgb(230, 233, 239)",
+          "active": true,
+          "wrong": false
+        },
+        {
+          "label": "paper",
+          "value": "rgb(19, 22, 27)",
+          "active": false,
+          "wrong": true
+        }
+      ]
+    },
+    {
+      "prop": "height",
+      "value": "36px",
+      "kind": "locked",
+      "message": "36px is --control-height at regular only. This element is locked to one density — it renders wrong at loose, tight.",
+      "tokens": [
+        "--control-height"
+      ],
+      "variants": [
+        {
+          "label": "loose",
+          "value": "46px",
+          "active": false,
+          "wrong": true
+        },
+        {
+          "label": "regular",
+          "value": "36px",
+          "active": true,
+          "wrong": false
+        },
+        {
+          "label": "tight",
+          "value": "28px",
+          "active": false,
+          "wrong": true
+        }
+      ]
+    }
+  ],
+  "hidden": 2
+}

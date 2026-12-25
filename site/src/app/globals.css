@@ -13,6 +13,8 @@
 /* --- theme axis: colour ---------------------------------------------------- */
 
 [data-theme='blueprint'] {
+  color-scheme: dark;
+
   --surface-page: #0a0d12;
   --surface-raised: #0f131a;
   --surface-sunken: #070a0e;
@@ -20,7 +22,7 @@
 
   --text-primary: #e6e9ef;
   --text-muted: #98a2b3;
-  --text-faint: #5b6472;
+  --text-faint: #808a9b;
   --text-accent: #7dd3fc;
   --text-on-accent: #06131c;
 
@@ -39,6 +41,8 @@
 }
 
 [data-theme='paper'] {
+  color-scheme: light;
+
   --surface-page: #f1eee6;
   --surface-raised: #e8e4d9;
   --surface-sunken: #dcd7c9;
@@ -46,12 +50,12 @@
 
   --text-primary: #13161b;
   --text-muted: #4b5361;
-  --text-faint: #7e8797;
+  --text-faint: #525a68;
   --text-accent: #0a5b7d;
   --text-on-accent: #f6f4ee;
 
   --text-locked: #a01f27;
-  --text-offscale: #8a5000;
+  --text-offscale: #824b00;
   --text-drift: #1d4e79;
   --text-ok: #1c6238;
 
@@ -146,6 +150,8 @@ html {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    /* Without this a delayed entrance holds its element invisible, then pops it in. */
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
@@ -185,16 +191,46 @@ body::before {
 body::after {
   content: '';
   position: fixed;
-  inset: -50%;
+  inset: 0;
   z-index: 0;
   pointer-events: none;
   opacity: var(--grain-opacity);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
-main {
+header,
+main,
+footer {
   position: relative;
   z-index: 1;
+}
+
+/* A target for the skip link, not a control: focus lands here so the next Tab continues
+   from the content, and a ring around the whole page would say nothing. */
+main:focus {
+  outline: none;
+}
+
+em {
+  font-family: var(--font-newsreader-italic), var(--font-body);
+}
+
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 50;
+  padding: 8px 14px;
+  border-radius: var(--radius-control);
+  background: var(--surface-accent);
+  color: var(--text-on-accent);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
 }
 
 ::selection {
@@ -231,6 +267,37 @@ main {
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/* Inline code in a serif sentence: a step down, so the two faces sit at one x-height. */
+.prose-note .mono {
+  font-size: 0.88em;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.wordmark span {
+  color: var(--text-accent);
+}
+
+/* Instructions and small print. Sentence case: capitals and tracking are for labels, and
+   these are sentences. */
+.aside {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+
+p.aside {
+  max-width: 72ch;
 }
 
 .prose-note {
@@ -309,12 +376,11 @@ main {
 
 .dim-label {
   font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
+  font-size: 11px;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-accent);
   white-space: nowrap;
-  opacity: 0.85;
 }
 
 .dim-v .dim-label {
@@ -398,14 +464,16 @@ main {
 .panel-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 9px 11px;
   border-bottom: var(--border-width-hairline) solid var(--border-hairline);
 }
 
 .panel-tag {
+  margin-right: auto;
   color: var(--text-accent);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .panel-src {
@@ -413,7 +481,6 @@ main {
   padding: 7px 11px;
   border-bottom: var(--border-width-hairline) solid var(--border-hairline);
   color: var(--text-faint);
-  font-size: 10px;
 }
 
 .panel-axes {
@@ -429,8 +496,12 @@ main {
   border: var(--border-width-hairline) solid var(--border-hairline);
   border-radius: 999px;
   padding: 1px 8px;
-  font-size: 10px;
   color: var(--text-muted);
+}
+
+.panel-axis {
+  min-width: 8ch;
+  color: var(--text-faint);
 }
 
 .panel-chip[data-on='true'] {
@@ -444,9 +515,6 @@ main {
   border-bottom: var(--border-width-hairline) solid var(--border-hairline);
 }
 
-.finding:last-child {
-  border-bottom: 0;
-}
 
 .finding-row {
   display: flex;
@@ -466,7 +534,7 @@ main {
 .finding-tokens {
   color: var(--text-ok);
   margin-top: 3px;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 /* ============================================================================
@@ -475,14 +543,17 @@ main {
 
 
 .badge {
-  margin-left: auto;
   flex: none;
-  font-size: 8.5px;
-  letter-spacing: 0.09em;
+  font-size: 10px;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   padding: 1px 6px;
   border-radius: 3px;
   border: var(--border-width-hairline) solid currentColor;
+}
+
+.finding-row .badge {
+  margin-left: auto;
 }
 
 .badge[data-kind='locked'] {
@@ -530,13 +601,7 @@ html[data-booting] *::after {
    ========================================================================== */
 
 .panel-foot {
-  margin-top: 10px;
-  padding: 8px;
-  border-top: var(--border-width-hairline) solid var(--border-hairline);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  padding: 9px 11px;
   color: var(--text-muted);
 }
 
@@ -558,9 +623,15 @@ html[data-booting] *::after {
   width: 100%;
   border-collapse: collapse;
   margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
 }
 
+.variant-table th,
 .variant-table td {
+  font-weight: 400;
+  text-align: left;
   padding: 1px 8px 1px 0;
   color: var(--text-muted);
 }
@@ -572,7 +643,7 @@ html[data-booting] *::after {
   color: var(--text-primary);
 }
 
-.variant-table tr[data-active='true'] td {
+.variant-table tr[data-active='true'] :is(th, td) {
   color: var(--text-accent);
 }
 
@@ -677,19 +748,24 @@ html[data-booting] *::after {
 .command-text {
   display: flex;
   align-items: center;
-  gap: 0.5ch;
   flex: 1;
   min-width: 0;
-  padding: 0 var(--spacing-2);
-  height: var(--control-height);
+  padding: 4px var(--spacing-2);
+  min-height: calc(var(--control-height) - 2px);
   font-size: 12.5px;
-  white-space: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  line-height: 1.5;
 }
 
-.command-text::-webkit-scrollbar {
-  display: none;
+/* At loose density the token padding leaves a 320px phone too little room for the package
+   name, and the name is the one part that must not wrap. */
+@media (max-width: 639px) {
+  .command-text {
+    padding-inline: 12px;
+  }
+
+  .command .command-action {
+    padding-inline: 10px;
+  }
 }
 
 /* The flags are ceremony. The package name is the payload. */
@@ -700,6 +776,7 @@ html[data-booting] *::after {
 .command-pkg {
   color: var(--text-primary);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .command-action {
@@ -710,14 +787,12 @@ html[data-booting] *::after {
   padding-inline: var(--spacing-2);
   border-left: var(--border-width-hairline) solid var(--border-hairline);
   color: var(--command-accent);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 12px;
   transition: color 180ms ease;
 }
 
 .command-action-label {
-  min-width: 3.6em;
+  min-width: 6ch;
 }
 
 .command:focus-visible {
@@ -727,9 +802,14 @@ html[data-booting] *::after {
 
 .command-status {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-ok);
-  min-height: 1em;
+}
+
+/* The confirmation sits in the gap below the field instead of reserving a line for itself. */
+.command-status[data-state='copied'] {
+  position: absolute;
+  top: calc(100% + 2px);
 }
 
 .command-status[data-state='failed'] {
@@ -742,6 +822,7 @@ html[data-booting] *::after {
 
 .instrument {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   border: var(--border-width-hairline) solid var(--border-hairline);
@@ -752,9 +833,7 @@ html[data-booting] *::after {
 
 .instrument-label {
   font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 11px;
   color: var(--text-faint);
   padding-inline: calc(var(--spacing-unit) / 1.5);
 }
@@ -802,8 +881,12 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 .hint {
   align-self: flex-start;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
+}
+
+p.hint {
+  min-height: 24px;
 }
 
 /*
@@ -815,12 +898,14 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-unit);
+  flex-wrap: wrap;
+  gap: 4px var(--spacing-unit);
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: none;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   cursor: pointer;
   transition: color 160ms ease;
@@ -847,13 +932,15 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   border-color: var(--border-accent);
 }
 
-/* Without hover there is no inspection, so do not offer the button. */
+/* Without hover there is no inspection, so offer neither the button nor the instructions
+   that depend on it. */
 .hint-no-hover {
   display: none;
 }
 
 @media (hover: none) {
-  .hint-action {
+  .hint-action,
+  .needs-hover {
     display: none;
   }
 
@@ -921,10 +1008,8 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 }
 
 .card-kind {
+  align-self: start;
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
 }
 
 .card-title {
@@ -948,7 +1033,7 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   border-top: var(--border-width-hairline) dashed var(--border-hairline);
   padding-top: var(--spacing-unit);
   margin-top: auto;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 /* A live box next to its caption, in each verdict card. See VerdictSpecimen.tsx —
@@ -976,8 +1061,8 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
       45deg,
       transparent,
       transparent 7px,
-      color-mix(in oklab, var(--text-faint) 12%, transparent) 7px,
-      color-mix(in oklab, var(--text-faint) 12%, transparent) 8px
+      color-mix(in oklab, var(--text-faint) 8%, transparent) 7px,
+      color-mix(in oklab, var(--text-faint) 8%, transparent) 8px
     ),
     var(--surface-sunken);
   padding: var(--spacing-6) var(--spacing-3);
@@ -1001,8 +1086,13 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 .specimen-caption {
   display: flex;
   flex-direction: column;
+  align-self: start;
   gap: 3px;
   text-align: center;
+}
+
+.specimen-code span {
+  white-space: nowrap;
 }
 
 .specimen-code {
@@ -1018,10 +1108,8 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 
 .specimen-label {
   font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 /* --- the delta annotation ------------------------------------------------- */
@@ -1070,10 +1158,9 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 
 .delta-label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.06em;
-  color: var(--text-faint);
+  color: var(--text-muted);
   white-space: nowrap;
   transition: color 200ms ease;
   align-self: start;
@@ -1081,6 +1168,24 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 
 .delta-label[data-drifted='true'] {
   color: var(--text-locked);
+}
+
+/* On a phone the bracket gives its width to the captions, which need it more. */
+@media (max-width: 639px) {
+  .bench {
+    padding-inline: 12px;
+    column-gap: 8px;
+  }
+
+  .delta {
+    width: 40px;
+  }
+
+  .delta-bracket::before,
+  .delta-bracket::after {
+    left: -18px;
+    width: 37px;
+  }
 }
 
 /* The tokenised control: follows density. */
@@ -1131,8 +1236,7 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 
 .beat-n {
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.14em;
+  font-size: 11px;
   color: var(--text-accent);
   padding-top: 6px;
 }
@@ -1179,33 +1283,10 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   }
 }
 
-.stagger > * {
+/* The headline and the sentence under it are there from the first frame. They are what the
+   page is for, and fading them in only made it look slower to load. */
+.stagger > :nth-child(n + 3) {
   animation: rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.stagger > *:nth-child(1) {
-  animation-delay: 60ms;
-}
-.stagger > *:nth-child(2) {
-  animation-delay: 130ms;
-}
-.stagger > *:nth-child(3) {
-  animation-delay: 200ms;
-}
-.stagger > *:nth-child(4) {
-  animation-delay: 270ms;
-}
-.stagger > *:nth-child(5) {
-  animation-delay: 340ms;
-}
-.stagger > *:nth-child(6) {
-  animation-delay: 410ms;
-}
-.stagger > *:nth-child(7) {
-  animation-delay: 480ms;
-}
-.stagger > *:nth-child(8) {
-  animation-delay: 550ms;
 }
 
 /* ============================================================================
@@ -1254,30 +1335,6 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
   border-color: color-mix(in oklab, var(--text-locked) 28%, var(--border-hairline));
 }
 
-.card-kind {
-  margin-left: 0;
-  align-self: start;
-}
-
-/* Two swatches a hair apart: the card demonstrates its own verdict. */
-.swatch-pair {
-  display: flex;
-  border: var(--border-width-hairline) solid var(--border-hairline);
-  border-radius: 2px;
-  overflow: hidden;
-  height: 28px;
-  width: 92px;
-}
-
-.swatch {
-  flex: 1;
-}
-
-/* A hairline so it reads as two swatches that look identical, rather than one. */
-.swatch + .swatch {
-  border-left: var(--border-width-hairline) solid var(--border-strong);
-}
-
 /* ============================================================================
    Limits — a definition list, because that is what it is
    ========================================================================== */
@@ -1300,8 +1357,7 @@ html[data-density='loose'] .switch[data-axis='density'][data-value='loose'] {
 
 .limits dt {
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  letter-spacing: 0.02em;
+  font-size: 12px;
   color: var(--text-primary);
   margin-bottom: 4px;
 }

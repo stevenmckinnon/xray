@@ -44,12 +44,12 @@ import { Xray } from '@stevenmckinnon/xray/next/client';
 that produced them. `<Xray />` boots the overlay and renders nothing. Options go on
 the component: `<Xray hotkey="alt+f8" />`.
 
-Verified on Next 16.3 with **both** dev bundlers — Turbopack, which is the default,
+Verified on Next 16.3 with **both** dev bundlers: Turbopack, which is the default,
 and `next dev --webpack`. Requires Next 15 or later.
 
 <Callout type="info" title="Automatic injection was possible on one bundler only">
   Rewriting `config.entry` would inject the client on webpack, but Turbopack has no
-  equivalent — and an integration that silently does nothing on half of installs is
+  equivalent, and an integration that silently does nothing on half of installs is
   worse than one line in a layout file.
 </Callout>
 
@@ -61,14 +61,14 @@ guard, and because that condition holds nothing a bundler cannot fold, the impor
 never walked for dependencies and the 86kB behind it is not emitted at all.
 
 This is checked rather than asserted. `playground-next` is built on both bundlers in
-CI and the output is searched for strings that only the client contains — the property
+CI and the output is searched for strings that only the client contains. The property
 is otherwise invisible, because an unfetched chunk changes nothing you can observe
 from the page.
 
-<Callout type="warn" title="There is no `force` option any more">
+<Callout type="warn" title={<>There is no <code>force</code> option any more</>}>
   It used to exist, for running the overlay on a deployed site. A prop is a runtime
   value, so the guard could no longer fold and the client was emitted as a 48kB lazy
-  chunk into *every* production build that rendered `<Xray />` — never fetched, but
+  chunk into *every* production build that rendered `<Xray />`: never fetched, but
   shipped. To run the overlay on a deployed site, serve `dist/client.js` yourself and
   call `__xrayClient.start()`. [This site does that](https://github.com/stevenmckinnon/xray/blob/main/site/src/app/layout.tsx),
   which is why no option is needed for it.
@@ -76,7 +76,7 @@ from the page.
 
 ## The hotkey
 
-`⇧⌘X` toggles the overlay — `Ctrl+Shift+X` off Apple. Hover to inspect, click to
+`⇧⌘X` toggles the overlay (`Ctrl+Shift+X` off Apple). Hover to inspect, click to
 pin, `Esc` to release.
 
 The dev server prints the binding on start, so you never have to guess it:
@@ -97,5 +97,5 @@ xray({ hotkey: false }); // console only, via __xray.start()
 
 A chord matches modifier state exactly, so it will not swallow a longer
 combination. `shift shift` means tap the modifier twice, and only counts when the
-key is tapped alone — holding shift to type capitals never triggers it. Function
+key is tapped alone, so holding shift to type capitals never triggers it. Function
 keys may be used bare; letters may not.

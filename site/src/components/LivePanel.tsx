@@ -1,40 +1,23 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useDensity, useTheme } from '@/lib/appearance';
+import { useXrayReady, whenIdle, type XrayApi } from '@/lib/xray-client';
 import { PanelView, type PanelFinding, type PanelReport } from './PanelView';
 
 /**
  * The demo, inspecting this page.
  *
  * The layout already loads the real client bundle, so the page has the actual engine on
- * it — this points that engine at `.btn-forked`, the forked button in the bench below,
- * and renders what comes back. Flip theme or density in the nav and the report is taken
+ * it. This points that engine at `.btn-forked`, the forked button in the bench below, and renders what comes back. Flip theme or density in the nav and the report is taken
  * again: the active chips move, and so do the values, because they are measured rather
  * than written down.
  *
- * The server renders a report captured from the playground, which is also what stays on
- * screen if the client never arrives — blocked, offline, or still loading. So the panel
- * is never empty and never a spinner; it either upgrades or it does not.
+ * The server renders a capture of this same report at the default theme and density, so
+ * going live changes nothing on screen but the status line. It is also what stays if the
+ * client never arrives: the panel is never empty and never a spinner.
  */
-
-/** Only what this component calls, so the page needs no global declaration. */
-interface XrayClient {
-  inspect(el: Element): {
-    tag: string;
-    source: string | null;
-    findings: {
-      prop: string;
-      computed: string;
-      kind: string;
-      message: string;
-      tokens: string[];
-      variants: { values: { label: string; value: string; active: boolean; wrong: boolean }[] } | null;
-    }[];
-  };
-  diagnose(): { axes: { name: string; variants: string[] }[] };
-}
 
 /**
  * The tool's kinds, in the vocabulary the page uses everywhere else.
@@ -67,11 +50,9 @@ const TARGET = '.btn-forked';
  */
 const SHOWN = 5;
 
-/** How long to wait for the client bundle before giving up and keeping the capture. */
-const TRIES = 40;
-const EVERY_MS = 50;
+type Axes = ReturnType<XrayApi['diagnose']>['axes'];
 
-function toPanelReport(client: XrayClient, el: Element, theme: string, density: string): PanelReport {
+function toPanelReport(client: XrayApi, el: Element, found: Axes, theme: string, density: string): PanelReport {
   const report = client.inspect(el);
 
   const findings: PanelFinding[] = report.findings.map((finding) => ({
@@ -98,7 +79,7 @@ function toPanelReport(client: XrayClient, el: Element, theme: string, density: 
   // Axes come from discovery, and which variant is current is simply what the page is
   // set to — the same two values the switches write.
   const current = new Set([theme, density]);
-  const axes = client.diagnose().axes.map((axis) => ({
+  const axes = found.map((axis) => ({
     name: axis.name,
     variants: axis.variants.map((label) => ({ label, active: current.has(label) })),
   }));
@@ -116,43 +97,57 @@ function toPanelReport(client: XrayClient, el: Element, theme: string, density: 
 export function LivePanel({ initial }: { initial: PanelReport }) {
   const theme = useTheme();
   const density = useDensity();
+  const ready = useXrayReady();
   const [report, setReport] = useState<PanelReport>(initial);
   const [live, setLive] = useState(false);
+  /** Discovered once: which axes exist does not change when one of them is flipped. */
+  const axes = useRef<Axes | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
+    const client = window.__xray;
+    const el = document.querySelector(TARGET);
+    if (!ready || !client || !el) return;
 
-    const attempt = (tries: number) => {
-      if (cancelled) return;
-      const client = (window as unknown as { __xray?: XrayClient }).__xray;
-      const el = document.querySelector(TARGET);
+    let cancel = () => {};
 
-      if (client && el) {
-        try {
-          const next = toPanelReport(client, el, theme, density);
-          // A report with nothing in it would be a worse demo than the capture, and it
-          // is the shape a half-loaded page produces.
-          if (!cancelled && next.findings.length > 0) {
-            setReport(next);
-            setLive(true);
-          }
-        } catch (error) {
-          // Never break the page over the demo. The capture is already on screen.
-          console.warn('[xray site] live inspection failed, keeping the captured report', error);
-        }
+    const take = () => {
+      try {
+        const next = toPanelReport(client, el, axes.current ?? [], theme, density);
+        // A report with nothing in it would be a worse demo than the capture, and it is the
+        // shape a half-loaded page produces.
+        if (next.findings.length === 0) return;
+        setReport(next);
+        setLive(true);
+        // How `src/data/landing-report.json` is refreshed. See the README.
+        if (process.env.NODE_ENV === 'development') console.debug('[xray site] panel report', JSON.stringify(next));
+      } catch (error) {
+        // Never break the page over the demo. The capture is already on screen.
+        console.warn('[xray site] live inspection failed, keeping the captured report', error);
+      }
+    };
+
+    if (axes.current) {
+      // A switch was flipped. The reader is watching the panel, so do not make it wait.
+      // The refresh is needed: the engine remembers an element's token values until told
+      // otherwise, and would report the last theme's numbers under this theme's name.
+      client.refresh();
+      take();
+      return;
+    }
+
+    // The first report parses every stylesheet on the page. Two idle turns rather than one
+    // long task, so a scroll or a tap can land between them.
+    cancel = whenIdle(() => {
+      try {
+        axes.current = client.diagnose().axes;
+      } catch (error) {
+        console.warn('[xray site] axis discovery failed, keeping the captured report', error);
         return;
       }
+      cancel = whenIdle(take);
+    });
+    return () => cancel();
+  }, [ready, theme, density]);
 
-      if (tries > 0) timer = setTimeout(() => attempt(tries - 1), EVERY_MS);
-    };
-
-    attempt(TRIES);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [theme, density]);
-
-  return <PanelView report={report} live={live} />;
+  return <PanelView report={report} live={live} captured="Captured from .btn-forked on this page" />;
 }

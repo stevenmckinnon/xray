@@ -38,15 +38,20 @@ export function CopyCommand({ manager, flags, pkg }: CopyCommandProps) {
   };
 
   return (
-    <div className="flex flex-col gap-2">
-      <button type="button" className="command" data-state={state} onClick={copy} aria-label={`Copy: ${command}`}>
+    <div className="relative">
+      <button type="button" className="command" data-state={state} onClick={copy}>
         <span className="command-rule" aria-hidden="true" />
+        {/* Inline text with real spaces, so the button is named by what it shows, the
+            command selects cleanly, and a narrow phone can wrap it before the package. */}
         <code className="command-text">
-          <span className="command-dim">{manager}</span>
-          <span className="command-dim">{flags}</span>
-          <span className="command-pkg">{pkg}</span>
+          <span>
+            <span className="command-dim">
+              {manager} {flags}
+            </span>{' '}
+            <span className="command-pkg">{pkg}</span>
+          </span>
         </code>
-        <span className="command-action" aria-hidden="true">
+        <span className="command-action">
           {/* HugeIcons takes strokeWidth, not Phosphor's `weight`. One value for
               the whole page so icons never disagree about their weight. */}
           {state === 'copied' ? (

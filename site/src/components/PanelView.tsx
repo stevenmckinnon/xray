@@ -6,8 +6,8 @@
  * thing is illegible at this column width and drags a light-mode rectangle into a dark
  * page.
  *
- * Presentation only. Two things supply it: a report captured from the playground, which
- * is what the server renders, and a live report of this page's own forked button, which
+ * Presentation only. Two things supply it: a captured report, which is what the
+ * server renders, and a live report of this page's own forked button, which
  * replaces it once the real client has loaded. See `LivePanel`.
  */
 
@@ -38,18 +38,28 @@ export interface PanelReport {
   hidden?: number;
 }
 
-export function PanelView({ report, live }: { report: PanelReport; live?: boolean }) {
+export function PanelView({
+  report,
+  live,
+  captured,
+}: {
+  report: PanelReport;
+  live?: boolean;
+  /** Where a recording came from, when it is not the playground. */
+  captured?: string;
+}) {
   const hidden = report.hidden ?? 0;
   return (
     <figure className="panel m-0" aria-label={`An xray report for ${report.tag}`}>
       <div className="panel-head">
         <span className="panel-tag">{report.tag}</span>
-        <span className="flex-1" />
-        {Object.entries(report.counts).map(([kind, count]) => (
-          <span className="badge" data-kind={kind} key={kind}>
-            {count} {kind}
-          </span>
-        ))}
+        <span className="flex flex-wrap gap-[6px]">
+          {Object.entries(report.counts).map(([kind, count]) => (
+            <span className="badge" data-kind={kind} key={kind}>
+              {count} {kind}
+            </span>
+          ))}
+        </span>
       </div>
 
       {/* Only when a source location exists. The live report has none: this site is a
@@ -59,7 +69,7 @@ export function PanelView({ report, live }: { report: PanelReport; live?: boolea
 
       {report.axes.map((axis) => (
         <div className="panel-axes" key={axis.name}>
-          <span className="instrument-label">{axis.name}</span>
+          <span className="panel-axis">{axis.name}</span>
           {axis.variants.map((variant) => (
             <span className="panel-chip" data-on={variant.active || undefined} key={variant.label}>
               {variant.label}
@@ -84,10 +94,10 @@ export function PanelView({ report, live }: { report: PanelReport; live?: boolea
               <tbody>
                 {finding.variants.map((variant) => (
                   <tr key={variant.label} data-active={variant.active || undefined} data-wrong={variant.wrong || undefined}>
-                    <td>
+                    <th scope="row">
                       {variant.label}
                       {variant.active ? ' ·' : ''}
-                    </td>
+                    </th>
                     <td className="v">{variant.value}</td>
                   </tr>
                 ))}
@@ -100,8 +110,8 @@ export function PanelView({ report, live }: { report: PanelReport; live?: boolea
       {/* Says which of the two it is, because "this updates as you flip the switches"
           is only worth claiming if the page also admits when it is a recording. */}
       <figcaption className="panel-foot" data-live={live || undefined}>
-        {live ? 'live — inspecting .btn-forked on this page' : 'captured from the playground'}
-        {hidden > 0 && ` · ${hidden} more not shown`}
+        {live ? 'Live: inspecting .btn-forked on this page' : (captured ?? 'Captured from the xray playground')}
+        {hidden > 0 && `. ${hidden} more not shown.`}
       </figcaption>
     </figure>
   );

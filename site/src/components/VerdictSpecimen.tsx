@@ -6,9 +6,8 @@
  * hardcoded value, sitting in the actual page. With the overlay open, hovering it
  * gives the real verdict, not a screenshot of one.
  *
- * Everything else on the card is illustrative copy about Salt or a shadcn sheet —
- * design systems this page is not running. These four run on this page's own two
- * axes, `theme` and `density`, the same ones the switches above control.
+ * All four run on this page's own two axes, `theme` and `density`, the same ones the
+ * switches above control. So does the variant table on the locked card.
  *
  * Presentational only, deliberately: the overlay discovers elements by walking the
  * live DOM, so a plain node is enough. No hover handler, no state, nothing that
@@ -22,12 +21,12 @@
  * | kind      | property      | value  | at blueprint/regular | elsewhere               |
  * | --------- | ------------- | ------ | --------------------- | ------------------------ |
  * | locked    | `height`      | `36px` | `--control-height`, exactly | reads as untokenized — the literal does not coincide with any other density's value |
- * | off-scale | `height`      | `18px` | 1px off `--kbd-height` | off-scale at loose too, against a different token by coincidence; untokenized at tight |
+ * | off-scale | `color`       | `#7ed4fd` | 0.003 from `--text-accent` | untokenized in paper, whose accent is a different blue |
  * | drift     | `border-width`| `1px`  | exactly `--border-width-hairline` | identical everywhere — the token never varies, which is the whole point |
  * | ok        | `padding`     | `var(--spacing-2)` | tokenized | tokenized everywhere — it is a `var()`, not a literal |
  *
- * `locked` and `off-scale` are only exactly that at the page's default density.
- * Left alone rather than fought: flipping density and watching a specimen's own
+ * `locked` and `off-scale` are only exactly that at the page's defaults. Left alone
+ * rather than fought: flipping a switch and watching a specimen's own
  * label stop matching it is a smaller version of the point the Bench section
  * already makes on purpose.
  */

@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  The share image, public/og.png. Open at 1200x630 and capture it; see the README.
+  Same type, grid and palette as the page. The dimension line is the page's own motif.
+-->
+<meta charset="utf-8" />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=block');
+  @font-face { font-family: Archivo; src: url(../src/fonts/archivo-wdth100-112-wght600-700.woff2); font-weight: 600 700; }
+  @font-face { font-family: Newsreader; src: url(../src/fonts/newsreader-roman-wght400-600.woff2); font-weight: 400 600; }
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: 1200px; height: 630px; padding: 64px 72px; background: #0a0d12; color: #e6e9ef; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; }
+  body::before { content: ''; position: absolute; inset: 0; opacity: .55; background: linear-gradient(to right, #1c2230 1px, transparent 1px), linear-gradient(#1c2230 1px, transparent 1px); background-size: 104px 104px; background-position: center top; mask-image: radial-gradient(ellipse 90% 80% at 50% 0%, #000 20%, transparent 90%); }
+  body > * { position: relative; }
+  .mark { font: 500 26px 'IBM Plex Mono'; letter-spacing: .2em; }
+  .mark i, .dim { font-style: normal; color: #7dd3fc; }
+  h1 { font: 700 104px/.96 Archivo; font-variation-settings: 'wdth' 112; letter-spacing: -.03em; }
+  .row { display: flex; align-items: flex-end; justify-content: space-between; gap: 48px; }
+  p { font: 400 32px/1.35 Newsreader; color: #98a2b3; max-width: 640px; }
+  .finding { flex: none; padding: 16px 20px; border: 1px solid #2b3341; border-radius: 3px; background: #070a0e; font: 400 20px/1.6 'IBM Plex Mono'; color: #98a2b3; }
+  .finding b { font-weight: 400; color: #e6e9ef; } .finding u { text-decoration: none; color: #fbbf24; } .finding s { text-decoration: none; color: #86efac; }
+  .finding em { font-style: normal; font-size: 15px; color: #fca5a5; border: 1px solid; border-radius: 3px; padding: 1px 8px; margin-left: 40px; }
+</style>
+<div class="mark">XRAY<i>.</i></div>
+<h1>8px is correct at<br />exactly one density.</h1>
+<div class="row">
+  <p>See your design tokens in the running app, and every value that only works in one theme.</p>
+  <div class="finding"><b>height</b> <u>36px</u> <em>LOCKED</em><br /><s>--control-height</s></div>
+</div>

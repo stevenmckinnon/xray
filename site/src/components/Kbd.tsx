@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { cn } from '@/lib/utils';
 
 /**
  * Keycaps.
@@ -17,11 +16,11 @@ import { cn } from '@/lib/utils';
  * the `unresolved` finding xray exists to catch, in miniature.
  */
 function Kbd({ className, ...props }: React.ComponentProps<'kbd'>) {
-  return <kbd data-slot="kbd" className={cn('kbd', className)} {...props} />;
+  return <kbd data-slot="kbd" className={className ? `kbd ${className}` : 'kbd'} {...props} />;
 }
 
 function KbdGroup({ className, ...props }: React.ComponentProps<'kbd'>) {
-  return <kbd data-slot="kbd-group" className={cn('kbd-group', className)} {...props} />;
+  return <kbd data-slot="kbd-group" className={className ? `kbd-group ${className}` : 'kbd-group'} {...props} />;
 }
 
 /** Cmd is the primary modifier on Apple platforms, Ctrl everywhere else. */
@@ -55,9 +54,11 @@ function Shortcut({ className }: { className?: string }) {
   const keys = apple ? APPLE_KEYS : OTHER_KEYS;
 
   return (
-    <KbdGroup className={className} aria-label={apple ? APPLE_LABEL : OTHER_LABEL}>
+    <KbdGroup className={className}>
+      {/* Real text rather than an aria-label: `kbd` has no role that may carry one. */}
+      <span className="sr-only">{apple ? APPLE_LABEL : OTHER_LABEL}</span>
       {keys.map((key) => (
-        // The glyphs are decoration; the group carries the readable name.
+        // The glyphs are decoration; the hidden text above is the readable name.
         <Kbd key={key} aria-hidden="true" data-glyph={key.length === 1 || undefined}>
           {key}
         </Kbd>

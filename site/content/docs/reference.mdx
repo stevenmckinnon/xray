@@ -25,7 +25,7 @@ rather than a state class.
 
 The default of 3 keeps xray quiet rather than wrong, because nothing in a stylesheet
 distinguishes a `.dark` block that moves two tokens from a `.promo` modifier that
-moves two. But it means a small system's dark mode can go unnoticed — and a missed
+moves two. But it means a small system's dark mode can go unnoticed, and a missed
 axis is worse than a gap, because values matching those tokens get reported as
 constant `drift` rather than locked.
 
@@ -53,7 +53,7 @@ __xray.stop();
 
 The plugin stamps `data-xray-src="file:line:col"` onto DOM-producing JSX elements in
 development, which is what makes a finding actionable. React dropped
-`_debugSource` in 19, so xray adds its own attribute — narrowed to lowercase tags,
+`_debugSource` in 19, so xray adds its own attribute, narrowed to lowercase tags,
 so component props are never touched.
 
 Clicking the source line in the panel opens your editor through Vite's
@@ -66,7 +66,7 @@ the path is copied to the clipboard instead.
 - Rules in cross-origin stylesheets are invisible, so a value they set may look untokenised. The panel warns when this applies. Token values are unaffected, because the browser resolves those.
 - Container queries are collected but their conditions are not evaluated, so a rule inside one may be considered when it does not apply. Findings that depend on one are flagged.
 - `!important` inside `@layer` inverts layer order; xray does not model that inversion.
-- Shorthands carrying a `var()` — `padding: 0 var(--x)` — cannot be split by the CSSOM, so they are reported against the shorthand rather than a side.
+- Shorthands carrying a `var()`, such as `padding: 0 var(--x)`, cannot be split by the CSSOM, so they are reported against the shorthand rather than a side.
 - Flipping an axis is a DOM-level override, so a framework re-render will snap it back.
 - Only lengths and colours are analysed. Shadows, gradients, transitions and font stacks are not.
 - `xray record` reports per source location, so a finding's element count is a sample rather than a census.

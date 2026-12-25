@@ -38,6 +38,10 @@ export default defineConfig({
        * emits only the two CSS variables and docs.css decides.
        */
       defaultColor: false,
+      /** The two ayu-dark scopes under AA: comments (3.24:1) and JSX brackets (2.93:1, half transparent). */
+      colorReplacements: {
+        'ayu-dark': { '#5a6673': '#808a9b', '#39bae680': '#39bae6' },
+      },
     },
   },
 });

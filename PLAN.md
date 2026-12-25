@@ -61,10 +61,11 @@ Status: pending, running, review, done, blocked.
 
 | ID | Task | Owns | Depends on | Status |
 |----|------|------|------------|--------|
-| T1 | Overlay v2: toolbar, panel, interaction | `src/client/overlay.ts`, `src/client/index.ts`, `src/client/placement.ts`, `src/client/ui/**`, their tests | none | pending |
-| T2 | Engine performance and resilience | `src/client/{analyse,tokens,cssom,record,affinity,color}.ts`, their tests, `scripts/bench*` | none | pending |
-| T3 | CLI polish | `src/cli/**`, `src/shared/recording.ts`, their tests | none | pending |
-| T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | pending |
+| T1 | Overlay v2: toolbar, panel, interaction | `src/client/overlay.ts`, `src/client/index.ts`, `src/client/placement.ts`, `src/client/ui/**`, their tests | none | running |
+| T2 | Engine performance and resilience | `src/client/{analyse,tokens,cssom,record,affinity,color}.ts`, their tests, `scripts/bench*` | none | running |
+| T3 | CLI polish | `src/cli/**`, `src/shared/recording.ts`, their tests | none | running |
+| T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | running |
+| T11 | Site design, layout and copy rethink | `site/**` | T4 | pending |
 | T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | pending |
 | T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | pending |
 | T7 | README, contributing notes, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**` | T1 to T6 | pending |
@@ -156,6 +157,23 @@ Acceptance criteria:
 7. `pnpm typecheck` and `pnpm build` pass in `site/`. `site/README.md` is accurate.
 8. Before and after screenshots at 390px and 1440px for the conductor to review.
 
+### T11 Site design, layout and copy rethink
+
+Acceptance criteria:
+
+1. A written critique of the current landing page and docs shell, and the direction
+   chosen in response, before any code.
+2. The landing page tells one story in order: what is wrong, proof on this page,
+   what xray reports, how to install. Every section earns its place or goes.
+3. Copy rewritten to the house rules and read aloud clean: no filler, no restated
+   headings, no em-dashes, UK English.
+4. One signature interaction (the page inspecting itself), not several tricks.
+5. Mobile is designed, not reflowed: the hero works at 390px without a 600px panel
+   pushing everything else below the fold.
+6. Every T4 criterion still holds: Lighthouse thresholds, contrast table, no
+   overflow, fixtures and their verdicts, metadata.
+7. Before and after renders at 390px and 1440px, both themes.
+
 ### T5 Page findings view
 
 Acceptance criteria:
@@ -201,7 +219,8 @@ describes the release, `CONTRIBUTING.md` matches the checks that exist.
 | 25 Dec | Minor bump to 0.5.0, not 1.0.0. | New features, compatible API. Calling it 1.0 is a statement for Steve to make. |
 | 25 Dec | Display labels move to UK spelling ("untokenised"); JSON `kind` values do not. | The prose already uses UK spelling; the JSON is an API. |
 | 25 Dec | Client bundle stays unminified. | It runs in someone else's dev server, where a readable stack trace matters more than bytes. |
-| 25 Dec | Site keeps its blueprint identity; this pass fixes quality rather than rebranding. | A redesign needs Steve's eye before it ships. Renders go in the final report. |
+| 25 Dec | ~~Site keeps its blueprint identity; this pass fixes quality rather than rebranding.~~ Superseded the same day. | Steve widened the scope: the site's design, layout and copy may be rethought. |
+| 25 Dec | The rethink is its own task (T11) after T4, not a change to T4 mid-flight. | T4 lays measurable foundations (metadata, performance, contrast, copy rules); a redesign on top of a finished baseline is easier to review than a moving one. Renders go to Steve before production. |
 | 25 Dec | Wider framework support (SvelteKit, Astro, Nuxt, plain webpack) is out of scope and listed as outstanding. | Each needs its own injection path and fixture; not safe to bolt on inside this job. |
 
 ## Outstanding

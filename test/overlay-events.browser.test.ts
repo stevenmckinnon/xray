@@ -664,7 +664,7 @@ describe.skipIf(!chromium)('the page and xray sharing input, in a real browser',
         [data-density='high'] { --space-1: 4px; --space-2: 8px; --space-3: 12px; }
         [data-density='medium'] { --space-1: 8px; --space-2: 16px; --space-3: 24px; }
         :root { --also: 8px; --too: 8px; }
-        .bad { padding: 8px; margin: 0; color: rgb(10, 10, 10); background-color: var(--bg); }
+        .bad { padding: 8px; margin: 0; color: rgb(120, 40, 160); background-color: var(--bg); }
       </style><section class="dark" data-density="medium"><p class="bad" data-xray-src="src/components/ui/Card.tsx:12:5">bad</p><p class="bad" data-xray-src="src/A.tsx:1:1">bad</p></section>`;
 
     it.each([[320, 568], [390, 844], [768, 1024]])('are at least 44px both ways on a %i by %i screen', async (width, height) => {

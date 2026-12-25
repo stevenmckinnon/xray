@@ -435,10 +435,10 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
       };
       const [white, black] = await judge(false);
       expect(white).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: 'base', wrongIn: ['dark'] } });
-      expect(black!.kind).not.toBe('variant-locked');
+      expect(black!.message).toContain('It is --background at dark.');
       const [whiteInDark, blackInDark] = await judge(true);
       expect(blackInDark).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: 'dark', wrongIn: ['base'] } });
-      expect(whiteInDark!.kind).not.toBe('variant-locked');
+      expect(whiteInDark).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: 'dark', wrongIn: ['dark'] } });
     });
 
     it.each([

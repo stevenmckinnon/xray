@@ -159,8 +159,12 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       const finding = await background(page, hardcoded[scheme]);
       expect(finding).toMatchObject(locked(scheme));
       expect(finding.message).toContain(`--surface at ${scheme} only. That token changes with scheme: hardcoding it breaks ${other(scheme)}.`);
-      // Hardcoded for the scheme that is not showing, so it matches nothing here.
-      expect((await background(page, hardcoded[other(scheme)])).kind).not.toBe('variant-locked');
+      // Hardcoded for the scheme that is not showing, which makes it wrong in this one.
+      const mirrored = await background(page, hardcoded[other(scheme)]);
+      expect(mirrored).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: scheme, wrongIn: [scheme] } });
+      expect(mirrored.message).toBe(
+        `${RGB[other(scheme)]} is --surface at ${other(scheme)}. This is ${scheme}, where --surface is ${RGB[scheme]}: the hardcoded value is wrong here.`,
+      );
       expect(await background(page, '.good')).toMatchObject({ kind: 'tokenized', severity: 'ok' });
       expect(await background(page, '.brand')).toMatchObject({ kind: 'literal', tokens: ['--brand-background'], variants: null });
       const recorded = await page.evaluate(() => window.__xray!.record());
@@ -219,7 +223,7 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       expect(flipped).toEqual([true, RGB[other(scheme)]]);
       // The rules that apply have changed, and so has what is wrong with the page.
       expect(await background(page, hardcoded[other(scheme)])).toMatchObject({ kind: 'variant-locked', variants: { active: other(scheme) } });
-      expect((await background(page, hardcoded[scheme])).kind).not.toBe('variant-locked');
+      expect(await background(page, hardcoded[scheme])).toMatchObject({ kind: 'variant-locked', variants: { wrongIn: [other(scheme)] } });
       expect(await axesOf(page)).toEqual(['scheme: light,dark']);
       await page.evaluate(() => window.__xray!.refresh());
       expect(await axesOf(page)).toEqual(['scheme: light,dark']);
@@ -538,7 +542,7 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       await page.emulateMedia({ colorScheme: 'dark' });
       if (active) await page.waitForTimeout(120);
       expect(await background(page, '.dark-one')).toMatchObject(locked('dark'));
-      expect((await background(page, '.light')).kind).not.toBe('variant-locked');
+      expect(await background(page, '.light')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark', wrongIn: ['dark'] } });
     });
 
     it('lets go of a flip, exactly', async () => {

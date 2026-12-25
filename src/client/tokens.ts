@@ -14,7 +14,7 @@
  */
 
 import { asColor, channelTokens } from './channels.js';
-import { parseColor, type Lab } from './color.js';
+import { colorDistance, parseColor, type Lab } from './color.js';
 import { collectRules, inlineStyle, native, rightmostCompound, specifiedValue, splitSelectorList, type Collected, type CollectedRule } from './cssom.js';
 import {
   allowsBoth,
@@ -58,6 +58,9 @@ export interface TokenIndex {
   colors: { name: string; lab: Lab }[];
   signature: string;
 }
+
+/** A value written in a stylesheet, to look for among the tokens. */
+export type Literal = { px: number } | { lab: Lab };
 
 /**
  * One value of a variant axis, as a selector fragment we can both match against
@@ -1421,6 +1424,7 @@ export const VIEWPORT_UNIT = /[\d.][sld]?v(?:w|h|i|b|min|max)\b/i;
 /** Text whose length is a share of something, so equal to an absolute one only by accident. */
 const isFluid = (text: string) => VIEWPORT_UNIT.test(text) || PER_ELEMENT.test(text) || /[\d.]%/.test(text);
 
+const ONE_REFERENCE = /^var\(\s*(--[^\s,)]+)\s*\)$/i;
 const VAR_REFERENCE = /var\(\s*(--[^\s,)]+)/gi;
 
 const fontSizeOf = (cs: CSSStyleDeclaration) => cs.fontSize;
@@ -1598,6 +1602,13 @@ interface Setter {
 }
 
 /** One theme context: every element in it sees the same tokens with the same values. */
+/** Token names by the values they are declared with, and those there is no telling about. */
+interface DeclaredValues {
+  colors: { lab: Lab; names: string[] }[];
+  lengths: Map<number, string[]>;
+  open: string[];
+}
+
 interface Context {
   signature: string;
   index: TokenIndex | null;
@@ -1631,6 +1642,9 @@ export class TokenResolver {
   private channels = new WeakMap<CollectedRule[], Map<string, string>>();
   /** Axis name, then token: the answers `mayMove` has given. */
   private movable = new Map<string, Map<string, boolean>>();
+  /** Axis name, then what `declaredAs` looks things up in. */
+  private declared = new Map<string, DeclaredValues>();
+  private everFluid = new Map<string, boolean>();
   /** Root font size and viewport, as of everything remembered below. */
   private environment = '';
   /** Rules of the shadow roots seen so far, for the colour scheme axis. */
@@ -1689,6 +1703,8 @@ export class TokenResolver {
     this.overridable = null;
     this.fontUnits = null;
     this.movable.clear();
+    this.declared.clear();
+    this.everFluid.clear();
     this.carriers.clear();
     this.invalidate();
   }
@@ -2162,8 +2178,91 @@ export class TokenResolver {
   }
 
   /** Whether `acrossAxis` would answer from memory. */
-  hasProbed(el: Element, token: string, axis: Axis): boolean {
-    return this.context(el).across.get(axis.name)?.has(token) ?? false;
+  hasProbed(el: Element, tokens: string[], axis: Axis): boolean {
+    const known = this.context(el).across.get(axis.name);
+    return tokens.every((token) => known?.has(token));
+  }
+
+  /**
+   * The tokens in scope at `el` that `axis` may move, and that may come to one of `values` in
+   * some variant of it.
+   *
+   * What a token holds elsewhere takes a restyle of the page to find out, so this is about
+   * leaving out the ones that need no finding out: `--muted: #f5f5f5` and `#222` is never
+   * `#fafafa`. One that is computed, or that some rule could set unread, may be anything.
+   */
+  couldBe(el: Element, axis: Axis, values: Literal[]): string[] {
+    const { tokens } = this.index(el);
+    const isUnread = this.collected.skippedSheets.length > 0 || bare(el).getRootNode() !== document || inlineTokens(el).size > 0;
+    const names = isUnread ? tokens.keys() : new Set(values.flatMap((value) => this.declaredAs(axis, value)));
+    const kinds = new Set(values.map((value) => ('lab' in value ? 'color' : 'length')));
+    return [...names].filter((name) => {
+      const kind = tokens.get(name)?.kind;
+      return (kind === 'color' || kind === 'length') && kinds.has(kind) && !this.isMachinery(name) && !(kind === 'length' && this.isEverFluid(name));
+    });
+  }
+
+  private declaredAs(axis: Axis, value: Literal): string[] {
+    let known = this.declared.get(axis.name);
+    if (!known) this.declared.set(axis.name, (known = this.declaredValues(axis)));
+    const { colors, lengths, open } = known;
+    if ('px' in value) return [...open, ...(lengths.get(round(value.px)) ?? [])];
+    // Looser than calling two colours the same, for what the browser makes of one when it computes it.
+    return [...open, ...colors.filter(({ lab }) => colorDistance(lab, value.lab) < 0.005).flatMap(({ names }) => names)];
+  }
+
+  /** Every token `axis` may move, by what it is declared as anywhere, through any other token. */
+  private declaredValues(axis: Axis): DeclaredValues {
+    const texts = new Map<string, string[]>();
+    const open: string[] = [];
+    const scheme = isSchemeAxis(axis) ? this.collected.scheme : undefined;
+    for (const token of this.collected.declarationsByToken.keys()) {
+      if (!this.mayMove(token, axis)) continue;
+      const own: string[] = [];
+      const seen = new Set([token]);
+      let isOpen = false;
+      for (const name of seen) {
+        const rules = this.collected.declarationsByToken.get(name);
+        if (!rules || scheme?.tokens.has(name) || this.collected.typedTokens?.has(name)) isOpen = true;
+        for (const rule of rules ?? []) {
+          const text = rule.style.getPropertyValue(name).trim();
+          const reference = ONE_REFERENCE.exec(text)?.[1];
+          if (reference) seen.add(reference);
+          else own.push(text);
+        }
+        if (isOpen) break;
+      }
+      if (isOpen) open.push(token);
+      else for (const text of own) texts.set(text, [...(texts.get(text) ?? []), token]);
+    }
+    const colors: DeclaredValues['colors'] = [];
+    const lengths: DeclaredValues['lengths'] = new Map();
+    for (const [text, names] of texts) {
+      const px = /^-?[\d.]+px$/i.test(text) ? round(parseFloat(text)) : null;
+      const lab = px === null ? parseColor(text) : null;
+      if (px !== null) lengths.set(px, [...(lengths.get(px) ?? []), ...names]);
+      else if (lab) colors.push({ lab, names });
+      else open.push(...names);
+    }
+    return { colors, lengths, open };
+  }
+
+  /** Whether any declaration of `token`, or of one it is built from, depends on the window or a container. */
+  private isEverFluid(token: string): boolean {
+    const known = this.everFluid.get(token);
+    if (known !== undefined) return known;
+    const seen = new Set([token]);
+    let answer = false;
+    for (const name of seen) {
+      for (const rule of this.collected.declarationsByToken.get(name) ?? []) {
+        const declared = rule.style.getPropertyValue(name);
+        answer ||= isFluid(declared);
+        for (const [, reference] of declared.matchAll(VAR_REFERENCE)) seen.add(reference!);
+      }
+      if (answer) break;
+    }
+    this.everFluid.set(token, answer);
+    return answer;
   }
 
   /** Resolve every token in the document, in this element's context. */
@@ -2323,17 +2422,20 @@ export class TokenResolver {
    * signature, so a scope with an override cannot read another scope's answer.
    */
   acrossAxis(el: Element, token: string, axis: Axis, alsoLikely?: () => Iterable<string>): Map<string, string> {
+    return this.allAcrossAxis(el, [token], axis, alsoLikely).get(token)!;
+  }
+
+  /** `acrossAxis` for several tokens. What comes back may have others in it. */
+  allAcrossAxis(el: Element, tokens: string[], axis: Axis, alsoLikely?: () => Iterable<string>): ReadonlyMap<string, Map<string, string>> {
     const { across } = this.context(el);
     let memo = across.get(axis.name);
     if (!memo) across.set(axis.name, (memo = new Map()));
-    const known = memo.get(token);
-    if (known) return known;
+    const wanted = new Set(tokens.filter((token) => !memo.has(token)));
+    if (!wanted.size) return memo;
 
-    const wanted = new Set([token]);
     for (const other of alsoLikely?.() ?? []) if (!memo.has(other)) wanted.add(other);
-    const found = this.probeAxis(el, [...wanted], axis);
-    for (const [name, values] of found) memo.set(name, values);
-    return found.get(token)!;
+    for (const [name, values] of this.probeAxis(el, [...wanted], axis)) memo.set(name, values);
+    return memo;
   }
 
   private probeAxis(el: Element, asked: string[], axis: Axis): Map<string, Map<string, string>> {

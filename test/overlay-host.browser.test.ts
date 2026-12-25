@@ -15,7 +15,7 @@ const STYLE = `
   :root { --space-1: 4px; --space-2: 8px; --brand: rgb(10, 90, 200); --bg: rgb(255, 255, 255); --fg: rgb(10, 10, 10); }
   .dark { --space-1: 4px; --bg: rgb(20, 20, 20); --fg: rgb(250, 250, 250); --brand: rgb(90, 160, 250); }
   body { margin: 0; font: 16px/1.5 sans-serif; }
-  .card { width: 200px; padding: 8px; color: rgb(10, 90, 200); background: var(--bg); }
+  .card { width: 200px; padding: 8px; color: rgb(120, 40, 160); background: var(--bg); }
   .far { position: absolute; top: 2000px; left: 40px; }
   .tall { height: 3000px; }
   dialog { width: 300px; } #inner { width: 200px; }

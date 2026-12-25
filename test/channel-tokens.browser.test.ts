@@ -169,7 +169,7 @@ describe.skipIf(!chromium)('tokens that hold channels, in a real browser', () =>
   it('does not take the output of a Tailwind 3 utility for a token', async () => {
     await open(`${SHADCN} #t { --tw-bg-opacity: 1; background-color: rgb(255 255 255 / var(--tw-bg-opacity)) }`);
     expect(await find('background-color')).toMatchObject({ ...locked, tokens: ['--background'] });
-    await open(`${SHADCN} #t { --tw-bg-opacity: 1; background-color: rgb(59 130 246 / var(--tw-bg-opacity)) }`);
+    await open(`${SHADCN} #t { --tw-bg-opacity: 1; background-color: rgb(16 130 90 / var(--tw-bg-opacity)) }`);
     expect(await find('background-color')).toMatchObject({ kind: 'untokenized' });
     await open(`${SHADCN} #t { --tw-bg-opacity: 1; background-color: hsl(var(--primary) / var(--tw-bg-opacity)) }`);
     expect(await find('background-color')).toMatchObject({ kind: 'tokenized' });

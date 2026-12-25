@@ -267,6 +267,42 @@ describe.skipIf(!chromium)('what a token is named for, in a real browser', () =>
     });
   });
 
+  /**
+   * Every colour of each system, light and dark, on three kinds of property. Nothing here has
+   * text in it, so there is only the names to go by, and they are the same in both.
+   */
+  it.each(SYSTEMS)('locks the same colours with the page in dark: %s', async (_, theme) => {
+    const colors = [...new Set(Object.values(theme).flat())].filter((value) => !value!.includes('var('));
+    const rows = colors.flatMap((value) => ['background-color', 'color', 'border-top-color'].map((prop) => [prop, value!] as const));
+    await open(css(theme) + rows.map(([prop, value], i) => `#r${i} { ${prop}: ${value}; border-style: solid }`).join(''), rows.map((_, i) => `<p id="r${i}"></p>`).join(''));
+    const judge = () =>
+      page.evaluate(
+        (props) => {
+          window.__xray!.refresh();
+          return props.map((prop, i) => window.__xray!.inspect(document.querySelector(`#r${i}`)!).findings.find((f) => f.prop === prop)! as Finding);
+        },
+        rows.map(([prop]) => prop),
+      );
+    const light = await judge();
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    const dark = await judge();
+    let agreed = 0;
+    for (const [i, row] of rows.entries()) {
+      const [locked, not] = light[i]!.kind === 'variant-locked' ? [light[i]!, dark[i]!] : [dark[i]!, light[i]!];
+      if (locked.kind !== 'variant-locked') continue;
+      if (not.kind === 'variant-locked') {
+        agreed++;
+        // Two tokens can fit, one on each side, and then each is wrong where the other is right.
+        if (not.tokens[0] === locked.tokens[0]) expect(not.variants!.wrongIn, row.join()).toEqual(locked.variants!.wrongIn);
+        continue;
+      }
+      // Either it is something else in this one, or it is text in white or black. It says so.
+      expect(not.message, row.join()).toContain(`It is ${locked.tokens[0]} at `);
+      if (not.kind !== 'literal') expect(row[0]).toBe('color');
+    }
+    expect(agreed).toBeGreaterThan(4);
+  });
+
   it('gives the same answers with the page in dark', async () => {
     const swapped = Object.fromEntries(Object.entries(SHADCN).map(([name, [light, dark]]) => [name, [dark!, light] as [string, string]]));
     await open(`${css(swapped)} #t { background: oklch(0.269 0 0); color: oklch(0.269 0 0) }`, '<p id="t"></p>');

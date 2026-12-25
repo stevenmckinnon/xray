@@ -242,6 +242,11 @@ export function pairedSurfaces(names: Iterable<string>): Set<string> {
   return out;
 }
 
+/** White, black, and what is close to either. */
+export function isCommonplace({ L, a, b }: Lab): boolean {
+  return Math.hypot(a, b) < 0.05 && (L <= 0.33 || L >= 0.9);
+}
+
 /**
  * Whether a colour is unusual enough that equalling a token with a neutral name means
  * something.
@@ -252,8 +257,9 @@ export function pairedSurfaces(names: Iterable<string>): Set<string> {
  * The exceptions are where the match is likelier to be meant: a background, which is where a
  * near-white or near-black token is used, and a line, if the token is known to be a surface.
  */
-function isTelling(prop: string, name: string, { L, a, b }: Lab, paired: ReadonlySet<string>): boolean {
-  if (Math.hypot(a, b) >= 0.05 || (L > 0.33 && L < 0.9)) return true;
+function isTelling(prop: string, name: string, lab: Lab, paired: ReadonlySet<string>): boolean {
+  if (!isCommonplace(lab)) return true;
+  const { L } = lab;
   const isPure = L > 0.995 || L < 0.02;
   if (prop === 'background-color') return !isPure || paired.has(name);
   return !isPure && /^(border|outline)-/.test(prop) && paired.has(name);

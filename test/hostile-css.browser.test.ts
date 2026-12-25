@@ -369,7 +369,9 @@ describe.skipIf(!chromium)('hostile CSS, in a real browser', () => {
       const light = await inspect('.t { color: #f0f0f0 }', '<div id="t" class="t"></div>', '#t', 'class="js dark"');
       expect(light.on('color')?.kind).toBe('variant-locked');
       await page.evaluate(() => document.documentElement.classList.remove('dark'));
-      expect((await again()).on('color')?.tokens).toEqual([]);
+      const finding = (await again()).on('color');
+      expect(finding).toMatchObject({ kind: 'untokenized', tokens: [] });
+      expect(finding?.message).toContain('It is --text-primary at dark.');
     });
 
     it('when a token is overridden in a style attribute, before or after', async () => {

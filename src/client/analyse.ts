@@ -8,10 +8,11 @@
  * are looking at the one variant where it happens to be correct.
  */
 
-import { explainColor, isPlausible, isWorthNearMiss, pairedSurfaces, rankScored, type Explanation, type Ranked } from './affinity.js';
+import { explainColor, isCommonplace, isPlausible, isWorthNearMiss, pairedSurfaces, rankScored, type Explanation, type Ranked } from './affinity.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
 import { flowOf, inlineStyle, matchedRules, mayFollowAxis, mayFollowScheme, native, ownTokens, sheetOf, specifiedValue, usuallyPhysical, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
-import { activeVariant, isSchemeAxis, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type RenderWant, type TokenIndex, type TokenResolver } from './tokens.js';
+import { activeVariant, bare, isSchemeAxis, parentOf, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type Axis, type Literal, type RenderWant, type TokenIndex, type TokenResolver, type Variant } from './tokens.js';
+import { currentScheme } from './scheme.js';
 
 import { roundColors } from '../shared/round-colors.js';
 import type { FindingKind, Severity } from '../shared/types.js';
@@ -700,27 +701,27 @@ const SAME_COLOR = 0.001;
 /** Enough for the hardcoded values of a large app, small enough not to be felt. */
 const MAX_LITERALS = 600;
 
-/** Every distinct hardcoded value in a set of stylesheets, by the property it is set on. */
-const literalsIn = new WeakMap<CollectedRule[], { prop: string; px: number | null; lab: Lab | null }[]>();
+/** Every distinct hardcoded value in a set of stylesheets. */
+const literalsIn = new WeakMap<CollectedRule[], Literal[]>();
 
 function literals(collected: Collected) {
   const known = literalsIn.get(collected.rules);
   if (known) return known;
   const seen = new Set<string>();
-  const out: { prop: string; px: number | null; lab: Lab | null }[] = [];
+  const out: Literal[] = [];
   for (const rule of collected.rules) {
     for (const { prop: written, value } of rule.declarations) {
       if (out.length >= MAX_LITERALS) break;
       if (written.startsWith('--')) continue;
+      if (seen.has(value)) continue;
       const prop = usuallyPhysical(written);
-      const key = `${prop}:${value}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
       if (IS_COLOR_PROP.has(prop)) {
         const lab = parseColor(value);
-        if (lab && lab.alpha > 0) out.push({ prop, px: null, lab });
+        if (lab && lab.alpha > 0) out.push({ lab });
+        seen.add(value);
       } else if (IS_LENGTH_PROP.has(prop) && /^[\d.]+px$/.test(value)) {
-        out.push({ prop, px: parseFloat(value), lab: null });
+        out.push({ px: parseFloat(value) });
+        seen.add(value);
       }
     }
   }
@@ -729,23 +730,13 @@ function literals(collected: Collected) {
 }
 
 /**
- * The tokens this app's hardcoded values will turn out to name, in this context.
+ * The tokens that this app's hardcoded values may turn out to name, in some variant of `axis`.
  *
- * Purely a hint to the resolver about what to probe together. It is worked out from the
- * stylesheets with the same matching the findings use, so on most pages it is every token
- * that will be asked about, but nothing depends on that.
+ * Purely a hint to the resolver about what to probe together. Worked out from the stylesheets,
+ * so on most pages it is every token that will be asked about, but nothing depends on that.
  */
-function likelyTokens(collected: Collected, index: TokenIndex): Set<string> {
-  const out = new Set<string>();
-  for (const { prop, px, lab } of literals(collected)) {
-    if (px === null) {
-      for (const name of colorMatches(prop, lab!, index).meant) out.add(name);
-      continue;
-    }
-    const ranked = lengthMatches(prop, px, index);
-    if (isPlausible(ranked)) out.add(ranked[0]!.name);
-  }
-  return out;
+function likelyTokens({ el, resolver, collected }: Scope, axis: Axis): string[] {
+  return resolver.couldBe(el, axis, literals(collected));
 }
 
 /** The tokens of a context that have another made to go on them. */
@@ -822,16 +813,19 @@ function colorMatches(
  * says so, but the author chose it, and xray has no way to know that they chose wrong.
  */
 function variantBreakdown(
-  { el, index, resolver, collected, deferProbes, wants, prop, spec }: Scope,
+  scope: Scope,
   tokens: string[],
   literal: string,
+  /** The variant the tokens hold the value in, on the only axis to look at, if that is not this one. */
+  from?: { axis: Axis; raw: string },
 ): { variants: VariantBreakdown | null; handled: string } {
+  const { el, resolver, collected, deferProbes, wants, prop, spec } = scope;
   const handled: string[] = [];
   if (tokens.length) {
-    for (const axis of resolver.axes) {
+    for (const axis of from ? [from.axis] : resolver.axes) {
       const all = tokens.map((token) => {
-        const probe = () => resolver.acrossAxis(el, token, axis, () => [...likelyTokens(collected, index), ...tokens]);
-        if (deferProbes && !resolver.hasProbed(el, token, axis)) throw new ProbeNeeded(probe);
+        const probe = () => resolver.acrossAxis(el, token, axis, () => [...likelyTokens(scope, axis), ...tokens]);
+        if (deferProbes && !resolver.hasProbed(el, [token], axis)) throw new ProbeNeeded(probe);
         return probe();
       });
       if (all.some((resolved) => new Set(resolved.values()).size < 2)) continue;
@@ -853,6 +847,8 @@ function variantBreakdown(
 
       const active = activeVariant(el, axis);
       const here = rendered?.get(active?.raw ?? '')?.get(prop) ?? null;
+      // A value the page only gives the element here was never the token's over there.
+      if (from && rendered && (here === null || !sameValue(rendered.get(from.raw)?.get(prop) ?? undefined, here))) continue;
       /** Whether the page leaves the value as it is in `raw`, where the tokens come to `values`. */
       const isLeft = (label: string, raw: string, values: string[]): boolean => {
         if (!rendered || raw === active?.raw) return true;
@@ -885,19 +881,226 @@ function variantBreakdown(
   return { variants: null, handled: handled.join('') };
 }
 
+/** A colour that would be reported as locked if the page were in another variant. */
+interface Elsewhere {
+  /** The best name for it first. */
+  tokens: string[];
+  /** Labels of the variants where it is that token. */
+  at: string[];
+  /** What the token is here. */
+  here: string;
+  variants: VariantBreakdown;
+  /** Whether that is worth mentioning and no more. */
+  isUnsure: boolean;
+}
+
+/** By theme context, then axis and value: which tokens hold the value in each variant. */
+const heldIn = new WeakMap<TokenIndex, Map<string, Map<Variant, string[]>>>();
+
+function holders(scope: Scope, axis: Axis, value: Literal): Map<Variant, string[]> {
+  const { el, resolver, deferProbes } = scope;
+  const index = resolver.index(el);
+  let known = heldIn.get(index);
+  if (!known) heldIn.set(index, (known = new Map()));
+  const key = `${axis.name} ${'px' in value ? value.px : `${value.lab.L} ${value.lab.a} ${value.lab.b} ${value.lab.alpha}`}`;
+  let out = known.get(key);
+  if (out) return out;
+
+  const isIt = (text: string) => {
+    if ('px' in value) return text.endsWith('px') && Math.abs(parseFloat(text) - value.px) < 0.001;
+    const lab = parseColor(text);
+    return !!lab && colorDistance(lab, value.lab) < SAME_COLOR;
+  };
+  out = new Map(axis.variants.map((variant) => [variant, []]));
+  const names = resolver.couldBe(el, axis, [value]);
+  const probe = () => resolver.allAcrossAxis(el, names, axis, () => likelyTokens(scope, axis));
+  if (deferProbes && !resolver.hasProbed(el, names, axis)) throw new ProbeNeeded(probe);
+  const across = probe();
+  for (const name of names) {
+    for (const [variant, there] of out) if (isIt(across.get(name)!.get(variant.raw) ?? '')) there.push(name);
+  }
+  known.set(key, out);
+  return out;
+}
+
+/** For each variant `el` is not in, the tokens that hold `value` there, and those that only do here. */
+function* otherVariants(scope: Scope, value: Literal) {
+  for (const axis of scope.resolver.axes) {
+    const active = activeVariant(scope.el, axis);
+    if (!active) continue;
+    const held = holders(scope, axis, value);
+    for (const variant of axis.variants) {
+      const there = without(held.get(variant)!, scope.own);
+      if (variant.raw === active.raw || !there.length) continue;
+      const here = held.get(axis.variants.find(({ raw }) => raw === active.raw) ?? variant)!;
+      yield { axis, active, variant, there, onlyHere: without(here, scope.own).filter((name) => !there.includes(name)) };
+    }
+  }
+}
+
+/**
+ * `variantBreakdown`, for a colour that is not known to be wrong anywhere judging by the
+ * tokens it equals here: what would be said about it in another variant?
+ *
+ * `background: #f5f5f5` that is `--muted` in light is as wrong in dark when dark is what the
+ * page is showing. Which of them that is says nothing about the declaration, so it is held
+ * to the same names and the same rules of the page from either side.
+ *
+ * A token that holds the colour in both, as Tailwind's `--color-white` does, is weighed the
+ * same in both. One that only holds it here is a second explanation: `#fff` that is
+ * `--background` in light and `--foreground` in dark is a colour of either theme, and it
+ * takes more than the names to tell which of them it was written for.
+ */
+function elsewhere(scope: Scope, literal: string, lab: Lab): Elsewhere | null {
+  const { index, own, prop } = scope;
+  let equal: string[] | null = null;
+  for (const { axis, variant, there, onlyHere } of otherVariants(scope, { lab })) {
+    equal ??= index.colors.filter((c) => !own.has(c.name) && colorDistance(lab, c.lab) < SAME_COLOR).map((c) => c.name);
+    const names = new Set([...equal.filter((name) => !onlyHere.includes(name)), ...there]);
+    const { ranked, meant } = explainColor(prop, [...names], lab, pairs(index));
+    if (!meant.length) continue;
+    const { variants } = variantBreakdown(scope, meant, literal, { axis, raw: variant.raw });
+    const here = variants?.values.find((v) => v.active);
+    if (!variants || !here?.wrong) continue;
+    return {
+      tokens: [...new Set([...meant, ...ranked.map((r) => r.name)])],
+      at: variants.values.filter((v) => sameValue(literal, v.value)).map((v) => v.label),
+      here: here.value,
+      variants,
+      isUnsure: !isOutOfPlace(scope, lab, variant, onlyHere.length > 0),
+    };
+  }
+  return null;
+}
+
+/**
+ * What to add about a length that is no token here and is one in another variant.
+ *
+ * A remark, where the same thing about a colour is a finding. A scale of lengths has the
+ * same few round numbers in it at every density, under other names: `font-size: 20px` on a
+ * page heading is `--text-h3-fontSize` in the one density nobody on that page uses. So a
+ * length that is a token somewhere else is no evidence that anybody meant that token.
+ */
+function lengthElsewhere(scope: Scope, px: number): string {
+  const { el, resolver, prop } = scope;
+  for (const { axis, active, there } of otherVariants(scope, { px })) {
+    const ranked = rankScored(prop, there);
+    if (!isPlausible(ranked)) continue;
+    const { name } = ranked[0]!;
+    const values = resolver.acrossAxis(el, name, axis);
+    const at = axis.variants.filter((v) => sameValue(fmtPx(px), values.get(v.raw))).map((v) => v.label);
+    return alsoSays(name, at, values.get(active.raw) ?? '', active.label);
+  }
+  return '';
+}
+
+/** Properties for what is drawn on a surface, and has to be seen against it. */
+const IS_CONTENT = /^(?:color|-webkit-text-fill-color|fill|stroke|caret-color|text-decoration-color)$/;
+
+/**
+ * Whether what is on the page bears out that a colour belongs to the theme of `variant`, where
+ * its being the same as a token does not settle it.
+ *
+ * It does not for white text, or black. The label of a blue button is white in every theme,
+ * and that `--foreground` is white in dark does not make it wrong in light. Nor does it for a
+ * colour with a second explanation: a black button in light is not a piece of the dark theme.
+ * What does is text that cannot be seen against what is behind it. For white and black text,
+ * so does being on a surface that is hardcoded to the same theme.
+ */
+function isOutOfPlace(scope: Scope, lab: Lab, variant: Variant, isContested: boolean): boolean {
+  const { el, index, collected, prop } = scope;
+  const isContent = IS_CONTENT.test(prop);
+  if (!isContested && !(isContent && isCommonplace(lab))) return true;
+  if (/^(?:color|-webkit-text-fill-color|background-color)$/.test(prop) && hasIllegibleText(el, prop, lab)) return true;
+  if (isContested) return false;
+  const behind = backdropOf(el);
+  const spec = behind && specifiedValue(behind.node, 'background-color', collected);
+  if (!spec || spec.value.includes('var(')) return false;
+  for (const other of otherVariants({ ...scope, el: behind.node, own: NONE }, { lab: behind.lab })) {
+    if (other.variant === variant) return explainColor('background-color', other.there, behind.lab, pairs(index)).meant.length > 0;
+  }
+  return false;
+}
+
+/** What is painted behind `el`, or null when there is no telling. */
+function backdropOf(el: Element): { node: Element; lab: Lab } | null {
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    const { backgroundImage, backgroundColor, position } = getComputedStyle(node);
+    if (backgroundImage !== 'none' || isAnimating(node)) return null;
+    const lab = parseColor(backgroundColor);
+    if (lab && lab.alpha > 0) return lab.alpha === 1 ? { node, lab } : null;
+    // Over whatever happens to be there, which need not be what it is inside.
+    if (/^(?:absolute|fixed|sticky)$/.test(position)) return null;
+  }
+  return { node: document.documentElement, lab: canvas() };
+}
+
+/** Whether some text that `el` gives its colour, or that is right on its background, cannot be read. */
+function hasIllegibleText(el: Element, prop: string, lab: Lab): boolean {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let looked = 0; looked < MAX_TEXTS && walker.nextNode(); ) {
+    const { nodeValue, parentElement } = walker.currentNode;
+    if (!parentElement || !nodeValue?.trim()) continue;
+    looked++;
+    const isVisible = native(parentElement, 'checkVisibility') as Element['checkVisibility'] | undefined;
+    if (isVisible?.call(parentElement) === false || isAnimating(parentElement)) continue;
+    const { color, webkitTextFillColor } = getComputedStyle(parentElement);
+    const text = parseColor(webkitTextFillColor || color);
+    const behind = text?.alpha === 1 ? backdropOf(parentElement) : null;
+    if (!behind || !(prop === 'background-color' ? behind.node === el : colorDistance(text!, lab) < SAME_COLOR)) continue;
+    if (contrast(text!, behind.lab) < LEGIBLE) return true;
+  }
+  return false;
+}
+
+/** On its way to other colours, perhaps, as everything is just after a change of theme. */
+const isAnimating = (el: Element) => native(el, 'getAnimations').call(el).length > 0;
+
+/** How much text to look at. Its first words are as good as the rest. */
+const MAX_TEXTS = 20;
+
+/** Less contrast than this and nobody can have meant it. White on amber, which people do mean, has 2.1. */
+const LEGIBLE = 2;
+
+/** Near enough to the ratio WCAG defines, from the lightness OKLab gives, for a colour with little chroma. */
+function contrast(a: Lab, b: Lab): number {
+  const [light, dark] = [Math.max(a.L, b.L), Math.min(a.L, b.L)];
+  return (light ** 3 + 0.05) / (dark ** 3 + 0.05);
+}
+
+/** What the browser paints behind a page that has no background of its own. */
+function canvas(): Lab {
+  const { colorScheme } = getComputedStyle(document.documentElement);
+  const isDark = colorScheme.includes('dark') && (!colorScheme.includes('light') || currentScheme() === 'dark');
+  return { L: isDark ? 0.18 : 1, a: 0, b: 0, alpha: 1 };
+}
+
+/** What to say about a colour that is a token in another variant, where that makes it wrong here. */
+function saysWrongHere(text: string, { tokens, at, here, variants }: Elsewhere): string {
+  return `${text} is ${tokens[0]} at ${listed(at)}. This is ${variants.active}, where ${tokens[0]} is ${here}: the hardcoded value is wrong here.`;
+}
+
+/** The same, where it is only worth knowing. */
+function alsoSays(token: string, at: string[], here: string, active: string | null): string {
+  return here === '' ? '' : ` It is ${token} at ${listed(at)}. This is ${active}, where ${token} is ${here}.`;
+}
+
+const listed = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
+
 /**
  * Which of `tokens` come to something else in another variant, and on which axis.
  *
  * Asked once `variantBreakdown` has found nothing sure to say, so that all it costs is
  * reading what that worked out.
  */
-function moving({ el, resolver, collected, index, deferProbes }: Scope, tokens: string[], literal: string): Map<string, string> {
+function moving(scope: Scope, tokens: string[], literal: string): Map<string, string> {
+  const { el, resolver, deferProbes } = scope;
   const out = new Map<string, string>();
   for (const axis of resolver.axes) {
     for (const token of tokens) {
       if (out.has(token)) continue;
-      const probe = () => resolver.acrossAxis(el, token, axis, () => [...likelyTokens(collected, index), ...tokens]);
-      if (deferProbes && !resolver.hasProbed(el, token, axis)) throw new ProbeNeeded(probe);
+      const probe = () => resolver.acrossAxis(el, token, axis, () => [...likelyTokens(scope, axis), ...tokens]);
+      if (deferProbes && !resolver.hasProbed(el, [token], axis)) throw new ProbeNeeded(probe);
       if ([...probe().values()].some((value) => value !== '' && !sameValue(literal, value))) out.set(token, axis.name);
     }
   }
@@ -905,8 +1108,8 @@ function moving({ el, resolver, collected, index, deferProbes }: Scope, tokens: 
 }
 
 /** Whether a computed value is the one a token resolves to, however each is written. */
-function sameValue(computed: string | undefined, token: string): boolean {
-  if (computed === undefined) return false;
+function sameValue(computed: string | undefined, token: string | undefined): boolean {
+  if (computed === undefined || token === undefined) return false;
   if (computed === token) return true;
   const [a, b] = [parseColor(computed), parseColor(token)];
   if (a && b) return colorDistance(a, b) < SAME_COLOR;
@@ -951,7 +1154,7 @@ function analyseLength(
       tokens: [],
       nearest: null,
       variants: null,
-      message: `${literal} equals ${candidates.length} token${candidates.length > 1 ? 's' : ''} by value (${candidates[0]!.name}), none of them named for this property. Most likely a coincidence.`,
+      message: `${literal} equals ${candidates.length} token${candidates.length > 1 ? 's' : ''} by value (${candidates[0]!.name}), none of them named for this property. Most likely a coincidence.${fluid ? '' : lengthElsewhere(scope, px)}`,
     };
   }
 
@@ -1033,7 +1236,7 @@ function analyseLength(
     tokens: [],
     nearest: nearest ? { ...nearest, unit: 'px' } : null,
     variants: null,
-    message: `${literal} matches no token in this context.`,
+    message: `${literal} matches no token in this context.${fluid ? '' : lengthElsewhere(scope, px)}`,
   };
 }
 
@@ -1069,6 +1272,23 @@ function analyseColor(
   const exact = [...new Set([...meant, ...candidates.map((c) => c.name)])];
   const breakdown = meant.length ? variantBreakdown(scope, meant, computedValue) : null;
 
+  const other = breakdown?.variants ? null : elsewhere(scope, computedValue, lab);
+  if (other && !other.isUnsure) {
+    const { tokens, variants } = other;
+    return {
+      prop,
+      computed: computedValue,
+      specified: spec,
+      kind: 'variant-locked',
+      severity: 'high',
+      tokens,
+      nearest: null,
+      variants,
+      message: saysWrongHere(text, other),
+    };
+  }
+  const also = other ? alsoSays(other.tokens[0]!, other.at, other.here, other.variants.active) : '';
+
   if (candidates.length && basis !== 'named' && !breakdown?.variants) {
     return {
       prop,
@@ -1079,7 +1299,7 @@ function analyseColor(
       tokens: exact.slice(0, 3),
       nearest: null,
       variants: null,
-      message: unsure(text, exact[0]!, basis, meant.length > 1 ? moving(scope, meant, computedValue) : new Map(), meant) + (breakdown?.handled ?? ''),
+      message: unsure(text, exact[0]!, basis, meant.length > 1 ? moving(scope, meant, computedValue) : new Map(), meant) + (breakdown?.handled ?? '') + also,
     };
   }
 
@@ -1110,7 +1330,7 @@ function analyseColor(
       tokens: exact,
       nearest: null,
       variants: null,
-      message: `${text} is exactly ${exact[0]}.${handled}`,
+      message: `${text} is exactly ${exact[0]}.${handled}${also}`,
     };
   }
 
@@ -1126,7 +1346,7 @@ function analyseColor(
       tokens: [],
       nearest: { name: nearest.name, value: nearest.value, delta: nearest.delta, unit: 'ΔE' },
       variants: null,
-      message: `${text} is perceptually ${nearest.delta.toFixed(3)} from ${nearest.name} (${nearest.value}): near enough that nobody will see the difference, far enough to dodge every theme.`,
+      message: `${text} is perceptually ${nearest.delta.toFixed(3)} from ${nearest.name} (${nearest.value}): near enough that nobody will see the difference, far enough to dodge every theme.${also}`,
     };
   }
 
@@ -1139,6 +1359,6 @@ function analyseColor(
     tokens: [],
     nearest: nearest && { name: nearest.name, value: nearest.value, delta: nearest.delta, unit: 'ΔE' },
     variants: null,
-    message: `${text} matches no colour token${nearest ? `; nearest is ${nearest.name} at ΔE ${nearest.delta.toFixed(3)}` : ''}.`,
+    message: `${text} matches no colour token${nearest ? `; nearest is ${nearest.name} at ΔE ${nearest.delta.toFixed(3)}` : ''}.${also}`,
   };
 }

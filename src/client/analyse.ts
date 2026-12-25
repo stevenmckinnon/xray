@@ -818,9 +818,10 @@ function variantBreakdown(
   literal: string,
   /** The variant the tokens hold the value in, on the only axis to look at, if that is not this one. */
   from?: { axis: Axis; raw: string },
-): { variants: VariantBreakdown | null; handled: string } {
+): { variants: VariantBreakdown | null; handled: string; themed: Themed | null } {
   const { el, resolver, collected, deferProbes, wants, prop, spec } = scope;
   const handled: string[] = [];
+  let themed: Themed | null = null;
   if (tokens.length) {
     for (const axis of from ? [from.axis] : resolver.axes) {
       const all = tokens.map((token) => {
@@ -836,7 +837,7 @@ function variantBreakdown(
       let rendered: ReturnType<TokenResolver['renderedAcross']> | null = null;
       if (isSchemeAxis(axis) ? mayFollowScheme(el, prop, spec, collected) : mayFollowAxis(el, prop, collected, axis.variants)) {
         if (deferProbes && !resolver.hasRendered(el, axis, prop)) {
-          const want = wants.find((w) => w.axis === axis);
+          const want = wants.find((w) => w.axis === axis && w.el === el);
           if (want) want.props.push(prop);
           else wants.push({ el, axis, props: [prop] });
           continue;
@@ -875,10 +876,30 @@ function variantBreakdown(
       });
       const wrongIn = values.filter((v) => v.wrong).map((v) => v.label);
       if (!wrongIn.length) continue;
-      return { variants: { axis: axis.name, values, active: active?.label ?? null, wrongIn }, handled: '' };
+      const variants = { axis: axis.name, values, active: active?.label ?? null, wrongIn };
+      // `elsewhere` judges those from the base variant, to say the same in both.
+      const base = !from && IS_COLOR_PROP.has(prop) ? baseOf(axis) : undefined;
+      if (!base || base.raw === active?.raw) return { variants, handled: '', themed: null };
+      if (values.some((v) => v.raw === base.raw && !sameValue(literal, v.value))) themed ??= { tokens, axis, variants };
     }
   }
-  return { variants: null, handled: handled.join('') };
+  return { variants: null, handled: handled.join(''), themed };
+}
+
+const baseOf = (axis: Axis) => axis.variants.find((v) => v.kind === 'base');
+
+/**
+ * A colour that is a token in some variant of `axis`, and not in the base one.
+ *
+ * A code block that is dark in every theme is written in the colours of the dark theme, and
+ * so is a footer. That such a colour differs from the token at base is what its author wanted
+ * as often as not, so it is mentioned and not called wrong.
+ */
+interface Themed {
+  /** The best name for it first. */
+  tokens: string[];
+  axis: Axis;
+  variants: VariantBreakdown;
 }
 
 /** A colour that would be reported as locked if the page were in another variant. */
@@ -887,8 +908,8 @@ interface Elsewhere {
   tokens: string[];
   /** Labels of the variants where it is that token. */
   at: string[];
-  /** What the token is here. */
-  here: string;
+  /** What the token is here, or null where it is no different. */
+  here: string | null;
   variants: VariantBreakdown;
   /** Whether that is worth mentioning and no more. */
   isUnsure: boolean;
@@ -946,31 +967,42 @@ function* otherVariants(scope: Scope, value: Literal) {
  * page is showing. Which of them that is says nothing about the declaration, so it is held
  * to the same names and the same rules of the page from either side.
  *
+ * On an axis with a base variant, what the colour is there decides. Equal to a token at base,
+ * it is `other`, whichever variant is showing. Equal to one only in some other variant, it is
+ * `themed`, which says so and calls nothing wrong.
+ *
  * A token that holds the colour in both, as Tailwind's `--color-white` does, is weighed the
  * same in both. One that only holds it here is a second explanation: `#fff` that is
  * `--background` in light and `--foreground` in dark is a colour of either theme, and it
  * takes more than the names to tell which of them it was written for.
  */
-function elsewhere(scope: Scope, literal: string, lab: Lab): Elsewhere | null {
+function elsewhere(scope: Scope, literal: string, lab: Lab): { other: Elsewhere | null; themed: Themed | null; unnamed: Unnamed | null } {
   const { index, own, prop } = scope;
   let equal: string[] | null = null;
-  for (const { axis, variant, there, onlyHere } of otherVariants(scope, { lab })) {
+  let other: Elsewhere | null = null;
+  let themed: Themed | null = null;
+  let unnamed: Unnamed | null = null;
+  for (const { axis, active, variant, there, onlyHere } of otherVariants(scope, { lab })) {
     equal ??= index.colors.filter((c) => !own.has(c.name) && colorDistance(lab, c.lab) < SAME_COLOR).map((c) => c.name);
     const names = new Set([...equal.filter((name) => !onlyHere.includes(name)), ...there]);
-    const { ranked, meant } = explainColor(prop, [...names], lab, pairs(index));
+    const { ranked, basis, meant } = explainColor(prop, [...names], lab, pairs(index));
+    const base = baseOf(axis);
+    if (basis !== 'named' && base) unnamed ??= { name: (meant[0] ?? ranked[0]?.name)!, at: variant.label, basis };
     if (!meant.length) continue;
     const { variants } = variantBreakdown(scope, meant, literal, { axis, raw: variant.raw });
-    const here = variants?.values.find((v) => v.active);
-    if (!variants || !here?.wrong) continue;
-    return {
-      tokens: [...new Set([...meant, ...ranked.map((r) => r.name)])],
-      at: variants.values.filter((v) => sameValue(literal, v.value)).map((v) => v.label),
-      here: here.value,
-      variants,
-      isUnsure: !isOutOfPlace(scope, lab, variant, onlyHere.length > 0),
-    };
+    if (!variants) continue;
+    const tokens = [...new Set([...meant, ...ranked.map((r) => r.name)])];
+    const here = variants.values.find((v) => v.active);
+    const at = variants.values.filter((v) => sameValue(literal, v.value)).map((v) => v.label);
+    // What a colour is in the base variant decides, wherever it is seen from.
+    if (base && variant.raw === base.raw) return { other: { tokens, at, here: here?.wrong ? here.value : null, variants, isUnsure: false }, themed: null, unnamed: null };
+    if (base) {
+      if (base.raw === active.raw ? here?.wrong : variants.values.some((v) => v.raw === base.raw && v.wrong)) themed ??= { tokens, axis, variants };
+    } else if (here?.wrong) {
+      other ??= { tokens, at, here: here.value, variants, isUnsure: !isOutOfPlace(scope, lab, variant, onlyHere.length > 0) };
+    }
   }
-  return null;
+  return { other, themed, unnamed };
 }
 
 /**
@@ -992,6 +1024,167 @@ function lengthElsewhere(scope: Scope, px: number): string {
     return alsoSays(name, at, values.get(active.raw) ?? '', active.label);
   }
   return '';
+}
+
+/** A colour that equals a token in another variant, none of them with a name that says it was meant. */
+interface Unnamed {
+  name: string;
+  at: string;
+  basis: Explanation['basis'];
+}
+
+/** Whether a token that is close to `lab` here is not at base, on some axis that moves it. */
+function isNearElsewhereOnly(scope: Scope, token: string, lab: Lab, tolerance: number): boolean {
+  const { el, resolver, deferProbes } = scope;
+  return resolver.axes.some((axis) => {
+    const base = baseOf(axis);
+    if (!base || activeVariant(el, axis)?.raw === base.raw) return false;
+    const probe = () => resolver.acrossAxis(el, token, axis, () => likelyTokens(scope, axis));
+    if (deferProbes && !resolver.hasProbed(el, [token], axis)) throw new ProbeNeeded(probe);
+    const there = parseColor(probe().get(base.raw) ?? '');
+    return !!there && colorDistance(there, lab) > tolerance;
+  });
+}
+
+/** The nearest element, `el` included, that paints a background, and that background as written. */
+function surfaceOf(el: Element, collected: Collected): { node: Element; written: Written } | null {
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    const computed = getComputedStyle(node);
+    const { backgroundImage: image, backgroundColor } = computed;
+    const isColored = (parseColor(backgroundColor)?.alpha ?? 0) > 0;
+    if (image === 'none' && !isColored) continue;
+    // A gradient hides the colour under it. A picture need not: it may be the arrow of a select.
+    const prop = !isColored || image.includes('gradient(') ? 'background-image' : 'background-color';
+    const spec = specifiedValue(node, prop, collected);
+    const value = computed.getPropertyValue(prop);
+    // Nobody's that can be seen, so there is nothing to know about it.
+    if (!spec || isRefuted(node, prop, spec, computed, value)) return null;
+    return { node, written: { prop, spec, value, text: spec.value.includes('var(') ? (hardcodedIn(node, spec, computed, value, collected) ?? spec.value) : spec.value } };
+  }
+  return null;
+}
+
+/** One declaration, as it was written and as it came out. */
+interface Written {
+  prop: string;
+  spec: SpecifiedValue;
+  value: string;
+  /** What it says once variables of its own are filled in. Holds a `var()` only if a token decides it. */
+  text: string;
+}
+
+/**
+ * Whether a colour sits on a background that was hardcoded along with it, and that is not
+ * locked itself.
+ *
+ * The two are then one pair, the same in every theme, and nothing about the theme can part
+ * them: the white label of a green button is not wrong for being `--background` as well. A
+ * background that the page's own rules change with the theme is no such thing.
+ *
+ * Asked only where the axis has a base variant, as `elsewhere` asks what a colour is there.
+ */
+function isOnFixedSurface(scope: Scope, axisName: string, options: AnalyseOptions): boolean {
+  const { el, prop, collected, resolver, deferProbes, wants } = scope;
+  const axis = resolver.axes.find(({ name }) => name === axisName);
+  if (prop === 'background-color' || !axis || !baseOf(axis)) return false;
+  const surface = surfaceOf(el, collected);
+  if (!surface) return false;
+  const { node, written } = surface;
+  if (written.text.includes('var(') || SCHEME_DEPENDENT.test(written.text) || /currentcolor/i.test(written.text)) return false;
+
+  if (mayFollow(node, written, axis, collected)) {
+    if (deferProbes && !resolver.hasRendered(node, axis, written.prop)) {
+      wants.push({ el: node, axis, props: [written.prop] });
+      return true; // To be asked again.
+    }
+    const values = [...resolver.renderedAcross(node, axis, [written.prop]).values()].map((of) => of.get(written.prop));
+    if (values.some((value) => value && !sameValue(value, values[0] ?? undefined))) return false;
+  }
+  if (written.prop !== 'background-color') return true;
+  if (deferProbes && !resolver.hasIndex(node)) throw new ProbeNeeded(() => resolver.index(node));
+  const on: Scope = { ...scope, el: node, index: resolver.index(node), own: ownTokens(node, written.spec), prop: written.prop, spec: written.spec };
+  return analyseColor(written.prop, written.value, written.spec, written.text, on, options)?.kind !== 'variant-locked';
+}
+
+/** Whether some rule of the page's own may give `el` another value for a property in another variant. */
+function mayFollow(el: Element, { prop, spec }: Pick<Written, 'prop' | 'spec'>, axis: Axis, collected: Collected): boolean {
+  return isSchemeAxis(axis) ? mayFollowScheme(el, prop, spec, collected) : mayFollowAxis(el, prop, collected, axis.variants);
+}
+
+/** Where text cannot be read for a colour being hardcoded: in which variants, and against what. */
+interface Unreadable {
+  token: string;
+  /** What that token is in the first of them. */
+  value: string;
+  labels: string[];
+}
+
+/**
+ * The variants in which text cannot be read, because the colour in `scope` is hardcoded and
+ * the one it is seen with is a token.
+ *
+ * Worked out from what that token is in each, so that it does not matter which one the page
+ * is in. Only where both are sure to be what they are now in all of them: anything that the
+ * page's own rules may change with the theme, or may not show there, is left alone.
+ */
+function unreadableIn(scope: Scope, lab: Lab, axis: Axis): Unreadable | null {
+  const { el, prop, resolver, collected, deferProbes } = scope;
+  const isBackground = prop === 'background-color';
+  if (lab.alpha !== 1 || !(isBackground || /^(?:color|-webkit-text-fill-color)$/.test(prop)) || mayFollow(el, scope, axis, collected)) return null;
+  for (const { text, behind } of textsIn(el)) {
+    if (isBackground ? behind.node !== el : colorDistance(text.lab, lab) >= SAME_COLOR) continue;
+    const partner = isBackground ? colourOf(text.node, collected) : surfaceOf(text.node, collected);
+    if (!partner || (!isBackground && partner.node !== behind.node)) continue;
+    // Text further in that is this colour by another declaration is not this one's doing.
+    if (!isBackground && colourOf(text.node, collected)?.node !== el) continue;
+    const { node, written } = partner;
+    if (written.prop === 'background-image' || !written.text.includes('var(') || mayFollow(node, written, axis, collected)) continue;
+    const { used, defaulted, dropped } = resolveRefs(node, written.text);
+    const token = used[0];
+    if (!token || used.length > 1 || defaulted.length || dropped.length) continue;
+    const probe = () => resolver.acrossAxis(node, token, axis, () => likelyTokens(scope, axis));
+    if (deferProbes && !resolver.hasProbed(node, [token], axis)) throw new ProbeNeeded(probe);
+    const values = probe();
+    // The token and nothing else, such as half of it.
+    if (!sameValue(written.value, values.get(activeVariant(node, axis)?.raw ?? ''))) continue;
+    const labels: string[] = [];
+    let value = '';
+    for (const variant of axis.variants) {
+      const there = parseColor(values.get(variant.raw) ?? '');
+      if (there?.alpha !== 1 || contrast(there, lab) >= LEGIBLE) continue;
+      labels.push(variant.label);
+      value ||= values.get(variant.raw)!;
+    }
+    // One that cannot be read in any is not the theme's doing.
+    if (labels.length && labels.length < axis.variants.length && isShownThroughout(text.node, axis, collected)) return { token, value, labels };
+  }
+  return null;
+}
+
+/** The declaration an element's text colour comes from, its own or inherited. */
+function colourOf(el: Element, collected: Collected): { node: Element; written: Written } | null {
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    const spec = specifiedValue(node, 'color', collected);
+    if (!spec || /^(?:inherit|unset|currentcolor)$/i.test(spec.value)) continue;
+    const computed = getComputedStyle(node);
+    const value = computed.color;
+    if (isRefuted(node, 'color', spec, computed, value)) return null;
+    // Something in between that cannot be seen has had a say.
+    if (!sameValue(getComputedStyle(el).webkitTextFillColor || getComputedStyle(el).color, value)) return null;
+    return { node, written: { prop: 'color', spec, value, text: spec.value.includes('var(') ? (hardcodedIn(node, spec, computed, value, collected) ?? spec.value) : spec.value } };
+  }
+  return null;
+}
+
+/** Whether no rule of the page's own may hide `el` in some variant. */
+function isShownThroughout(el: Element, axis: Axis, collected: Collected): boolean {
+  for (let node: Element | null = el; node; node = parentOf(node)) {
+    for (const prop of ['display', 'visibility', 'opacity']) {
+      const spec = specifiedValue(node, prop, collected);
+      if (spec ? mayFollow(node, { prop, spec }, axis, collected) : !isSchemeAxis(axis) && mayFollowAxis(node, prop, collected, axis.variants)) return false;
+    }
+  }
+  return true;
 }
 
 /** Properties for what is drawn on a surface, and has to be seen against it. */
@@ -1037,20 +1230,27 @@ function backdropOf(el: Element): { node: Element; lab: Lab } | null {
 
 /** Whether some text that `el` gives its colour, or that is right on its background, cannot be read. */
 function hasIllegibleText(el: Element, prop: string, lab: Lab): boolean {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-  for (let looked = 0; looked < MAX_TEXTS && walker.nextNode(); ) {
-    const { nodeValue, parentElement } = walker.currentNode;
-    if (!parentElement || !nodeValue?.trim()) continue;
-    looked++;
-    const isVisible = native(parentElement, 'checkVisibility') as Element['checkVisibility'] | undefined;
-    if (isVisible?.call(parentElement) === false || isAnimating(parentElement)) continue;
-    const { color, webkitTextFillColor } = getComputedStyle(parentElement);
-    const text = parseColor(webkitTextFillColor || color);
-    const behind = text?.alpha === 1 ? backdropOf(parentElement) : null;
-    if (!behind || !(prop === 'background-color' ? behind.node === el : colorDistance(text!, lab) < SAME_COLOR)) continue;
-    if (contrast(text!, behind.lab) < LEGIBLE) return true;
+  for (const { text, behind } of textsIn(el)) {
+    if (!(prop === 'background-color' ? behind.node === el : colorDistance(text.lab, lab) < SAME_COLOR)) continue;
+    if (contrast(text.lab, behind.lab) < LEGIBLE) return true;
   }
   return false;
+}
+
+/** The first of the text in `el` that shows, and what is behind each. */
+function* textsIn(el: Element): Generator<{ text: { node: Element; lab: Lab }; behind: { node: Element; lab: Lab } }> {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let looked = 0; looked < MAX_TEXTS && walker.nextNode(); ) {
+    const { nodeValue, parentElement: node } = walker.currentNode;
+    if (!node || !nodeValue?.trim()) continue;
+    looked++;
+    const isVisible = native(node, 'checkVisibility') as Element['checkVisibility'] | undefined;
+    if (isVisible?.call(node) === false || isAnimating(node)) continue;
+    const { color, webkitTextFillColor } = getComputedStyle(node);
+    const lab = parseColor(webkitTextFillColor || color);
+    const behind = lab?.alpha === 1 ? backdropOf(node) : null;
+    if (behind) yield { text: { node, lab: lab! }, behind };
+  }
 }
 
 /** On its way to other colours, perhaps, as everything is just after a change of theme. */
@@ -1077,12 +1277,24 @@ function canvas(): Lab {
 
 /** What to say about a colour that is a token in another variant, where that makes it wrong here. */
 function saysWrongHere(text: string, { tokens, at, here, variants }: Elsewhere): string {
+  if (here === null) return saysLocked(text, tokens[0]!, variants);
   return `${text} is ${tokens[0]} at ${listed(at)}. This is ${variants.active}, where ${tokens[0]} is ${here}: the hardcoded value is wrong here.`;
 }
 
+/** What to say about a colour that is a token in some other variant than the base one. */
+function saysThemed(text: string, { tokens, axis, variants }: Themed): string {
+  const at = variants.values.filter((v) => sameValue(text, v.value)).map((v) => v.label);
+  return `${text} is ${tokens[0]} at ${listed(at)}, not at ${baseOf(axis)?.label}.`;
+}
+
+/** What to say about a colour that is a token here, and is wrong in some other variant. */
+function saysLocked(text: string, token: string, { active, axis, wrongIn }: VariantBreakdown): string {
+  return `${text} is ${token} at ${active ?? 'the current variant'} only. That token changes with ${axis}: hardcoding it breaks ${wrongIn.join(', ')}.`;
+}
+
 /** The same, where it is only worth knowing. */
-function alsoSays(token: string, at: string[], here: string, active: string | null): string {
-  return here === '' ? '' : ` It is ${token} at ${listed(at)}. This is ${active}, where ${token} is ${here}.`;
+function alsoSays(token: string, at: string[], here: string | null, active: string | null): string {
+  return !here ? '' : ` It is ${token} at ${listed(at)}. This is ${active}, where ${token} is ${here}.`;
 }
 
 const listed = (names: string[]) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
@@ -1272,24 +1484,49 @@ function analyseColor(
   const exact = [...new Set([...meant, ...candidates.map((c) => c.name)])];
   const breakdown = meant.length ? variantBreakdown(scope, meant, computedValue) : null;
 
-  const other = breakdown?.variants ? null : elsewhere(scope, computedValue, lab);
-  if (other && !other.isUnsure) {
-    const { tokens, variants } = other;
+  const { other, themed: there, unnamed } = breakdown?.variants ? { other: null, themed: null, unnamed: null } : elsewhere(scope, computedValue, lab);
+  const locked = breakdown?.variants
+    ? { tokens: exact, variants: breakdown.variants, message: saysLocked(text, exact[0]!, breakdown.variants) }
+    : other && !other.isUnsure
+      ? { tokens: other.tokens, variants: other.variants, message: saysWrongHere(text, other) }
+      : null;
+  const finding = { prop, computed: computedValue, specified: spec, nearest: null };
+  if (locked) {
+    const { tokens, variants, message } = locked;
+    if (!isOnFixedSurface(scope, variants.axis, options)) return { ...finding, kind: 'variant-locked', severity: 'high', tokens, variants, message };
+    const at = variants.values.filter((v) => sameValue(computedValue, v.value)).map((v) => v.label);
     return {
-      prop,
-      computed: computedValue,
-      specified: spec,
+      ...finding,
+      kind: 'literal',
+      severity: 'low',
+      tokens,
+      variants: null,
+      message: `${text} is ${tokens[0]} at ${listed(at)}. The background behind it is hardcoded too, so the two stay together in every theme.`,
+    };
+  }
+
+  const themed = breakdown?.themed ?? there;
+  if (themed) {
+    const { tokens, axis, variants } = themed;
+    const unreadable = unreadableIn(scope, lab, axis);
+    if (!unreadable) {
+      return { ...finding, kind: 'literal', severity: 'low', tokens, variants: null, message: `${saysThemed(text, themed)} If it should follow the theme, use the token.` };
+    }
+    const { token, value, labels } = unreadable;
+    const is = `is ${token}, ${value}, and`;
+    const why = prop === 'background-color' ? `the text on it ${is} cannot be read` : `the background behind it ${is} it cannot be read`;
+    return {
+      ...finding,
       kind: 'variant-locked',
       severity: 'high',
       tokens,
-      nearest: null,
-      variants,
-      message: saysWrongHere(text, other),
+      variants: { ...variants, wrongIn: labels, values: variants.values.map((v) => ({ ...v, wrong: labels.includes(v.label) })) },
+      message: `${saysThemed(text, themed)} At ${labels[0]} ${why}.`,
     };
   }
   const also = other ? alsoSays(other.tokens[0]!, other.at, other.here, other.variants.active) : '';
 
-  if (candidates.length && basis !== 'named' && !breakdown?.variants) {
+  if (candidates.length && basis !== 'named') {
     return {
       prop,
       computed: computedValue,
@@ -1304,39 +1541,12 @@ function analyseColor(
   }
 
   if (breakdown) {
-    const { variants, handled } = breakdown;
-    if (variants) {
-      const correctIn = variants.active ?? 'the current variant';
-      return {
-        prop,
-        computed: computedValue,
-        specified: spec,
-        kind: 'variant-locked',
-        severity: 'high',
-        tokens: exact,
-        nearest: null,
-        variants,
-        message:
-          `${text} is ${exact[0]} at ${correctIn} only. ` +
-          `That token changes with ${variants.axis}: hardcoding it breaks ${variants.wrongIn.join(', ')}.`,
-      };
-    }
-    return {
-      prop,
-      computed: computedValue,
-      specified: spec,
-      kind: 'literal',
-      severity: 'low',
-      tokens: exact,
-      nearest: null,
-      variants: null,
-      message: `${text} is exactly ${exact[0]}.${handled}${also}`,
-    };
+    return { ...finding, kind: 'literal', severity: 'low', tokens: exact, variants: null, message: `${text} is exactly ${exact[0]}.${breakdown.handled}${also}` };
   }
 
   // Held to the same standard as an exact match. Every page has a dozen near-whites, and
   // being next to `--chart-grid-line` says nothing about what a background was meant to be.
-  if (nearest?.meant && nearest.delta <= options.colorTolerance) {
+  if (nearest?.meant && nearest.delta <= options.colorTolerance && !isNearElsewhereOnly(scope, nearest.name, lab, options.colorTolerance)) {
     return {
       prop,
       computed: computedValue,
@@ -1348,6 +1558,11 @@ function analyseColor(
       variants: null,
       message: `${text} is perceptually ${nearest.delta.toFixed(3)} from ${nearest.name} (${nearest.value}): near enough that nobody will see the difference, far enough to dodge every theme.${also}`,
     };
+  }
+
+  if (unnamed) {
+    const { name, at, basis } = unnamed;
+    return { ...finding, kind: 'literal', severity: 'low', tokens: [name], variants: null, message: unsure(text, `${name} at ${at}`, basis, new Map(), []) };
   }
 
   return {

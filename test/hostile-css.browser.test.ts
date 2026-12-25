@@ -165,7 +165,7 @@ describe.skipIf(!chromium)('hostile CSS, in a real browser', () => {
   it('light-dark(): sees that a token written with it changes with the mode', async () => {
     const { on } = await inspect(
       `:root { color-scheme: light; --panel-background: light-dark(#eeeeee, #222222) } html.dark { color-scheme: dark }
-       .t { background-color: #222222 }`,
+       .t { background-color: #eeeeee }`,
       '<div id="t" class="t"></div>',
       '#t',
       'class="dark"',
@@ -202,7 +202,7 @@ describe.skipIf(!chromium)('hostile CSS, in a real browser', () => {
   });
 
   it('an element that renders no children is still compared across variants', async () => {
-    const { on } = await inspect(`.t { padding: 4px; color: #f0f0f0 }`, '<div class="compact"><input id="t" class="t"></div>', '#t', 'class="dark"');
+    const { on } = await inspect(`.t { padding: 4px; color: #141414 }`, '<div class="compact"><input id="t" class="t"></div>', '#t', 'class="dark"');
     expect(on('color')).toMatchObject({ kind: 'variant-locked', tokens: ['--text-primary'] });
     expect(on('padding')).toMatchObject({ kind: 'variant-locked', tokens: ['--space-100'] });
   });
@@ -366,12 +366,12 @@ describe.skipIf(!chromium)('hostile CSS, in a real browser', () => {
 
   describe('answers that must not go stale', () => {
     it('when the app changes its own theme', async () => {
-      const light = await inspect('.t { color: #f0f0f0 }', '<div id="t" class="t"></div>', '#t', 'class="js dark"');
-      expect(light.on('color')?.kind).toBe('variant-locked');
+      const light = await inspect('.t { color: #141414 }', '<div id="t" class="t"></div>', '#t', 'class="js dark"');
+      expect(light.on('color')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark' } });
       await page.evaluate(() => document.documentElement.classList.remove('dark'));
       const finding = (await again()).on('color');
-      expect(finding).toMatchObject({ kind: 'untokenized', tokens: [] });
-      expect(finding?.message).toContain('It is --text-primary at dark.');
+      expect(finding).toMatchObject({ kind: 'variant-locked', variants: { active: 'base' } });
+      expect(finding?.message).toContain('is --text-primary at base only.');
     });
 
     it('when a token is overridden in a style attribute, before or after', async () => {

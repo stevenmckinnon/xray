@@ -138,18 +138,18 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
       ['a component with a theme in its name', `${ROOT} .card-theme-blue { --card-bg: #def; --card-fg: #024; --card-bd: #9cf } .card-theme-pink { --card-bg: #fde; --card-fg: #402; --card-bd: #f9c }
         .title { color: var(--card-fg) } .body { background: var(--card-bg) }`,
         `<div class="card card-theme-blue"><p class="body" id="t" style="${INFO}">x</p></div>`, DARK_AXIS, null],
-      ['a callout in a dark theme, against the theme', `${ROOT} ${CALLOUT} ${PARTS}`, callout('background-color: #111'), DARK_AXIS, ['base'], 'class="dark"'],
+      ['a callout in a dark theme, against the theme', `${ROOT} ${CALLOUT} ${PARTS}`, callout('background-color: #fff'), DARK_AXIS, ['dark'], 'class="dark"'],
       ['a callout with dark colours of its own', `${ROOT} ${CALLOUT} .dark .callout-info { --callout-bg: #024; --callout-fg: #def; --callout-bd: #036 }
         .dark .callout-warn { --callout-bg: #420; --callout-fg: #fed; --callout-bd: #630 } ${PARTS}`, callout(INFO), DARK_AXIS, ['dark']],
 
       ['.theme-dark on a section', `:root { ${LIGHT} } .theme-dark { ${DARK} } ${CARD}`,
-        '<p>x</p><p>x</p><p>x</p><section class="theme-dark"><p id="t" style="background-color: #111">x</p></section>', { 'theme-dark': ['base', 'theme-dark'] }, ['base']],
+        '<p>x</p><p>x</p><p>x</p><section class="theme-dark"><p id="t" style="background-color: #fff">x</p></section>', { 'theme-dark': ['base', 'theme-dark'] }, ['theme-dark']],
       ['a light section and a dark one', `.theme-light { ${LIGHT} } .theme-dark { ${DARK} } ${CARD}`,
         '<section class="theme-light"><p id="t" style="background-color: #fff">x</p></section><section class="theme-dark"><p>x</p></section>', { theme: ['dark', 'light'] }, ['dark']],
       ['[data-theme] on a preview', `[data-theme=ocean] { ${LIGHT} } [data-theme=forest] { ${DARK} } ${CARD}`,
         '<p>x</p><p>x</p><div data-theme="ocean"><p id="t" style="background-color: #fff">x</p></div>', { theme: ['forest', 'ocean'] }, ['forest']],
       ['[data-bs-theme] on any element', `:root, [data-bs-theme=light] { ${LIGHT} } [data-bs-theme=dark] { ${DARK} } ${CARD}`,
-        '<p>x</p><p>x</p><div data-bs-theme="dark"><p id="t" style="background-color: #111">x</p></div>', { 'bs-theme': ['base', 'dark', 'light'] }, ['base', 'light']],
+        '<p>x</p><p>x</p><div data-bs-theme="dark"><p id="t" style="background-color: #fff">x</p></div>', { 'bs-theme': ['base', 'dark', 'light'] }, ['dark']],
       ['a density on a toolbar', `:root { ${ROOMY} } .compact { ${TIGHT} } .tool { padding-top: var(--space-100) }`,
         '<p>x</p><p>x</p><p>x</p><div class="compact"><button class="tool" id="t" style="background-color: red">x</button></div>', { compact: ['base', 'compact'] }, null],
       ['a Salt density beside a theme', `${ROOT} .salt-density-high { --salt-spacing: 4px; --salt-size-base: 20px; --salt-curve: 2px } .salt-density-low { --salt-spacing: 12px; --salt-size-base: 36px; --salt-curve: 6px }
@@ -303,7 +303,7 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
       ['theme first', `${compact} ${dark}`],
       ['density first', `${dark} ${compact}`],
     ])('are two axes when one element has both: %s', async (order, rules) => {
-      const [background, space] = [order === 'theme first' ? '#111' : '#fafafa', '4px'];
+      const [background, space] = [order === 'theme first' ? '#fafafa' : '#111', '4px'];
       await open(
         `:root { ${LIGHT} ${ROOMY} } ${rules} ${CARD} #t { background-color: ${background}; padding-top: ${space} }`,
         '<div class="card" id="t">x</div>',
@@ -314,7 +314,7 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
       expect(padding).toMatchObject({ kind: 'variant-locked', variants: { axis: 'compact', active: 'compact', wrongIn: ['base'] } });
       // Whichever is declared last decides, and it is the other that makes no difference.
       const decides = order === 'theme first' ? 'dark' : 'compact';
-      expect(await find('background-color')).toMatchObject({ variants: { axis: decides, active: decides, wrongIn: ['base'] } });
+      expect(await find('background-color')).toMatchObject({ variants: { axis: decides, active: decides, wrongIn: [decides] } });
     });
 
     it('are two axes when a selector asks for both of one element', async () => {
@@ -352,8 +352,8 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
       expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: 'base' } });
       await page.close();
 
-      await open(`${css} #t { background-color: #111 }`, '<div id="t">x</div>', attrs);
-      expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark', wrongIn: ['base'] } });
+      await open(`${css} #t { background-color: #fff }`, '<div id="t">x</div>', attrs);
+      expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark', wrongIn: expect.arrayContaining(['dark']) } });
     });
 
     it('on something inside the page', async () => {
@@ -372,8 +372,8 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
       expect(await dismissed()).toEqual([]);
       await page.close();
 
-      await open(`${THEME} #t { background-color: #111 }`, '<div id="t">x</div>', 'class="dark"', { axes: [axis] });
-      expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark', wrongIn: ['base'] } });
+      await open(`${THEME} #t { background-color: #fff }`, '<div id="t">x</div>', 'class="dark"', { axes: [axis] });
+      expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark', wrongIn: ['dark'] } });
     });
 
     it('says so when nothing on the page is written against one', async () => {

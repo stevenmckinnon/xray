@@ -54,8 +54,8 @@ describe.skipIf(!chromium)('tokens that hold channels, in a real browser', () =>
   });
 
   it('are read the same way with the page in dark', async () => {
-    await open(`${SHADCN} #t { background: hsl(240 10% 3.9%); color: hsl(0 0% 98%) }`, 'class="dark"');
-    expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', tokens: ['--background'], variants: { active: 'dark', wrongIn: ['base'] } });
+    await open(`${SHADCN} #t { background: #fff; color: hsl(240 10% 3.9%) }`, 'class="dark"');
+    expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', tokens: ['--background'], variants: { active: 'dark', wrongIn: ['dark'] } });
     expect(await find('color')).toMatchObject({ kind: 'variant-locked', tokens: ['--foreground'] });
   });
 

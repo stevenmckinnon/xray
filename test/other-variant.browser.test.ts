@@ -92,10 +92,24 @@ describe.skipIf(!chromium)('the other variants of a page, in a real browser', ()
     expect((await find()).message).toContain('is --muted at base only.');
   });
 
-  it('and with a dark value on a light one', async () => {
+  it('and leaves alone the colours of dark, from either side', async () => {
     await open(`${THEME} #t { background: #222; border: 1px solid #333; color: #aaa }`, '<div id="t">x</div>');
-    for (const [prop, token] of [['background-color', '--muted'], ['border-color', '--border'], ['color', '--muted-foreground']] as const) {
-      expect(await find(prop)).toMatchObject({ kind: 'variant-locked', tokens: [token], variants: { active: 'base', wrongIn: ['base'] } });
+    for (const theme of ['', 'dark']) {
+      await setRoot('class', theme);
+      for (const [prop, token, value] of [
+        ['background-color', '--muted', 'rgb(34, 34, 34)'],
+        ['border-color', '--border', 'rgb(51, 51, 51)'],
+        ['color', '--muted-foreground', 'rgb(170, 170, 170)'],
+      ] as const) {
+        expect(await find(prop), theme).toMatchObject({
+          kind: 'literal',
+          severity: 'low',
+          tokens: [token],
+          nearest: null,
+          variants: null,
+          message: `${value} is ${token} at dark, not at base. If it should follow the theme, use the token.`,
+        });
+      }
     }
   });
 
@@ -147,42 +161,24 @@ describe.skipIf(!chromium)('the other variants of a page, in a real browser', ()
 
   describe('a colour that belongs to both sides', () => {
     // `#111` is the text of light and the background of dark.
-    it('is not locked in the one where it could be either', async () => {
+    it('is not locked where only the other side has it under a name that fits', async () => {
       await open(`${THEME} #t { background: #111; color: #fff } #u { background: #111 }`, '<button id="t">Buy</button><p id="u"></p>');
-      for (const selector of ['#t', '#u']) {
-        const finding = await find('background-color', selector);
-        expect(finding).toMatchObject({ kind: 'literal', severity: 'low', variants: null });
-        expect(finding.message).toContain('is exactly --foreground, though no token here is named for this property. It is --background at dark. This is base, where --background is rgb(255, 255, 255).');
+      for (const theme of ['', 'dark']) {
+        await setRoot('class', theme);
+        for (const selector of ['#t', '#u']) {
+          const finding = await find('background-color', selector);
+          expect(finding, theme).toMatchObject({ kind: 'literal', severity: 'low', variants: null });
+          expect(finding.message).toBe('rgb(17, 17, 17) is --background at dark, not at base. If it should follow the theme, use the token.');
+        }
       }
-      await setRoot('class', 'dark');
-      expect(await find()).toMatchObject({ kind: 'variant-locked', tokens: ['--background'] });
     });
 
-    // White with black text can be read in dark, and is what an inverted button there looks like.
-    it('nor is a panel that holds its own on a theme with the same two colours swapped', async () => {
+    it('is, from either side, where the base variant has it under a name that fits', async () => {
       await open(`${THEME.replace('--foreground: #eee', '--foreground: #fff')} #t { background: #fff; color: #111 }`, '<p id="t">x</p>');
       expect(await locked()).toEqual(['#t background-color', '#t color']);
       await setRoot('class', 'dark');
-      expect(await locked()).toEqual([]);
-      expect((await find()).message).toContain('It is --background at base. This is dark, where --background is rgb(17, 17, 17).');
-    });
-
-    it('is, where text cannot be read for it', async () => {
-      const inside = (html: string) => `<div id="t">${html}</div>`;
-      const css = `${THEME.replace('--foreground: #eee', '--foreground: #fff')} #t { background: #fff } .on { color: #111 } .btn { background: #a11; color: #fff }`;
-      for (const [html, isLocked] of [
-        ['Text', true],
-        ['<p>Text</p>', true],
-        ['', false],
-        ['<p class="on">Text</p>', false],
-        ['<button class="btn">Text</button>', false],
-        ['<p style="display: none">Text</p>', false],
-        ['<p style="position: absolute">Text</p>', false],
-      ] as const) {
-        await open(css, inside(html), 'class="dark"');
-        expect((await find()).kind, html).toBe(isLocked ? 'variant-locked' : 'literal');
-        await page.close();
-      }
+      expect(await locked()).toEqual(['#t background-color', '#t color']);
+      expect((await find()).message).toContain('is --background at base. This is dark, where --background is rgb(17, 17, 17)');
     });
   });
 
@@ -197,23 +193,15 @@ describe.skipIf(!chromium)('the other variants of a page, in a real browser', ()
       ['over something', '#t { position: absolute; color: #fff }', '<p id="t">Buy</p>', false],
       ['around coloured buttons', '#t { color: #fff } b { background: #2563eb }', '<p id="t"><b>Buy</b></p>', false],
       ['on the page', '#t { color: #fff }', '<p id="t">Buy</p>', true],
-      ['on a surface hardcoded for dark', '#t { background: #181818; color: #fff }', '<p id="t">Buy</p>', true],
+      ['on a surface hardcoded for dark', '#t { background: #181818; color: #fff }', '<p id="t">Buy</p>', false],
     ])('%s', async (_, css, body, isLocked) => {
       await open(`${WHITE} ${css}`, body);
       const finding = await find('color');
-      expect(finding.kind).toBe(isLocked ? 'variant-locked' : 'untokenized');
-      if (!isLocked) expect(finding.message).toContain('It is --foreground at dark. This is base, where --foreground is rgb(17, 17, 17).');
-    });
-
-    it('on a button that is still on its way to being blue', async () => {
-      await open(`${WHITE} #t { background: #fff; color: #fff; transition: background-color 60s linear } #t.on { background: #2563eb }`, '<button id="t">Buy</button>');
-      expect((await find('color')).kind).toBe('variant-locked');
-      await page.evaluate(() => {
-        const button = document.querySelector('#t')!;
-        getComputedStyle(button).backgroundColor;
-        button.className = 'on';
-      });
-      expect((await find('color')).kind).toBe('untokenized');
+      expect(finding.kind).toBe(isLocked ? 'variant-locked' : 'literal');
+      expect(finding.message).toBe(
+        'rgb(255, 255, 255) is --foreground at dark, not at base. ' +
+          (isLocked ? 'At base the background behind it is --background, rgb(254, 253, 245), and it cannot be read.' : 'If it should follow the theme, use the token.'),
+      );
     });
   });
 

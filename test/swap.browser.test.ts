@@ -435,9 +435,9 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
       };
       const [white, black] = await judge(false);
       expect(white).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: 'base', wrongIn: ['dark'] } });
-      expect(black!.message).toContain('It is --background at dark.');
+      expect(black).toMatchObject({ kind: 'literal', message: expect.stringContaining('is --background at dark, not at base.') });
       const [whiteInDark, blackInDark] = await judge(true);
-      expect(blackInDark).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: 'dark', wrongIn: ['base'] } });
+      expect(blackInDark).toEqual(black);
       expect(whiteInDark).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: 'dark', wrongIn: ['dark'] } });
     });
 
@@ -446,12 +446,12 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
       ['a third theme', `:root { ${LIGHT} } .dark { ${DARK} } .dim { --background: #223; --foreground: #dde; --border: #445; --ring: #99f }`, 'dim', 'rgb(34, 34, 51)'],
       ['a third only <html> can match', `:root { ${LIGHT} } .dark { ${DARK} } html.dim { --background: #223; --foreground: #dde; --border: #445; --ring: #99f }`, 'dim', 'rgb(34, 34, 51)'],
     ])('reads the base variant from under a theme: %s', async (_, css, third, value) => {
-      await open(`${css} #t { background: #111 }`, '<p id="t"></p>', 'class="dark"');
+      await open(`${css} #t { background: #fff }`, '<p id="t"></p>', 'class="dark"');
       const { variants } = (await find())!;
       expect(variants!.values.map((v) => [v.label, v.value])).toEqual(
         expect.arrayContaining([['base', 'rgb(255, 255, 255)'], ['dark', 'rgb(17, 17, 17)'], [third, value]]),
       );
-      expect(variants!.wrongIn.sort()).toEqual(['base', third].sort());
+      expect(variants!.wrongIn.sort()).toEqual(third === 'light' ? ['dark'] : ['dark', 'dim']);
     });
 
     it.each([
@@ -525,7 +525,7 @@ describe.skipIf(!chromium)('the page in another variant, in a real browser', () 
      * form has anything under, rather than the ones known to be read today.
      */
     it('is the same whatever the controls of a form are called', async () => {
-      const css = `:root { ${LIGHT} } form { padding: 1px; background: #111 } form.dark { ${DARK} } label { background: #111 } form.dark .own { color: #eee }`;
+      const css = `:root { ${LIGHT} } form { padding: 1px; background: #fff } form.dark { ${DARK} } label { background: #fff } form.dark .own { color: #eee }`;
       await open(css, '<main></main>');
       const names = await page.evaluate(() => {
         const all = new Set<string>();

@@ -70,7 +70,7 @@ describe.skipIf(!chromium)('the cascade, in a real browser', () => {
       const onLight = await find('background-color');
       expect(onLight).toMatchObject({ kind: 'variant-locked', variants: { active: 'base', wrongIn: ['dark'] } });
       expect(onLight!.message).toContain('breaks dark.');
-      expect(await find('background-color', '#y')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark', wrongIn: ['base'] } });
+      expect(await find('background-color', '#y')).toMatchObject({ kind: 'literal', tokens: ['--background'], message: expect.stringContaining('is --background at dark, not at base.') });
     });
   });
 
@@ -320,10 +320,11 @@ describe.skipIf(!chromium)('the cascade, in a real browser', () => {
     await open(
       `:root { --md-sys-color-surface: #fef7ff; --md-sys-color-on-surface: #1d1b20; --md-sys-color-outline: #79747e }
        .dark { --md-sys-color-surface: #141218; --md-sys-color-on-surface: #e6e0e9; --md-sys-color-outline: #938f99 }
-       #x { background-color: #1d1b20; color: #1d1b20 }`,
+       #x { background-color: #1d1b20 } #y { color: #1d1b20 }`,
+      '<div id="x"></div><div id="y"></div>',
     );
     expect(await find('background-color')).toMatchObject({ kind: 'literal', severity: 'low' });
-    expect(await find('color')).toMatchObject({ kind: 'variant-locked', tokens: ['--md-sys-color-on-surface'] });
+    expect(await find('color', '#y')).toMatchObject({ kind: 'variant-locked', tokens: ['--md-sys-color-on-surface'] });
   });
 
   describe('a near miss', () => {

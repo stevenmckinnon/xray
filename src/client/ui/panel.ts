@@ -1,41 +1,19 @@
 /** What the panel says about one element. Builds nodes; knows nothing about where they go. */
 
-import { severityRank } from '../../shared/types.js';
-import type { ElementReport, Finding, Severity } from '../analyse.js';
+import type { FindingKind } from '../../shared/types.js';
+import type { ElementReport, Finding } from '../analyse.js';
 import { button, h } from './dom.js';
 import type { Step } from './navigate.js';
+import { byVerdict, isProblem, renderCounts, tally } from './verdicts.js';
 
-const SEVERITY_LABEL: Record<Severity, string> = {
-  high: 'Locked',
-  medium: 'Off-scale',
-  low: 'Drift',
-  ok: 'Tokenised',
+const LABEL: Record<FindingKind, string> = {
+  'variant-locked': 'Locked',
+  unresolved: 'Missing token',
+  'off-scale': 'Off-scale',
+  literal: 'Drift',
+  untokenized: 'Untokenised',
+  tokenized: 'Tokenised',
 };
-
-/**
- * A reference to a token that is not there is as severe as a locked value, but
- * calling it locked would name the wrong problem and send someone after the wrong fix.
- */
-const labelOf = (f: Finding) => (f.kind === 'unresolved' ? 'Missing token' : SEVERITY_LABEL[f.severity]);
-
-/** How many of each kind of problem, worst first, in the words the badges use. */
-export function tally(findings: Finding[]): { severity: Severity; text: string }[] {
-  const groups = new Map<string, { severity: Severity; label: string; count: number }>();
-  for (const f of findings) {
-    if (f.severity === 'ok') continue;
-    const label = labelOf(f).toLowerCase();
-    const key = `${f.severity}|${label}`;
-    const group = groups.get(key);
-    if (group) group.count++;
-    else groups.set(key, { severity: f.severity, label, count: 1 });
-  }
-  return [...groups.values()]
-    .sort((a, b) => severityRank(a.severity) - severityRank(b.severity))
-    .map(({ severity, label, count }) => ({
-      severity,
-      text: `${count} ${label}${label.endsWith('token') && count > 1 ? 's' : ''}`,
-    }));
-}
 
 /** Arrows alone: they name the key that does the same thing, and leave the room to the findings. */
 const MOVES: { step: Step; glyph: string; label: string }[] = [
@@ -72,14 +50,14 @@ export interface PanelActions {
 
 export function renderPanel(view: PanelView, actions: PanelActions): Node[] {
   const { report } = view;
-  const findings = [...report.findings].sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
-  const problems = findings.filter((f) => f.severity !== 'ok');
+  const findings = [...report.findings].sort(byVerdict);
+  const listed = findings.filter((f) => f.severity !== 'ok');
   const settled = findings.filter((f) => f.severity === 'ok');
 
   const body = h('div', { class: 'body' });
   for (const warning of report.warnings) body.append(h('div', { class: 'warn' }, plain(warning)));
   if (view.axes.length) body.append(h('div', { class: 'axes' }, ...view.axes.map((axis) => renderAxis(axis, actions))));
-  for (const finding of problems) body.append(renderFinding(finding, view, actions));
+  for (const finding of listed) body.append(renderFinding(finding, view, actions));
 
   if (!findings.length) {
     body.append(h('p', { class: 'note' }, 'No authored spacing or colour here. Try its parent or a child.'));
@@ -87,7 +65,7 @@ export function renderPanel(view: PanelView, actions: PanelActions): Node[] {
   if (settled.length) {
     const list = () =>
       h('div', { class: 'settled' }, ...settled.map((f) => renderFinding(f, view, actions)));
-    const summary = problems.length
+    const summary = listed.length
       ? `${settled.length} tokenised`
       : `Nothing to fix. ${settled.length} tokenised`;
     body.append(...disclosure('settled', 'more settle', summary, list, view, actions));
@@ -147,11 +125,7 @@ function header(view: PanelView, actions: PanelActions): HTMLElement {
         'div',
         { class: 'facts' },
         counts.length > 0 &&
-          h(
-            'div',
-            { class: 'counts' },
-            ...counts.map((c) => h('span', { class: `badge ${c.severity}` }, c.text)),
-          ),
+          h('div', { class: 'counts' }, ...renderCounts(counts, 'Nothing to fix')),
         source &&
           button(
             { key: 'source', class: 'src', 'aria-label': `Open ${source} in your editor` },
@@ -210,7 +184,7 @@ function renderFinding(f: Finding, view: PanelView, actions: PanelActions): HTML
       { class: 'row' },
       h('span', { class: 'prop' }, f.prop),
       h('span', { class: 'val' }, swatch && swatchOf(swatch), value),
-      !ok && h('span', { class: `badge ${f.severity}` }, labelOf(f)),
+      !ok && h('span', { class: isProblem(f) ? `badge ${f.severity}` : 'untokenised' }, LABEL[f.kind]),
     ),
     message && h('p', { class: 'msg' }, message),
     ...used.map((name) => h('div', { class: 'token' }, h('span', { class: 'name' }, name))),
@@ -322,6 +296,6 @@ const isColour = (value: string) =>
   /^(#|(rgb|hsl)a?\(|(hwb|lab|lch|oklab|oklch|color)\()/i.test(value) && CSS.supports('color', value);
 
 /** The analyser joins clauses with a dash. In a panel this narrow a colon reads better. */
-const plain = (message: string) => message.replace(/\s*[\u2014\u2013]\s*/g, ': ').replace(/`/g, '');
+export const plain = (message: string) => message.replace(/\s*[\u2014\u2013]\s*/g, ': ').replace(/`/g, '');
 
-const basename = (href: string) => (href.split(/[?#]/)[0]!.split('/').pop() || href);
+export const basename = (href: string) => (href.split(/[?#]/)[0]!.split('/').pop() || href);

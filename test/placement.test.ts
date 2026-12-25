@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitPanel, placePanel, placeSheet, type Box, type Size } from '../src/client/placement';
+import { fitPanel, placeList, placePanel, placeSheet, type Box, type Size } from '../src/client/placement';
 
 const VIEWPORT: Size = { width: 1440, height: 900 };
 /** Roughly the real panel: fixed width, and tall once an element has findings. */
@@ -174,5 +174,42 @@ describe('placeSheet', () => {
   it('ignores an element scrolled out of view', () => {
     expect(placeSheet(box(0, -300, 100, 40), 460, AVAILABLE).top).toBe(312);
     expect(placeSheet(box(0, 2000, 100, 40), 460, AVAILABLE).top).toBe(312);
+  });
+});
+
+describe('placeList', () => {
+  const WIDTH = 360;
+  const at = (target: Box | null, side?: 'left' | 'right') => placeList(target, WIDTH, VIEWPORT, side, MARGIN);
+  const clear = (slot: ReturnType<typeof at>, target: Box) =>
+    slot.left >= target.right || slot.left + WIDTH <= target.left || slot.top >= target.bottom || slot.top + slot.height <= target.top;
+
+  it('takes the full height of the right side when nothing is pinned', () => {
+    expect(at(null)).toEqual({ left: 1068, top: 12, height: 876, side: 'right' });
+  });
+
+  it('stays put when the pinned element is somewhere else', () => {
+    expect(at(box(24, 100, 700, 40)).side).toBe('right');
+    expect(at(box(600, 100, 100, 40), 'left').side).toBe('left');
+  });
+
+  it('changes side rather than cover the element, and not back again until it has to', () => {
+    const target = box(1200, 400, 100, 40);
+    const moved = at(target);
+    expect(moved.side).toBe('left');
+    expect(clear(moved, target)).toBe(true);
+    expect(at(box(600, 400, 100, 40), moved.side).side).toBe('left');
+  });
+
+  it('gives up height for an element as wide as the window', () => {
+    for (const target of [box(0, 0, 1440, 64), box(0, 500, 1440, 80), box(0, 800, 1440, 100)]) {
+      const slot = at(target);
+      expect(slot.side).toBe('right');
+      expect(clear(slot, target)).toBe(true);
+      expect(slot.height).toBeGreaterThanOrEqual(240);
+    }
+  });
+
+  it('covers the element only when there is nowhere else', () => {
+    expect(at(box(0, 0, 1440, 900))).toEqual(at(null));
   });
 });

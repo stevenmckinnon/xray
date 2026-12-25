@@ -1,19 +1,28 @@
-/** The overlay: an outline, a findings panel and a toolbar, all in one shadow root. */
+/** The overlay: an outline, a panel for one element, a list for the page and a toolbar, all in one shadow root. */
 
 import type { ElementReport, Finding } from './analyse.js';
-import { fitPanel, placeSheet, type Side, type Size } from './placement.js';
+import { fitPanel, placeList, placeSheet, type Side, type Size, type Slot } from './placement.js';
 import { activeVariant, applyVariant, clearVariant, parentOf, type Axis, type TokenResolver } from './tokens.js';
 import { copyText } from './ui/clipboard.js';
 import { button, h } from './ui/dom.js';
 import { openInEditor } from './ui/editor.js';
+import type { PageEntry } from './ui/findings.js';
+import { renderList, renderTotals, type Scan } from './ui/list.js';
 import { stepFrom, type Step } from './ui/navigate.js';
-import { renderError, renderPanel, tally, type AxisView, type PanelActions } from './ui/panel.js';
+import { renderError, renderPanel, type AxisView, type PanelActions } from './ui/panel.js';
 import { CSS as STYLES } from './ui/styles.js';
+import { spokenCounts, tally } from './ui/verdicts.js';
 
 const MARGIN = 12;
 /** Gap between the bottom sheet, the toolbar and the tapped element. */
 const SHEET_GAP = 8;
 const SHEET_BELOW = 480;
+/** Under this the toolbar gives the page totals a line of their own. */
+const TWO_ROWS_BELOW = 820;
+const LIST_WIDTH = 360;
+const PANEL_WIDTH = 420;
+/** Room for the list and the panel next to each other. With less, one takes the other's place. */
+const TOGETHER_FROM = LIST_WIDTH + PANEL_WIDTH + MARGIN * 3;
 const CONFIRM_MS = 1600;
 
 /** Keeps the toolbar's own clicks and focus changes from reaching the page's listeners. */
@@ -31,6 +40,16 @@ export interface OverlayHost {
   hide(): void;
   /** Move keyboard focus into the panel. False when there is no panel to enter. */
   focusPanel(): boolean;
+  /** Move keyboard focus to the page totals. */
+  focusTotals(): void;
+  /** Show how the page scan is getting on, or what it found. */
+  setScan(scan: Scan): void;
+  /** Back out of the list, or out of an element that took its place. False when there is no list. */
+  back(): boolean;
+  /** Let the list have an arrow, Home or End key. False when focus is not in it. */
+  listKey(key: string): boolean;
+  /** Whether focus is on an entry, and choosing it left the list on screen. */
+  inList(): boolean;
   announce(message: string): void;
   /** Which input is in use, so the toolbar only offers what it can do. */
   setTouch(touch: boolean): void;
@@ -46,6 +65,9 @@ export interface OverlayOptions {
   onFlip(): void;
   onStep(step: Step): void;
   onClose(): void;
+  /** An entry in the list was chosen, and its element is in view. */
+  onChoose(el: Element): void;
+  onRescan(): void;
   onExit(): void;
 }
 
@@ -65,17 +87,25 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   const panel = h('div', { class: 'panel', role: 'region', 'aria-label': 'xray findings', hidden: true });
   const state = h('span', { class: 'state' });
   const hint = h('span', { class: 'hint' });
+  const list = h('div', { class: 'list', role: 'region', 'aria-label': 'Page findings', hidden: true });
+  const totals = button({ key: 'totals', class: 'totals', 'aria-expanded': 'false' }, () => toggleList());
+  const rescan = button({ key: 'rescan', class: 'rescan', title: 'The page has changed since this scan', hidden: true }, () => options.onRescan(), 'Rescan');
+  const back = button({ key: 'back', class: 'back' }, () => showList(), 'Back to page findings');
+  // Apart from the other live region, so a scan finishing cannot talk over "Copied".
+  const scanned = h('span', { class: 'spoken', role: 'status' });
   const toolbar = h(
     'div',
     { class: 'toolbar', role: 'region', 'aria-label': 'xray' },
     h('span', { class: 'name' }, 'xray'),
+    h('div', { class: 'scan' }, totals, rescan),
     state,
     hint,
     h('kbd', {}, options.exitKey),
     button({ key: 'exit', 'aria-label': 'Exit xray' }, () => options.onExit(), 'Exit'),
+    scanned,
   );
   const live = h('div', { class: 'live', role: 'status' });
-  root.append(box, panel, toolbar, live);
+  root.append(box, list, panel, toolbar, live);
 
   const contain = (event: Event) => event.stopPropagation();
   for (const type of CONTAINED) host.addEventListener(type, contain, { passive: true });
@@ -89,7 +119,21 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   const timers = new Set<number>();
   let touch = !matchMedia('(any-pointer: fine)').matches;
   let shown: Element | null = null;
+  /** Where focus was on the page before it came in here. */
   let returnFocus: HTMLElement | null = null;
+
+  let scan: Scan = { state: 'scanning', percent: null };
+  let listOpen = false;
+  let pinnedNow = false;
+  /** Which of the two is showing, when there is only room for one. */
+  let front: 'list' | 'panel' = 'list';
+  /** The entry last chosen, to put focus back on. */
+  let chosen: string | null = null;
+
+  root.addEventListener('focusin', (event) => {
+    const from = (event as FocusEvent).relatedTarget;
+    if (from instanceof HTMLElement && from !== host && !root.contains(from)) returnFocus = from;
+  });
 
   // ------------------------------------------------------------------ geometry
 
@@ -97,6 +141,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   let size: Size = { width: 0, height: 0 };
   let at: { left: number; top: number; height: number; side: Side } | null = null;
   let isSheet = false;
+  let slot: Slot | null = null;
 
   /**
    * Not `innerWidth` alone: that includes the scrollbar, and on a phone it grows to
@@ -105,17 +150,57 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   const viewportWidth = () =>
     Math.min(window.innerWidth, document.documentElement.clientWidth || window.innerWidth);
 
-  /** The part of the viewport the toolbar does not occupy. */
-  const area = (): Size => ({
-    width: viewportWidth(),
-    height: Math.max(0, toolbar.getBoundingClientRect().top),
+  /** The part of the viewport the toolbar does not occupy, and how far down it starts. */
+  const area = (): Size & { top: number } => {
+    const bar = toolbar.getBoundingClientRect();
+    const top = toolbar.dataset.dock === 'top' ? bar.bottom : 0;
+    return { width: viewportWidth(), height: Math.max(0, top ? window.innerHeight - top : bar.top), top };
+  };
+
+  /** Placement is worked out as if the free part of the window were all of it. */
+  const within = (rect: DOMRect, left: number, top: number) => ({
+    left: rect.left - left,
+    right: rect.right - left,
+    top: rect.top - top,
+    bottom: rect.bottom - top,
   });
+
+  const together = () => viewportWidth() >= TOGETHER_FROM;
+  const listShowing = () => listOpen && (together() || !pinnedNow || front === 'list');
+
+  /** What the panel may use: all of it, or what is left beside the list. */
+  const free = (): Size & { left: number; top: number } => {
+    const whole = area();
+    if (list.hidden || !slot || !together()) return { ...whole, left: 0 };
+    const width = whole.width - LIST_WIDTH - MARGIN;
+    return { ...whole, width, left: slot.side === 'left' ? LIST_WIDTH + MARGIN : 0 };
+  };
+
+  /** Show whichever of the list and the panel there is room for. */
+  const arrange = () => {
+    const showing = listShowing();
+    list.hidden = !showing;
+    panel.hidden = !shown || (showing && !together());
+    // The panel is standing in for the list, so the way out of it is back.
+    const instead = listOpen && !together();
+    if (instead && pinnedNow) panel.querySelector('.head')?.prepend(back);
+    else back.remove();
+    const close = panel.querySelector<HTMLElement>('.close');
+    if (close) close.hidden = instead;
+    totals.setAttribute('aria-expanded', String(showing));
+    const narrow = viewportWidth() < TWO_ROWS_BELOW;
+    toolbar.dataset.rows = narrow ? 'two' : 'one';
+    setHint();
+  };
 
   const measure = () => {
     isSheet = viewportWidth() < SHEET_BELOW;
     const layout = isSheet ? 'sheet' : 'panel';
     panel.dataset.layout = layout;
+    list.dataset.layout = layout;
     toolbar.dataset.layout = layout;
+    arrange();
+    if (panel.hidden) return;
     // Cap before measuring, so the panel never dominates the page.
     const { height } = area();
     const cap = isSheet
@@ -131,20 +216,53 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     panel.style.transform = `translate3d(${Math.round(next.left)}px, ${Math.round(next.top)}px, 0)`;
   };
 
+  const placeDock = (rect: DOMRect | null) => {
+    if (list.hidden) return;
+    const viewport = area();
+    const width = list.offsetWidth;
+    if (isSheet) {
+      const cap = Math.max(0, Math.min(viewport.height * 0.68, viewport.height - SHEET_GAP * 2));
+      list.style.maxHeight = `${cap}px`;
+      const sheet = placeSheet(rect ? within(rect, 0, viewport.top) : { top: 0, bottom: 0 }, list.offsetHeight, viewport.height, SHEET_GAP);
+      list.style.maxHeight = `${sheet.height}px`;
+      list.style.transform = `translate3d(${Math.round((viewport.width - width) / 2)}px, ${Math.round(viewport.top + sheet.top)}px, 0)`;
+      return;
+    }
+    slot = placeList(rect && within(rect, 0, viewport.top), width, viewport, slot?.side, MARGIN);
+    list.style.maxHeight = `${slot.height}px`;
+    // A short list sits on the toolbar it was opened from.
+    const top = viewport.top + slot.top + slot.height - list.offsetHeight;
+    list.style.transform = `translate3d(${Math.round(slot.left)}px, ${Math.round(top)}px, 0)`;
+  };
+
+  /** The rectangle the list has to keep off, if any. */
+  const avoid = () => (pinnedNow && shown && hasBox(shown) ? shown.getBoundingClientRect() : null);
+
   const place = (rect: DOMRect) => {
+    placeDock(avoid());
+    if (panel.hidden) return;
     const viewport = area();
     if (isSheet) {
-      const sheet = placeSheet(rect, size.height, viewport.height, SHEET_GAP);
-      move({ left: (viewport.width - size.width) / 2, side: 'below', ...sheet });
+      const sheet = placeSheet(within(rect, 0, viewport.top), size.height, viewport.height, SHEET_GAP);
+      move({ left: (viewport.width - size.width) / 2, side: 'below', height: sheet.height, top: viewport.top + sheet.top });
     } else {
-      move(fitPanel(rect, size, viewport, MARGIN));
+      const { left, top, ...room } = free();
+      const placed = fitPanel(within(rect, left, top), size, room, MARGIN);
+      move({ ...placed, left: placed.left + left, top: placed.top + top });
     }
+  };
+
+  /** Everything again, for a change that was not the element's: the list, the toolbar, the window. */
+  const settle = () => {
+    measure();
+    if (!shown) return placeDock(null);
+    place(shown.getBoundingClientRect());
   };
 
   const outline = (rect: DOMRect, glide: boolean) => {
     // Never glide out of hiding: the outline would fly in from wherever it was last.
     box.classList.toggle('glide', glide && !box.hidden);
-    box.hidden = false;
+    box.hidden = !rect.width && !rect.height;
     box.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
     box.style.width = `${rect.width}px`;
     box.style.height = `${rect.height}px`;
@@ -155,17 +273,19 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
    * nearest it still, so the button under the pointer does not run off with it.
    */
   const resized = () => {
-    if (!at || !shown) return;
+    if (!at || !shown || panel.hidden) return;
     const previous = { ...at, bottom: at.top + panel.offsetHeight };
     measure();
     if (isSheet) return place(shown.getBoundingClientRect());
+    const { top, height: tall } = area();
     if (previous.side === 'above') {
-      const height = Math.min(size.height, previous.bottom - MARGIN);
+      const height = Math.min(size.height, previous.bottom - top - MARGIN);
       return move({ ...previous, height, top: previous.bottom - height });
     }
-    const room = area().height - MARGIN - previous.top;
+    const floor = top + tall - MARGIN;
+    const room = floor - previous.top;
     if (size.height <= room || room >= 280) return move({ ...previous, height: Math.min(size.height, room) });
-    move({ ...previous, height: size.height, top: Math.max(MARGIN, area().height - MARGIN - size.height) });
+    move({ ...previous, height: size.height, top: Math.max(top + MARGIN, floor - size.height) });
   };
 
   // ------------------------------------------------------------------ actions
@@ -218,6 +338,126 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     resized,
   };
 
+  // ------------------------------------------------------------------ the list
+
+  const inside = (part: HTMLElement) => part.contains(root.activeElement);
+  const entries = () => [...list.querySelectorAll<HTMLButtonElement>('.entry')];
+  const visible = (el: HTMLElement) => el.getClientRects().length > 0;
+
+  /** On the entry last chosen when it is still there, or the first thing in the list. */
+  const focusList = () => {
+    const all = entries();
+    const target = all.find((b) => b.dataset.key === chosen) ?? all[0] ?? list.querySelector<HTMLButtonElement>('button');
+    target?.focus({ preventScroll: true });
+    if (target) keepInView(target);
+  };
+
+  /** Scrolls the list alone. `scrollIntoView` would take the page with it. */
+  const keepInView = (el: HTMLElement) => {
+    const scroller = list.querySelector<HTMLElement>('.places');
+    if (!scroller?.contains(el)) return;
+    // The first entry of a place brings the place's heading with it.
+    const top = (el.closest('.place')?.querySelector('.entry') === el ? el.closest('.place')! : el).getBoundingClientRect().top;
+    const view = scroller.getBoundingClientRect();
+    if (top < view.top) scroller.scrollTop += top - view.top;
+    else scroller.scrollTop += Math.max(0, Math.min(el.getBoundingClientRect().bottom - view.bottom + 4, top - view.top));
+  };
+
+  const markCurrent = () => {
+    if (!scanEntries.size) return;
+    for (const control of entries()) {
+      const entry = scanEntries.get(control.dataset.key!);
+      const current = pinnedNow && !!shown && !!entry?.elements.some((ref) => ref.deref() === shown);
+      if (current) control.setAttribute('aria-current', 'true');
+      else control.removeAttribute('aria-current');
+    }
+  };
+
+  const scanEntries = new Map<string, PageEntry>();
+
+  /** Rebuild the list, keeping its scroll position and the focused entry. */
+  const fillList = () => {
+    if (!listOpen) return;
+    const scroll = list.querySelector('.places')?.scrollTop ?? 0;
+    const focused = inside(list) ? (root.activeElement as HTMLElement).dataset.key : undefined;
+    scanEntries.clear();
+    if (scan.state === 'done') {
+      for (const group of scan.result.groups) for (const entry of group.entries) scanEntries.set(`entry:${entry.id}`, entry);
+    }
+    list.replaceChildren(...renderList(scan, { close: closeList, choose, rescan: () => options.onRescan() }));
+    list.querySelector('.places')!.scrollTop = scroll;
+    markCurrent();
+    if (focused === undefined) return;
+    const again = [...list.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.dataset.key === focused);
+    if (again) again.focus({ preventScroll: true });
+    else focusList();
+  };
+
+  const showList = () => {
+    listOpen = true;
+    front = 'list';
+    // Back to the usual side, rather than wherever the last element pushed it.
+    if (list.hidden) slot = null;
+    fillList();
+    settle();
+    focusList();
+  };
+
+  const closeList = () => {
+    const focused = inside(list);
+    listOpen = false;
+    list.replaceChildren();
+    scanEntries.clear();
+    settle();
+    if (focused) totals.focus({ preventScroll: true });
+  };
+
+  const toggleList = () => (list.hidden ? showList() : closeList());
+
+  const choose = (entry: PageEntry) => {
+    const el = entry.elements.map((ref) => ref.deref()).find((e) => e?.isConnected);
+    if (!el) {
+      const control = entries().find((b) => b.dataset.key === `entry:${entry.id}`);
+      const props = control?.querySelector('.props');
+      if (props) props.textContent = 'No longer on the page';
+      announce('That element is no longer on the page');
+      return;
+    }
+    chosen = `entry:${entry.id}`;
+    const wasInList = inside(list);
+    front = 'panel';
+    reveal(el);
+    options.onChoose(el);
+    // The list may have given way to the panel, taking the focused entry with it.
+    if (wasInList && list.hidden) controls()[0]?.focus({ preventScroll: true });
+  };
+
+  /** Bring an element out from wherever it is, clear of the toolbar and with room for the panel. */
+  const reveal = (el: Element) => {
+    toolbar.dataset.dock = 'bottom';
+    if (!hasBox(el)) return;
+    // Out of any scroller inside the page first, moving as little as possible.
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const { height } = area();
+    const rect = el.getBoundingClientRect();
+    const floor = isSheet ? height * 0.45 : height - MARGIN;
+    if (rect.top >= MARGIN && rect.bottom <= floor) return;
+    const tall = rect.height > height * (isSheet ? 0.3 : 0.5);
+    el.scrollIntoView({ block: tall ? 'start' : 'center', inline: 'nearest', behavior: 'instant' });
+    // The end of the page only scrolls so far. If that leaves the element under the
+    // toolbar and there is room at the top, it is the toolbar that has to move.
+    const at = el.getBoundingClientRect();
+    const bar = toolbar.getBoundingClientRect();
+    if (at.bottom > bar.top && at.top > bar.height + MARGIN * 2) toolbar.dataset.dock = 'top';
+  };
+
+  const LIST_KEYS: Record<string, (at: number, last: number) => number> = {
+    ArrowDown: (at, last) => Math.min(at + 1, last),
+    ArrowUp: (at) => Math.max(at - 1, 0),
+    Home: () => 0,
+    End: (_, last) => last,
+  };
+
   // ------------------------------------------------------------------ axes
 
   /**
@@ -267,17 +507,19 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
 
   // ------------------------------------------------------------------ rendering
 
+  const setHint = () => {
+    const pinned = pinnedNow && shown !== null;
+    if (pinned && !hasBox(shown!)) hint.textContent = 'This element is not visible';
+    else if (touch) hint.textContent = pinned ? 'Tap another element' : 'Tap an element';
+    else if (!pinned) hint.textContent = 'Click an element to pin it';
+    else hint.textContent = list.hidden ? 'Arrow keys to move, Esc to unpin' : 'Esc to close the list';
+  };
+
   const setState = (pinned: boolean) => {
     toolbar.dataset.input = touch ? 'touch' : 'mouse';
     toolbar.dataset.state = pinned ? 'pinned' : 'inspecting';
     state.textContent = pinned ? 'Pinned' : 'Inspecting';
-    hint.textContent = touch
-      ? pinned
-        ? 'Tap another element'
-        : 'Tap an element'
-      : pinned
-        ? 'Arrow keys to move, Esc to unpin'
-        : 'Click an element to pin it';
+    setHint();
     panel.dataset.pinned = String(pinned);
     box.dataset.pinned = String(pinned);
   };
@@ -293,34 +535,57 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
       : undefined;
 
     shown = el;
+    // Pinning something else is asking to see it, so on a phone the list makes way.
+    if (pinned && (!same || !pinnedNow)) front = 'panel';
+    pinnedNow = pinned;
     setState(pinned);
     panel.replaceChildren(...build());
-    panel.hidden = false;
     // Everything is written; now read once, then write positions.
     measure();
     const rect = el.getBoundingClientRect();
     outline(rect, true);
     place(rect);
+    markCurrent();
     if (scroll) panel.querySelector('.body')!.scrollTop = scroll;
     if (sideways) panel.querySelector('.axes')?.scrollTo(sideways, 0);
 
     if (focused !== undefined) {
-      const controls = [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-      const next = controls.find((b) => b.dataset.key === focused) ?? controls[0];
+      const all = controls();
+      const next = all.find((b) => b.dataset.key === focused) ?? all[0];
       if (next) next.focus({ preventScroll: true });
-      else leavePanel();
+      else leave(panel);
     }
   };
 
-  /** Hand focus back to the page if the panel was holding it. */
-  const leavePanel = () => {
-    if (panel.contains(root.activeElement)) {
+  /** The panel's buttons that can be used now. */
+  const controls = () => [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].filter(visible);
+
+  /** Hand focus back to the page if `part` was holding it. */
+  const leave = (part: { contains(node: Node | null): boolean }) => {
+    const back = returnFocus;
+    if (!root.activeElement) returnFocus = null;
+    else if (part.contains(root.activeElement)) {
       (root.activeElement as HTMLElement).blur();
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      if (back?.isConnected) back.focus({ preventScroll: true });
+      returnFocus = null;
     }
-    returnFocus = null;
   };
 
+  const showScan = () => {
+    const { name, nodes } = renderTotals(scan);
+    toolbar.dataset.scan = scan.state;
+    // Held at the width it had, so scanning again does not make the toolbar twitch.
+    const held = scan.state === 'scanning' && totals.offsetWidth ? totals.getBoundingClientRect() : null;
+    totals.style.minWidth = held ? `${held.width}px` : '';
+    totals.style.minHeight = held ? `${held.height}px` : '';
+    totals.setAttribute('aria-label', name);
+    totals.replaceChildren(...nodes, h('span', { class: 'chevron', 'aria-hidden': 'true' }));
+    const offer = scan.state !== 'scanning' && !(scan.state === 'done' && !scan.stale);
+    if (!offer && root.activeElement === rescan) totals.focus({ preventScroll: true });
+    rescan.hidden = !offer;
+  };
+
+  showScan();
   setState(false);
   measure();
 
@@ -357,29 +622,82 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
      * not attached to the element, so it stays put.
      */
     reposition(el) {
-      if (panel.hidden) return;
+      if (!shown) return;
       const rect = el.getBoundingClientRect();
       outline(rect, false);
       if (!isSheet) place(rect);
     },
     hide() {
-      leavePanel();
+      const focused = inside(panel);
+      if (!focused || !listOpen) leave(panel);
+      shown = null;
+      pinnedNow = false;
+      at = null;
+      toolbar.dataset.dock = 'bottom';
       setState(false);
       box.hidden = true;
-      panel.hidden = true;
       panel.replaceChildren();
       open.clear();
-      shown = null;
-      at = null;
+      settle();
+      markCurrent();
+      // It came from the list, so that is where to carry on from.
+      if (focused && listOpen) focusList();
     },
     focusPanel() {
-      const first = panel.hidden ? null : panel.querySelector<HTMLButtonElement>('button:not(:disabled)');
-      if (!first) return false;
-      const active = document.activeElement;
-      returnFocus = active instanceof HTMLElement && active !== host && active !== document.body ? active : null;
-      first.focus({ preventScroll: true });
+      const [first] = controls();
+      first?.focus({ preventScroll: true });
+      return !!first;
+    },
+    focusTotals() {
+      totals.focus({ preventScroll: true });
+    },
+    setScan(next) {
+      const before = scan;
+      scan = next;
+      // A scan reports often, and only the number it is at has changed.
+      if (next.state === 'scanning' && before.state === 'scanning') {
+        if (next.percent === before.percent) return;
+        const { name, nodes } = renderTotals(next);
+        totals.setAttribute('aria-label', name);
+        totals.querySelector('.progress')?.replaceWith(...nodes);
+        const summary = list.querySelector('.summary');
+        if (summary) summary.textContent = nodes[0]!.textContent;
+        return;
+      }
+      showScan();
+      list.setAttribute('aria-busy', String(next.state === 'scanning'));
+      if (next.state === 'scanning' && scanEntries.size) {
+        // The old entries still lead somewhere, and emptying the list for the moment a
+        // scan takes would lose the reader's place in it.
+        list.querySelector('.notice')?.remove();
+        list.querySelector('.summary')!.textContent = totals.textContent;
+      } else {
+        fillList();
+      }
+      settle();
+      // Not every step of the way, and not that it went stale: just what it came to.
+      if (next.state === 'done' && !(before.state === 'done' && before.result === next.result)) {
+        scanned.textContent = totals.getAttribute('aria-label');
+      }
+    },
+    back() {
+      if (!listOpen) return false;
+      if (list.hidden) options.onClose();
+      else closeList();
       return true;
     },
+    listKey(key) {
+      if (!inside(list)) return false;
+      const move = LIST_KEYS[key];
+      const all = entries();
+      if (!move || !all.length) return false;
+      const from = all.indexOf(root.activeElement as HTMLButtonElement);
+      const next = all[from === -1 ? 0 : move(from, all.length - 1)]!;
+      next.focus({ preventScroll: true });
+      keepInView(next);
+      return true;
+    },
+    inList: () => inside(list),
     announce,
     setTouch(next) {
       if (next === touch) return;
@@ -387,7 +705,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
       setState(toolbar.dataset.state === 'pinned');
     },
     destroy() {
-      leavePanel();
+      leave(root);
       for (const id of timers) clearTimeout(id);
       owners.clear();
       host.remove();
@@ -395,8 +713,11 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   };
 }
 
+/** False for an element that renders nothing, which has nowhere to draw an outline. */
+const hasBox = (el: Element) => el.getClientRects().length > 0;
+
 function spoken(findings: Finding[]): string {
-  return tally(findings).map((t) => t.text).join(', ') || 'Nothing to fix';
+  return spokenCounts(tally(findings), 'Nothing to fix');
 }
 
 /** A constructed sheet is exempt from `style-src`, where a style element is not. */

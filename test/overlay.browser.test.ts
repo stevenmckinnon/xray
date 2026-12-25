@@ -164,8 +164,14 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
     it('is legible: 12px or larger, and 4.5:1 or better, everywhere', async () => {
       await open();
       let pairs = 0;
-      for (const selector of ['.a', '.b', '.ok', '.typo', '.row']) {
-        await page.evaluate((s) => (document.querySelector(s) as HTMLElement).click(), selector);
+      for (const selector of ['.a', '.b', '.ok', '.typo', '.row', 'the page list']) {
+        if (selector === 'the page list') {
+          await page.locator('.toolbar[data-scan="done"]').waitFor();
+          await page.locator('.totals').click();
+          await page.locator('.entry').first().waitFor();
+        } else {
+          await page.evaluate((s) => (document.querySelector(s) as HTMLElement).click(), selector);
+        }
         for (const key of ['.more', '.settle']) {
           const toggle = page.locator(`${key}[aria-expanded="false"]`).first();
           if (await toggle.count()) await toggle.click();
@@ -223,7 +229,7 @@ describe.skipIf(!chromium)('the overlay, in a real browser', () => {
     it('does not call a missing token locked', async () => {
       await open();
       await page.click('.typo');
-      expect(await page.locator('.counts').innerText()).toBe('1 missing token');
+      expect(await page.locator('.counts').innerText()).toBe('1 missing');
       expect(await page.locator('.copy').count()).toBe(0);
     });
 

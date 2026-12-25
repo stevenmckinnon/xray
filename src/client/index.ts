@@ -18,8 +18,12 @@ import { formatRecording, type FormatOptions, type Recording } from '../shared/r
 import { analyseElement, type ElementReport } from './analyse.js';
 import { collectRules, type Collected } from './cssom.js';
 import { createOverlay, type OverlayHost } from './overlay.js';
-import { recordPage, type RecordOptions } from './record.js';
+import { recordPage, recordPageAsync, type RecordAsyncOptions, type RecordDeps, type RecordOptions } from './record.js';
+import { classify } from './ui/changes.js';
+import { groupFindings } from './ui/findings.js';
+import type { ScanResult } from './ui/list.js';
 import { stepFrom, type Step } from './ui/navigate.js';
+import { tally, type Tally } from './ui/verdicts.js';
 import {
   activeVariant,
   discoverAxes,
@@ -66,6 +70,22 @@ const STEP_KEYS: Record<string, Step> = {
   ArrowRight: 'next',
 };
 
+/** Long enough for a burst of changes to finish, short enough to feel like the same event. */
+const SETTLE_MS = 120;
+/**
+ * How many scans the page may cause before xray stops obliging it.
+ *
+ * Switching theme a few times is someone looking around. A page that inserts a stylesheet
+ * every second would otherwise be scanned for as long as xray is open.
+ */
+const PAGE_SCANS = 5;
+const PAGE_SCANS_WITHIN_MS = 10_000;
+/** How much of the progress shown is the sweep. The rest is tying findings to elements. */
+const SWEEP_SHARE = 80;
+
+/** Who asked for a scan. The page's own requests are rationed. */
+type Cause = 'person' | 'page';
+
 /** Everything a press is made of besides the click. See `onPress`. */
 const PRESS_EVENTS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'] as const;
 
@@ -80,13 +100,23 @@ class Xray {
   /** What the mouse is over, tracked while pinned too, so unpinning can resume there. */
   private under: Element | null = null;
   private touching = false;
-  /** Whether Tab has already been used to enter the panel since the last pin. */
+  /** Whether Tab has already been used to come in from the page since xray started, or since the last pin. */
   private entered = false;
   /** Weak, so a report never keeps an element the page has thrown away. */
   private reports = new WeakMap<Element, CachedReport>();
   private frame = 0;
   private moveFrame = 0;
   private refreshTimer = 0;
+  private refreshCause: Cause = 'page';
+  /** Sweeps in flight, ours and any `recordAsync` caller's. */
+  private sweeps = new Set<AbortController>();
+  private scanTimer = 0;
+  private scanCause: Cause = 'page';
+  /** When the page last caused a scan. */
+  private pageScans: number[] = [];
+  private result: ScanResult | null = null;
+  /** The page has changed since the running or last scan started. */
+  private stale = false;
   private reportedError = false;
   active = false;
 
@@ -108,8 +138,21 @@ class Xray {
     return this.roots.get(document) ?? this.collectedFor(document.documentElement);
   }
 
-  /** Drop every cache. Cheap: collection is milliseconds, and staleness is worse. */
+  /**
+   * Drop every cache. Cheap: collection is milliseconds, and staleness is worse.
+   *
+   * Any sweep in flight is reading the caches being dropped, so it is aborted, and the
+   * overlay scans the page again.
+   */
   refresh(): void {
+    this.rebuild('person');
+  }
+
+  private rebuild(cause: Cause): void {
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = 0;
+    this.refreshCause = 'page';
+    this.abortSweeps();
     this.roots.clear();
     this.reports = new WeakMap();
     const collected = this.document;
@@ -123,12 +166,15 @@ class Xray {
         }))
       : discoverAxes(collected, this.options.axisMinTokens);
     this.resolver = new TokenResolver(collected, axes);
+    this.watch();
     if (this.current) this.render(this.current);
+    this.scheduleScan(cause);
   }
 
-  private scheduleRefresh(): void {
+  private scheduleRefresh(cause: Cause): void {
+    if (cause === 'person') this.refreshCause = cause;
     clearTimeout(this.refreshTimer);
-    this.refreshTimer = setTimeout(() => this.refresh(), 50) as unknown as number;
+    this.refreshTimer = setTimeout(() => this.rebuild(this.refreshCause), 50) as unknown as number;
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -148,6 +194,8 @@ class Xray {
       onFlip: () => this.reinspect(),
       onStep: (step) => this.step(step),
       onClose: () => this.unpin(null),
+      onChoose: (el) => this.pin(el),
+      onRescan: () => this.rescan(),
       onExit: () => this.stop(),
     });
 
@@ -165,22 +213,45 @@ class Xray {
 
     // Catches CSS-in-JS inserting sheets at runtime. Dev-time edits arrive via
     // the HMR hook instead, which is why characterData is not observed here.
-    this.observer = new MutationObserver((records) => {
-      let moved = false;
-      for (const record of records) {
-        for (const node of [...record.addedNodes, ...record.removedNodes]) {
-          if (node.nodeName === 'STYLE' || node.nodeName === 'LINK') {
-            this.scheduleRefresh();
-            return;
-          }
-          // Our own probes come and go on every analysis and move nothing.
-          moved ||= !(node instanceof Element && node.hasAttribute('data-xray'));
-        }
-      }
-      // The page may have moved the element we are pointing at, or removed it.
-      if (moved) this.onReposition();
-    });
-    this.observer.observe(document.documentElement, { childList: true, subtree: true });
+    this.observer = new MutationObserver((records) => this.onMutations(records));
+    this.watch();
+    this.scheduleScan('person', 0);
+  }
+
+  /**
+   * Point the observer at the page, for what can matter under the axes there are now.
+   *
+   * Observing a node again replaces what it was observed for, so this can run whenever
+   * the axes or the known shadow roots change.
+   */
+  private watch(): void {
+    if (!this.observer) return;
+    const axes = (this.resolver?.axes ?? []).flatMap((axis) => axis.variants);
+    const attributeFilter = [...new Set(['class', 'style', ...axes.filter((v) => v.kind === 'attr').map((v) => v.name)])];
+    for (const root of new Set<Node>([document, ...this.roots.keys()])) {
+      this.observer.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter });
+    }
+  }
+
+  private onMutations(records: MutationRecord[], cause: Cause = 'page'): void {
+    if (!records.length) return;
+    const change = classify(records, this.resolver?.axes ?? []);
+    // The page may have moved the element we are pointing at, or removed it.
+    if (change.moved) this.onReposition();
+    if (change.sheets) this.scheduleRefresh(cause);
+    if (change.theme) {
+      this.abortSweeps();
+      this.scheduleScan(cause);
+    } else if (change.content && !this.stale) {
+      this.stale = true;
+      // One in flight finds out when it finishes.
+      if (this.result) this.overlay?.setScan({ state: 'done', result: this.result, stale: true });
+    }
+  }
+
+  /** Take in whatever has changed so far, rather than when the observer gets round to it. */
+  private catchUp(cause?: Cause): void {
+    this.onMutations(this.observer?.takeRecords() ?? [], cause);
   }
 
   stop(): void {
@@ -193,6 +264,13 @@ class Xray {
     cancelAnimationFrame(this.moveFrame);
     this.moveFrame = 0;
     clearTimeout(this.refreshTimer);
+    this.refreshTimer = 0;
+    clearTimeout(this.scanTimer);
+    this.scanTimer = 0;
+    this.abortSweeps();
+    this.result = null;
+    this.stale = false;
+    this.pageScans = [];
     document.removeEventListener('mousemove', this.onMove, true);
     document.removeEventListener('click', this.onClick, true);
     document.removeEventListener('keydown', this.onKey, true);
@@ -225,17 +303,48 @@ class Xray {
    */
   record(options: RecordOptions = {}): Recording {
     if (!this.resolver) this.refresh();
-    return recordPage(
-      {
-        resolver: this.resolver!,
-        collectedFor: (el) => this.collectedFor(el),
-        analyseOptions: {
-          lengthTolerance: this.options.lengthTolerance,
-          colorTolerance: this.options.colorTolerance,
-        },
+    return recordPage(this.recordDeps(), options);
+  }
+
+  /**
+   * `record()` without holding the page up: the same recording, worked out a few
+   * milliseconds at a time so that input and rendering go first.
+   *
+   * Pass `signal` to stop it and `onProgress` to follow it. The promise also rejects with
+   * an `AbortError` when `refresh()`, `stop()` or a change of theme or density overtakes
+   * the sweep, because half of what it had read would no longer be true.
+   */
+  async recordAsync(options: RecordAsyncOptions = {}): Promise<Recording> {
+    // A change made just before this call is not one that overtook it.
+    this.catchUp();
+    if (!this.resolver) this.refresh();
+    const { signal } = options;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal?.aborted) abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    this.sweeps.add(controller);
+    try {
+      return await recordPageAsync(this.recordDeps(), { ...options, signal: controller.signal });
+    } finally {
+      this.sweeps.delete(controller);
+      signal?.removeEventListener('abort', abort);
+    }
+  }
+
+  /** `onElement` hears about each element as a sweep gets to it. */
+  private recordDeps(onElement?: (el: Element) => void): RecordDeps {
+    return {
+      resolver: this.resolver!,
+      collectedFor: (el) => {
+        onElement?.(el);
+        return this.collectedFor(el);
       },
-      options,
-    );
+      analyseOptions: {
+        lengthTolerance: this.options.lengthTolerance,
+        colorTolerance: this.options.colorTolerance,
+      },
+    };
   }
 
   /**
@@ -291,10 +400,108 @@ class Xray {
       .map((a) => ({ name: a.name, variants: a.variants.map((v) => v.label), tokens: a.tokens.size }));
   }
 
+  // ---------------------------------------------------------------- the page scan
+
+  private abortSweeps(): void {
+    for (const sweep of this.sweeps) sweep.abort();
+    this.sweeps.clear();
+  }
+
+  /** Scan once things settle. However many times this is called before then, once. */
+  private scheduleScan(cause: Cause, delay = SETTLE_MS): void {
+    if (!this.active || !this.overlay) return;
+    if (cause === 'person') this.scanCause = cause;
+    clearTimeout(this.scanTimer);
+    this.scanTimer = setTimeout(() => this.startScan(), delay) as unknown as number;
+    this.overlay.setScan({ state: 'scanning', percent: null });
+  }
+
+  private startScan(): void {
+    const { scanCause } = this;
+    this.scanTimer = 0;
+    this.scanCause = 'page';
+    if (scanCause === 'page' && !this.pageMayScan()) {
+      this.stale = true;
+      this.overlay?.setScan(this.result ? { state: 'done', result: this.result, stale: true } : { state: 'idle' });
+      return;
+    }
+    // The panel may be describing the element as it was before all this.
+    if (this.current && this.reports.has(this.current) && !this.isFresh(this.current)) this.render(this.current);
+    void this.scan();
+  }
+
+  private pageMayScan(): boolean {
+    const now = performance.now();
+    this.pageScans = this.pageScans.filter((at) => now - at < PAGE_SCANS_WITHIN_MS);
+    if (this.pageScans.length >= PAGE_SCANS) return false;
+    this.pageScans.push(now);
+    return true;
+  }
+
+  /** Someone asked, so start from nothing: whatever the page did may have moved anything. */
+  private rescan(): void {
+    this.pageScans = [];
+    this.rebuild('person');
+  }
+
+  private async scan(): Promise<void> {
+    this.catchUp();
+    if (this.scanTimer) return; // catching up found a reason to start again
+    this.stale = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.sweeps.add(controller);
+    const progress = (from: number, share: number) => (done: number, total: number) => {
+      if (!signal.aborted) this.overlay?.setScan({ state: 'scanning', percent: Math.floor(from + (share * done) / Math.max(total, 1)) });
+    };
+    try {
+      const analysed = new Set<Element>();
+      const recording = await recordPageAsync(this.recordDeps((el) => analysed.add(el)), {
+        signal,
+        onProgress: progress(0, SWEEP_SHARE),
+      });
+      const page = await groupFindings(this.recordDeps(), analysed, signal, progress(SWEEP_SHARE, 100 - SWEEP_SHARE));
+      this.catchUp();
+      if (signal.aborted || !this.overlay) return;
+      // Read twice, a moment apart. If the two disagree, the page moved in between.
+      const counts = tally(recording.findings);
+      const said = (list: Tally[]) => list.map((c) => c.text).join();
+      if (said(page.counts) !== said(counts)) this.stale = true;
+      this.result = {
+        ...page,
+        counts,
+        cappedAt: recording.scanned.truncated ? recording.scanned.elements : null,
+        // Written for someone looking at one element, and no news on a whole page.
+        warnings: recording.warnings.filter((w) => !w.startsWith('This element')),
+      };
+      this.overlay.setScan({ state: 'done', result: this.result, stale: this.stale });
+      // Shadow roots are found by scanning, and changes inside them count too.
+      this.watch();
+    } catch (error) {
+      if (signal.aborted) return;
+      this.result = null;
+      this.overlay?.setScan({ state: 'failed' });
+      console.error('[xray] failed to scan the page', error);
+    } finally {
+      this.sweeps.delete(controller);
+    }
+  }
+
+  // ---------------------------------------------------------------- reports
+
   /** An axis was flipped, so every report describes a variant that is no longer showing. */
   private reinspect(): void {
     this.reports = new WeakMap();
+    // The flip was asked for, so the scan it causes is not counted against the page.
+    this.catchUp('person');
+    this.abortSweeps();
     if (this.current) this.render(this.current);
+    this.scheduleScan('person');
+  }
+
+  private isFresh(el: Element): boolean {
+    const hit = this.reports.get(el);
+    return !!hit && hit.theme === this.themeOf(el) && hit.state === stateOf(el);
   }
 
   /**
@@ -437,17 +644,24 @@ class Xray {
   private onKey = (event: KeyboardEvent): void => {
     this.overlay?.setTouch(false); // there is a keyboard after all
     if (event.key === 'Escape') {
-      if (this.pinned) this.unpin(this.touching ? null : this.under);
+      if (this.overlay?.back()) {
+        // Out of the list, or back to it. The pin and xray itself are further out.
+      } else if (this.pinned) this.unpin(this.touching ? null : this.under);
       else this.stop();
       event.stopPropagation();
       return;
     }
-    if (!this.pinned || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     const target = event.composedPath()[0] ?? event.target;
     if (isEditable(target)) return;
 
+    if (this.overlay?.listKey(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const step = STEP_KEYS[event.key];
-    if (step) {
+    if (step && this.pinned) {
       event.preventDefault();
       event.stopPropagation();
       this.step(step);
@@ -455,9 +669,13 @@ class Xray {
     }
     // The overlay is last in the document, so reaching it by tabbing would mean
     // going through the whole page. The first Tab after pinning goes straight in,
-    // and only the first, so the page never becomes unreachable from there.
-    if (event.key === 'Tab' && !this.entered && !(target instanceof Element && isOurs(target))) {
-      if (!this.overlay?.focusPanel()) return;
+    // and only the first, so the page never becomes unreachable from there. The same goes
+    // for the page totals when nothing is pinned.
+    if (event.key === 'Tab' && !this.entered && this.overlay) {
+      const ours = target instanceof Element && isOurs(target);
+      if (ours && !(this.pinned && this.overlay.inList())) return;
+      if (!this.pinned) this.overlay.focusTotals();
+      else if (!this.overlay.focusPanel()) return;
       this.entered = true;
       event.preventDefault();
       event.stopPropagation();
@@ -476,7 +694,7 @@ class Xray {
   };
 
   private onResize = (): void => {
-    this.scheduleRefresh();
+    this.scheduleRefresh('person');
     this.onReposition();
   };
 }

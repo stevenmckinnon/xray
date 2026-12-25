@@ -137,3 +137,47 @@ export function placeSheet(
   if (below >= MIN_SHEET) return atBottom(below);
   return atBottom(height);
 }
+
+export interface Slot {
+  left: number;
+  top: number;
+  height: number;
+  side: 'left' | 'right';
+}
+
+const intersects = (a: Box, b: Box) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+/**
+ * Where the docked list may go: the full height of one side of the window.
+ *
+ * It stays on the side it is on unless that covers the pinned element and the other side
+ * would not, so that it does not hop about while someone works down it. An element as wide
+ * as the window rules out both, and then the list keeps its side and gives up height.
+ */
+export function placeList(
+  target: Box | null,
+  width: number,
+  viewport: Size,
+  side: 'left' | 'right' = 'right',
+  margin = 12,
+): Slot {
+  const dock = (at: 'left' | 'right', top = margin, bottom = viewport.height - margin): Slot => ({
+    left: at === 'left' ? margin : Math.max(margin, viewport.width - margin - width),
+    top,
+    height: Math.max(0, bottom - top),
+    side: at,
+  });
+  const covers = ({ left, top, height }: Slot) =>
+    target !== null &&
+    intersects({ left, top, right: left + width, bottom: top + height }, target);
+
+  const here = dock(side);
+  if (!target || !covers(here)) return here;
+  const there = dock(side === 'left' ? 'right' : 'left');
+  if (!covers(there)) return there;
+
+  const above = dock(side, margin, target.top - margin);
+  const below = dock(side, target.bottom + margin);
+  const roomier = below.height >= above.height ? below : above;
+  return roomier.height >= MIN_HEIGHT ? roomier : here;
+}

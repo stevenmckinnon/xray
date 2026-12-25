@@ -175,17 +175,61 @@ export function diffFails(diff: RecordingDiff, threshold: Severity): boolean {
 // ------------------------------------------------------------------ formatting
 
 /**
+ * Terminal styles, applied only when a caller asks for them.
+ *
+ * This file also runs in the browser, so it never decides for itself whether
+ * colour is wanted: the CLI knows about terminals and passes the answer in.
+ */
+const STYLES = {
+  bold: [1, 22],
+  dim: [2, 22],
+  red: [31, 39],
+  green: [32, 39],
+  yellow: [33, 39],
+  cyan: [36, 39],
+} as const;
+
+type Style = keyof typeof STYLES;
+export type Paint = (style: Style, text: string) => string;
+
+export function painter(color = false): Paint {
+  if (!color) return (_style, text) => text;
+  return (style, text) => `\u001b[${STYLES[style][0]}m${text}\u001b[${STYLES[style][1]}m`;
+}
+
+const SEVERITY_STYLE: Record<Severity, Style> = {
+  high: 'red',
+  medium: 'yellow',
+  low: 'cyan',
+  ok: 'dim',
+};
+
+/**
+ * The analyser's sentence, ready to print.
+ *
+ * Messages are stored in recordings exactly as the analyser wrote them, so house
+ * style is applied here, where they are shown, and holds for old baselines too.
+ */
+export function displayMessage(finding: RecordedFinding): string {
+  return finding.message.replace(/\s*\u2014\s*/g, ': ');
+}
+
+export function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/**
  * Rows are labelled by kind, not by severity.
  *
  * Severity is how much to care; kind is what is actually wrong, and it is the
  * vocabulary the docs use. Labelling a row `DRIFT` because it happened to be low
  * severity said the wrong thing about findings that were really untokenised.
  */
-const KIND_LABEL: Record<FindingKind, string> = {
+export const KIND_LABEL: Record<FindingKind, string> = {
   'variant-locked': 'LOCKED',
   'off-scale': 'OFF-SCALE',
   literal: 'DRIFT',
-  untokenized: 'UNTOKENIZED',
+  untokenized: 'UNTOKENISED',
   unresolved: 'UNRESOLVED',
   tokenized: 'OK',
 };
@@ -230,6 +274,13 @@ function byFile(findings: RecordedFinding[]): [string, RecordedFinding[]][] {
 export interface FormatOptions {
   /** Findings per file before collapsing the rest into a count. Default 10. */
   perFile?: number;
+  /** Colour the output with ANSI codes. Default false. */
+  color?: boolean;
+  /**
+   * Printed after "… n more" to say how to see the rest. The caller supplies it
+   * because the answer is a flag on the command line and an option in the console.
+   */
+  moreHint?: string;
 }
 
 /**
@@ -240,9 +291,9 @@ export interface FormatOptions {
  * sixty needs the same information at a glance, and the same sentence repeated
  * sixty times is noise.
  */
-function row(finding: RecordedFinding): string[] {
+function row(finding: RecordedFinding, paint: Paint): string[] {
   const at = (finding.line === null ? '' : String(finding.line)).padStart(5);
-  const label = KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH);
+  const label = paint(SEVERITY_STYLE[finding.severity], KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH));
   const count = finding.elements > 1 ? ` ×${finding.elements}` : '';
   const head = `${at}  ${label}  ${finding.prop}: ${finding.computed}${count}`;
 
@@ -266,7 +317,7 @@ function row(finding: RecordedFinding): string[] {
 
   // Nothing structured to say — an unresolved var(), say — so fall back to the
   // analyser's own sentence rather than printing a bare property name.
-  if (!detail.length) detail.push(finding.message);
+  if (!detail.length) detail.push(displayMessage(finding));
 
   // Two past the line-number column, so the detail reads as subordinate to the
   // row above it rather than as another row. Findings with no line number would
@@ -276,6 +327,7 @@ function row(finding: RecordedFinding): string[] {
 
 export function formatRecording(recording: Recording, options: FormatOptions = {}): string {
   const perFile = options.perFile ?? 10;
+  const paint = painter(options.color);
   const out: string[] = [];
   const { scanned, totals } = recording;
 
@@ -284,7 +336,7 @@ export function formatRecording(recording: Recording, options: FormatOptions = {
     `${scanned.analysed} of ${scanned.elements} elements · ${scanned.locations} locations · ${Math.round(scanned.durationMs)}ms`,
   );
   if (scanned.truncated) {
-    out.push('sweep hit the element cap; raise --max-elements for the whole page');
+    out.push(paint('yellow', 'sweep hit the element cap; raise --max-elements for the whole page'));
   }
   for (const axis of recording.axes) {
     const variants = axis.variants.map((v) => (v === axis.active ? `${v}·` : v)).join(' ');
@@ -301,56 +353,63 @@ export function formatRecording(recording: Recording, options: FormatOptions = {
   out.push('');
 
   const byKind = new Map<FindingKind, number>();
-  for (const finding of recording.findings) {
-    byKind.set(finding.kind, (byKind.get(finding.kind) ?? 0) + 1);
+  const worst = new Map<FindingKind, Severity>();
+  for (const { kind, severity } of recording.findings) {
+    byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
+    const seen = worst.get(kind);
+    if (!seen || severityRank(severity) < severityRank(seen)) worst.set(kind, severity);
   }
   const summary = [...byKind]
     .sort((a, b) => b[1] - a[1])
-    .map(([kind, n]) => `${n} ${KIND_LABEL[kind].toLowerCase()}`)
+    .map(([kind, n]) =>
+      paint(SEVERITY_STYLE[worst.get(kind)!], `${n} ${KIND_LABEL[kind].toLowerCase()}`),
+    )
     .join(' · ');
-  out.push(summary || 'nothing found');
+  out.push(summary || paint('green', 'nothing found'));
 
   if (!recording.findings.length) {
     out.push('');
     out.push('Nothing to report.');
-    return out.join('\n');
   }
 
   for (const [file, findings] of byFile(recording.findings)) {
     out.push('');
-    out.push(`${file}  (${findings.length})`);
-    for (const finding of findings.slice(0, perFile)) out.push(...row(finding));
+    out.push(`${paint('bold', file)}  (${findings.length})`);
+    for (const finding of findings.slice(0, perFile)) out.push(...row(finding, paint));
     if (findings.length > perFile) {
-      out.push(`  … ${findings.length - perFile} more`);
+      const hint = options.moreHint ? `. ${options.moreHint}` : '';
+      out.push(paint('dim', `  … ${findings.length - perFile} more${hint}`));
     }
   }
 
   for (const warning of recording.warnings) {
     out.push('');
-    out.push(`warning: ${warning}`);
+    out.push(`${paint('yellow', 'warning:')} ${warning}`);
   }
 
   return out.join('\n');
 }
 
-export function formatDiff(diff: RecordingDiff): string {
+export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {}): string {
+  const paint = painter(options.color);
   const out: string[] = [];
 
   if (!diff.added.length && !diff.removed.length && !diff.spread.length) {
-    return `No change against the baseline (${diff.unchanged} findings).`;
+    return paint('green', `No change against the baseline (${diff.unchanged} findings).`);
   }
 
   if (diff.added.length) {
-    out.push(`New (${diff.added.length}):`);
+    out.push(paint('bold', `New (${diff.added.length}):`));
     for (const finding of diff.added) {
-      out.push(`  + ${KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH)} ${location(finding)}`);
-      out.push(`      ${finding.prop}: ${finding.computed} — ${finding.message}`);
+      const label = KIND_LABEL[finding.kind].padEnd(LABEL_WIDTH);
+      out.push(`  + ${paint(SEVERITY_STYLE[finding.severity], label)} ${location(finding)}`);
+      out.push(`      ${finding.prop}: ${finding.computed} - ${displayMessage(finding)}`);
     }
   }
 
   if (diff.spread.length) {
     if (out.length) out.push('');
-    out.push(`Spread to more elements (${diff.spread.length}):`);
+    out.push(paint('bold', `Spread to more elements (${diff.spread.length}):`));
     for (const { finding, was, now } of diff.spread) {
       out.push(`  ~ ${location(finding)}  ${finding.prop}: ${was} → ${now} elements`);
     }
@@ -358,7 +417,7 @@ export function formatDiff(diff: RecordingDiff): string {
 
   if (diff.removed.length) {
     if (out.length) out.push('');
-    out.push(`Fixed (${diff.removed.length}):`);
+    out.push(paint('green', `Fixed (${diff.removed.length}):`));
     for (const finding of diff.removed) {
       out.push(`  - ${location(finding)}  ${finding.prop}: ${finding.computed}`);
     }

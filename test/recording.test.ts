@@ -219,7 +219,7 @@ describe('formatRecording', () => {
     // An untokenised value is low severity, but calling the row DRIFT would say
     // something false about it.
     const text = formatRecording(recording([finding({ kind: 'untokenized', severity: 'low' })]));
-    expect(text).toContain('UNTOKENIZED');
+    expect(text).toContain('UNTOKENISED');
     expect(text).not.toContain('DRIFT');
   });
 
@@ -365,5 +365,38 @@ describe('formatDiff', () => {
   it('says when a location is only approximate', () => {
     const diff = diffRecordings(recording([]), recording([finding({ exact: false })]));
     expect(formatDiff(diff)).toContain('(in a child)');
+  });
+
+  it('prints no em-dash, even from a message stored with one', () => {
+    const dashed = finding({ message: 'Off by a hair \u2014 meant to be the token.' });
+    const text = formatDiff(diffRecordings(recording([]), recording([dashed])));
+    expect(text).toContain('padding-left: 8px - Off by a hair: meant to be the token.');
+    expect(text).not.toContain('\u2014');
+    expect(dashed.message).toContain('\u2014');
+  });
+});
+
+describe('formatting options', () => {
+  const many = recording(Array.from({ length: 14 }, (_, i) => finding({ prop: `padding-${i}` })));
+
+  it('says how to see the rest only when told how', () => {
+    expect(formatRecording(many)).toMatch(/… 4 more$/);
+    expect(formatRecording(many, { moreHint: 'Pass --full.' })).toMatch(/… 4 more\. Pass --full\.$/);
+  });
+
+  it('adds colour without changing a single visible character', () => {
+    const plain = formatRecording(many);
+    const colored = formatRecording(many, { color: true });
+    expect(plain).not.toContain('\u001b');
+    expect(colored).toContain('\u001b[31mLOCKED');
+    expect(colored.replace(/\u001b\[\d+m/g, '')).toBe(plain);
+
+    const diff = diffRecordings(recording([finding({ prop: 'gone' })]), many);
+    expect(formatDiff(diff)).not.toContain('\u001b');
+    expect(formatDiff(diff, { color: true }).replace(/\u001b\[\d+m/g, '')).toBe(formatDiff(diff));
+  });
+
+  it('still prints warnings when nothing was found', () => {
+    expect(formatRecording(recording([], { warnings: ['The page threw'] }))).toContain('warning: The page threw');
   });
 });

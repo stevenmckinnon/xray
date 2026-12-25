@@ -10,22 +10,15 @@
  * plugin.
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  collapse,
-  diffFails,
-  diffRecordings,
-  formatDiff,
-  formatRecording,
-  RECORDING_VERSION,
-  type Recording,
-} from '../shared/recording.js';
+import { painter, RECORDING_VERSION, type Recording } from '../shared/recording.js';
 import { parseArgs, UsageError, USAGE, type RecordCommand } from './args.js';
-
-/** Exit codes are part of the contract: 1 means "found something", 2 means "could not look". */
-const FOUND = 1;
-const BROKEN = 2;
+import { wantsColor } from './color.js';
+import { CliError, describeFailure, stripAnsi } from './errors.js';
+import { BROKEN, render } from './output.js';
+import { packageVersion } from './version.js';
 
 interface BrowserLike {
   newPage(): Promise<PageLike>;
@@ -33,7 +26,10 @@ interface BrowserLike {
 }
 
 interface PageLike {
-  goto(url: string, options: { waitUntil: 'load'; timeout: number }): Promise<unknown>;
+  goto(
+    url: string,
+    options: { waitUntil: 'load'; timeout: number },
+  ): Promise<{ status(): number } | null>;
   waitForSelector(selector: string, options: { timeout: number }): Promise<unknown>;
   addScriptTag(options: { path: string }): Promise<unknown>;
   evaluate<T>(fn: string): Promise<T>;
@@ -48,10 +44,11 @@ async function launch(): Promise<BrowserLike> {
     // peer, needed only by the people who run this command.
     const specifier = 'playwright';
     playwright = (await import(specifier)) as never;
-  } catch {
-    throw new Error(
+  } catch (cause) {
+    throw new CliError(
       'This command needs Playwright, which is not installed.\n' +
-        '  pnpm add -D playwright && pnpm exec playwright install chromium',
+        'Run: pnpm add -D playwright && pnpm exec playwright install chromium',
+      { cause },
     );
   }
   return playwright.chromium.launch({ headless: true });
@@ -66,23 +63,56 @@ function readBaseline(path: string): Recording {
   let raw: string;
   try {
     raw = readFileSync(path, 'utf8');
-  } catch {
-    throw new Error(`Could not read the baseline at ${path}. Create it with --update-baseline.`);
+  } catch (cause) {
+    throw new CliError(`Could not read the baseline at ${path}. Create it with --update-baseline.`, {
+      cause,
+    });
   }
 
-  let parsed: Recording;
+  let parsed: Partial<Recording> | null;
   try {
-    parsed = JSON.parse(raw) as Recording;
-  } catch {
-    throw new Error(`The baseline at ${path} is not valid JSON.`);
+    parsed = JSON.parse(raw) as Partial<Recording> | null;
+  } catch (cause) {
+    throw new CliError(
+      `The baseline at ${path} is not valid JSON. Re-record it with --update-baseline.`,
+      { cause },
+    );
+  }
+  if (!parsed || !Array.isArray(parsed.findings)) {
+    throw new CliError(
+      `The file at ${path} is not an xray recording. Re-record it with --update-baseline.`,
+    );
   }
   if (parsed.version !== RECORDING_VERSION) {
-    throw new Error(
+    throw new CliError(
       `The baseline at ${path} was written by an incompatible version ` +
         `(${parsed.version}, this build reads ${RECORDING_VERSION}). Re-record it with --update-baseline.`,
     );
   }
-  return parsed;
+  return parsed as Recording;
+}
+
+function writeRecording(path: string, recording: Recording): void {
+  try {
+    writeFileSync(path, `${JSON.stringify(recording, null, 2)}\n`);
+  } catch (cause) {
+    throw new CliError(`Could not write to ${path}. Check that the folder exists and is writable.`, {
+      cause,
+    });
+  }
+}
+
+/**
+ * Annotations need paths from the repository root, and recorded paths are relative
+ * to the app. They differ in a monorepo, where the command runs in the app's own
+ * folder: when the file is really there, say where it is from the root.
+ */
+function mapFile(file: string): string {
+  const workspace = process.env['GITHUB_WORKSPACE'];
+  const absolute = resolve(file);
+  if (!workspace || !existsSync(absolute)) return file;
+  const fromRoot = relative(workspace, absolute).split(sep).join('/');
+  return fromRoot.startsWith('..') ? file : fromRoot;
 }
 
 async function sweep(command: RecordCommand): Promise<Recording> {
@@ -92,7 +122,7 @@ async function sweep(command: RecordCommand): Promise<Recording> {
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
-    await page.goto(command.url, { waitUntil: 'load', timeout: command.timeout });
+    const response = await page.goto(command.url, { waitUntil: 'load', timeout: command.timeout });
     if (command.wait) {
       await page.waitForSelector(command.wait, { timeout: command.timeout });
     }
@@ -114,6 +144,11 @@ async function sweep(command: RecordCommand): Promise<Recording> {
       })})`,
     );
 
+    const status = response?.status() ?? 200;
+    if (status >= 400) {
+      recording.warnings.push(`The page answered with HTTP ${status}, so this may be a sweep of an error page.`);
+    }
+
     // The page throwing is not our failure, but it does mean the DOM may be half
     // rendered, and a sweep of half a page makes a misleading baseline.
     if (pageErrors.length) {
@@ -127,61 +162,70 @@ async function sweep(command: RecordCommand): Promise<Recording> {
   }
 }
 
+/** Resolves once the text is flushed: exiting sooner can cut a long report short in a pipe. */
+function print(stream: NodeJS.WriteStream, text: string): Promise<void> {
+  if (!text) return Promise.resolve();
+  return new Promise((done) => stream.write(`${text}\n`, () => done()));
+}
+
 async function run(argv: string[]): Promise<number> {
   const parsed = parseArgs(argv);
   if (parsed === 'help') {
-    console.log(USAGE);
+    await print(process.stdout, USAGE);
+    return 0;
+  }
+  if (parsed === 'version') {
+    await print(process.stdout, packageVersion());
     return 0;
   }
 
-  const recording = await sweep(parsed);
+  // Before the sweep, so a mistyped path fails at once rather than after it.
+  const baseline = parsed.baseline && !parsed.update ? readBaseline(parsed.baseline) : null;
 
-  if (parsed.out) {
-    writeFileSync(parsed.out, `${JSON.stringify(recording, null, 2)}\n`);
+  let recording: Recording;
+  try {
+    recording = await sweep(parsed);
+  } catch (cause) {
+    if (cause instanceof CliError) throw cause;
+    const raw = cause instanceof Error ? cause.message : String(cause);
+    throw new CliError(describeFailure(raw, parsed), { cause });
   }
 
-  if (parsed.update) {
-    writeFileSync(parsed.baseline!, `${JSON.stringify(recording, null, 2)}\n`);
-    console.log(formatRecording(recording));
-    // Both numbers, because they differ and the difference is otherwise baffling:
-    // the same mistake on four lines is four rows to fix but one thing to watch.
-    const tracked = collapse(recording.findings).size;
-    console.log(
-      `\nWrote ${parsed.baseline} — ${recording.findings.length} findings, ` +
-        `${tracked} tracked for comparison.`,
-    );
-    return 0;
-  }
+  if (parsed.out) writeRecording(parsed.out, recording);
+  if (parsed.update) writeRecording(parsed.baseline!, recording);
 
-  if (!parsed.baseline) {
-    console.log(formatRecording(recording));
-    return 0;
-  }
-
-  const diff = diffRecordings(readBaseline(parsed.baseline), recording);
-  if (parsed.full) {
-    console.log(formatRecording(recording));
-    console.log('');
-  }
-  console.log(formatDiff(diff));
-
-  if (diffFails(diff, parsed.failOn)) {
-    const one = diff.added.length === 1;
-    console.log(
-      `\nFailing: ${diff.added.length} new finding${one ? '' : 's'}. ` +
-        `Fix ${one ? 'it' : 'them'}, or re-record with --update-baseline.`,
-    );
-    return FOUND;
-  }
-  return 0;
+  const { stdout, stderr, code } = render(parsed, recording, baseline, {
+    stdoutColor: wantsColor(process.env, process.stdout.isTTY),
+    stderrColor: wantsColor(process.env, process.stderr.isTTY),
+    mapFile,
+  });
+  await print(process.stdout, stdout);
+  await print(process.stderr, stderr);
+  return code;
 }
 
-run(process.argv.slice(2)).then(
-  (code) => process.exit(code),
-  (error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`xray: ${message}`);
-    if (error instanceof UsageError) console.error(`\n${USAGE}`);
-    process.exit(BROKEN);
-  },
-);
+async function fail(error: unknown, argv: string[]): Promise<number> {
+  const color = wantsColor(process.env, process.stderr.isTTY);
+  const message = error instanceof Error ? error.message : String(error);
+  await print(process.stderr, `${painter(color)('red', 'xray:')} ${message}`);
+
+  if (error instanceof UsageError) {
+    await print(process.stderr, 'Run `xray --help` to see every option.');
+  }
+  const { XRAY_DEBUG } = process.env;
+  if (argv.includes('--debug') || (XRAY_DEBUG && XRAY_DEBUG !== '0')) {
+    const cause = (error instanceof Error && error.cause) || error;
+    const detail = cause instanceof Error ? (cause.stack ?? cause.message) : String(cause);
+    await print(process.stderr, `\n${color ? detail : stripAnsi(detail)}`);
+  }
+  return BROKEN;
+}
+
+// `xray record ... | head` closes the pipe early. That is the reader being done, not
+// an error, and it should not change the exit code.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
+
+const argv = process.argv.slice(2);
+run(argv)
+  .catch((error: unknown) => fail(error, argv))
+  .then((code) => process.exit(code));

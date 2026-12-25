@@ -1,0 +1,163 @@
+/**
+ * What a finished sweep prints, and the code it exits with.
+ *
+ * Pure: takes the recording and the baseline, returns the text for each stream.
+ * Keeping the exit code here, outside the switch on format, is what guarantees
+ * that changing the format never changes whether a build passes.
+ */
+
+import {
+  collapse,
+  diffFails,
+  diffRecordings,
+  formatDiff,
+  formatRecording,
+  painter,
+  plural,
+  type RecordedFinding,
+  type Recording,
+  type RecordingDiff,
+} from '../shared/recording.js';
+import { atLeast } from '../shared/types.js';
+import type { RecordCommand } from './args.js';
+import { annotation } from './github.js';
+
+/** Exit codes are part of the contract: 1 means "found something", 2 means "could not look". */
+export const FOUND = 1;
+export const BROKEN = 2;
+
+/**
+ * What `--format json` prints when there is a baseline to compare against.
+ * Without one, or with `--update-baseline`, it prints the `Recording` itself, the
+ * same JSON that `--out` writes.
+ */
+export interface JsonDiff extends RecordingDiff {
+  /** The recording version, as in the baseline file. */
+  version: number;
+  url: string;
+  createdAt: string;
+  /** The baseline path, as given. */
+  baseline: string;
+  failOn: RecordCommand['failOn'];
+  /** True exactly when the exit code is 1. */
+  failed: boolean;
+  /** Things that may have made this sweep unreliable. */
+  warnings: string[];
+  /** The whole sweep. Present only with `--full`. */
+  recording?: Recording;
+}
+
+export interface Rendered {
+  stdout: string;
+  stderr: string;
+  code: number;
+}
+
+export interface RenderOptions {
+  stdoutColor?: boolean;
+  stderrColor?: boolean;
+  /** Turns a recorded path into one relative to the repository root. */
+  mapFile?: (file: string) => string;
+}
+
+export function render(
+  command: RecordCommand,
+  recording: Recording,
+  /** Null when there is nothing to compare: no `--baseline`, or it was just rewritten. */
+  baseline: Recording | null,
+  options: RenderOptions = {},
+): Rendered {
+  const { stdoutColor = false, stderrColor = false } = options;
+  const diff = baseline ? diffRecordings(baseline, recording) : null;
+  const failed = diff !== null && diffFails(diff, command.failOn);
+  const code = failed ? FOUND : 0;
+
+  const report = (color: boolean) =>
+    formatRecording(recording, {
+      color,
+      perFile: command.full ? Infinity : undefined,
+      moreHint: 'Pass --full to list every finding.',
+    });
+
+  // Both numbers, because they differ and the difference is otherwise baffling:
+  // the same mistake on four lines is four rows to fix but one thing to watch.
+  const wrote = command.update
+    ? `Wrote ${command.baseline}: ${plural(recording.findings.length, 'finding')}, ` +
+      `${collapse(recording.findings).size} tracked for comparison.`
+    : null;
+
+  // The report prints its own warnings; a diff does not, and a sweep of half a
+  // page is exactly when a clean diff misleads.
+  const warnings = (color: boolean) =>
+    recording.warnings.map((w) => `${painter(color)('yellow', 'warning:')} ${w}`);
+
+  if (command.format === 'json') {
+    const body: Recording | JsonDiff = diff
+      ? {
+          version: recording.version,
+          url: recording.url,
+          createdAt: recording.createdAt,
+          baseline: command.baseline!,
+          failOn: command.failOn,
+          failed,
+          ...diff,
+          warnings: recording.warnings,
+          ...(command.full ? { recording } : {}),
+        }
+      : recording;
+    return { stdout: JSON.stringify(body, null, 2), stderr: wrote ?? '', code };
+  }
+
+  if (command.format === 'github') {
+    const paint = painter(stderrColor);
+    const fails = (f: RecordedFinding) => atLeast(f.severity, command.failOn);
+    // Accepting a baseline accepts what is in it, so there is nothing to flag.
+    const flagged = command.update ? [] : (diff?.added ?? recording.findings).filter(fails);
+
+    const human: string[] = [];
+    if (command.full) human.push(report(stderrColor), '');
+    else human.push(...warnings(stderrColor));
+    if (wrote) {
+      human.push(wrote);
+    } else if (diff) {
+      human.push(
+        `${plural(diff.added.length, 'new finding')} (${flagged.length} at or above ${command.failOn}), ` +
+          `${diff.removed.length} fixed, ` +
+          `${diff.unchanged} unchanged against ${command.baseline}.`,
+      );
+      if (failed) human.push(failure(diff, paint('red', 'Failing:')));
+    } else {
+      human.push(
+        `${plural(recording.findings.length, 'finding')} on ${recording.url}, ` +
+          `${flagged.length} at or above ${command.failOn}.`,
+      );
+    }
+    return {
+      stdout: flagged.map((f) => annotation(f, 'error', options.mapFile)).join('\n'),
+      stderr: human.join('\n'),
+      code,
+    };
+  }
+
+  if (!diff) {
+    return { stdout: [report(stdoutColor), ...(wrote ? ['', wrote] : [])].join('\n'), stderr: '', code };
+  }
+
+  const out: string[] = [];
+  if (command.full) out.push(report(stdoutColor), '');
+  out.push(formatDiff(diff, { color: stdoutColor }));
+  if (failed) out.push('', failure(diff, painter(stdoutColor)('red', 'Failing:')));
+  return {
+    stdout: out.join('\n'),
+    stderr: command.full ? '' : warnings(stderrColor).join('\n'),
+    code,
+  };
+}
+
+function failure(diff: RecordingDiff, label: string): string {
+  const one = diff.added.length === 1;
+  return (
+    `${label} ${plural(diff.added.length, 'new finding')}. ` +
+    `Fix ${one ? 'it' : 'them'}, or re-record with --update-baseline.`
+  );
+}

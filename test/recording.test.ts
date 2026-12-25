@@ -375,10 +375,29 @@ describe('formatRecording', () => {
   });
 });
 
+describe('counts of one', () => {
+  const one = { elements: 1, analysed: 1, locations: 1, truncated: false, durationMs: 5 };
+
+  it('are singular in the line about what was swept', () => {
+    expect(formatRecording(recording([], { scanned: one }))).toContain('1 of 1 element · 1 location · 5ms');
+    expect(formatRecording(recording([]))).toContain('40 of 120 elements · 12 locations · 210ms');
+    expect(formatRecording(recording([], { scanned: { ...one, elements: 0, analysed: 0, locations: 0 } }))).toContain(
+      '0 of 0 elements · 0 locations',
+    );
+  });
+
+  it('are singular against a baseline, and no others are', () => {
+    const same = (...findings: RecordedFinding[]) => formatDiff(diffRecordings(recording(findings), recording(findings)));
+    expect(same()).toBe('No change against the baseline (0 findings).');
+    expect(same(finding())).toBe('No change against the baseline (1 finding).');
+    expect(same(finding(), finding({ prop: 'gap' }))).toBe('No change against the baseline (2 findings).');
+  });
+});
+
 describe('formatDiff', () => {
   it('is quiet when nothing moved', () => {
     const diff = diffRecordings(recording([finding()]), recording([finding()]));
-    expect(formatDiff(diff)).toBe('No change against the baseline (1 findings).');
+    expect(formatDiff(diff)).toBe('No change against the baseline (1 finding).');
   });
 
   it('separates new, spread and fixed', () => {

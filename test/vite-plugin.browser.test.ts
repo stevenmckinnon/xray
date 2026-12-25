@@ -188,6 +188,28 @@ describe.skipIf(!chromium)('in a page Vite serves', { timeout: 30_000 }, () => {
       expect(await reads()).toBeGreaterThan(0);
       expect(await matched()).toEqual(['12px', '--gap']);
     });
+
+    it('stops a sweep that is reading the old values', async () => {
+      await visit(await serve());
+      const ended = await page!.evaluate(() => {
+        const { __xray } = window as any;
+        const sweep = __xray.recordAsync({ sliceMs: 0 }).then(() => 'finished', (error: Error) => error.name);
+        __xray.invalidate();
+        return sweep;
+      });
+      expect(ended).toBe('AbortError');
+    });
+
+    it('reaches the client through its public method only', async () => {
+      await visit(await serve());
+      await page!.evaluate(() => {
+        const w = window as any;
+        w.calls = 0;
+        w.__xray = { invalidate: () => w.calls++ };
+      });
+      await edit(12);
+      expect(await page!.evaluate(() => (window as any).calls)).toBe(1);
+    });
   });
 });
 

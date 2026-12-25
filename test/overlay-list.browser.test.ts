@@ -81,6 +81,12 @@ interface Tracked {
   states: string[];
 }
 
+/** `n` findings, each with an entry of its own, two to a file. */
+const many = (n: number) =>
+  `<!doctype html><meta name="viewport" content="width=device-width"><style>
+  :root { --gap: 8px; } body { margin: 0; } p { margin: 0; height: 20px; padding: 9px; color: rgb(11, 11, 11); }
+</style>${Array.from({ length: n }, (_, i) => `<p data-xray-src="src/features/${i % 3 ? 'a' : 'a-longer-folder/with/more/levels'}/File${i >> 1}.tsx:${i + 1}:3">${i}</p>`).join('')}`;
+
 describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
   let browser: Browser;
   let page: Page;
@@ -800,5 +806,49 @@ describe.skipIf(!chromium)('the page findings list, in a real browser', () => {
       }).length,
     );
     expect(moving).toBe(0);
+  });
+
+  describe('where it sits', () => {
+    const at = () =>
+      page.evaluate(() => {
+        const root = document.querySelector('[data-xray="overlay"]')!.shadowRoot!;
+        const list = root.querySelector('.list')!.getBoundingClientRect();
+        const bar = root.querySelector('.toolbar')!.getBoundingClientRect();
+        const places = root.querySelector('.places')!;
+        return {
+          clear: list.top >= 0 && list.left >= 0 && list.right <= innerWidth && list.bottom <= (bar.top > innerHeight / 2 ? bar.top : innerHeight),
+          gap: Math.round(bar.top - list.bottom),
+          cut: places.scrollHeight - places.clientHeight > 1,
+        };
+      });
+    const scrollTo = (end: number) =>
+      page.evaluate(async (y) => {
+        const places = document.querySelector('[data-xray="overlay"]')!.shadowRoot!.querySelector('.places')!;
+        // What comes into view is laid out for the first time, which moves the end.
+        for (let i = 0; i < 20; i++) {
+          places.scrollTop = y;
+          await new Promise(requestAnimationFrame);
+        }
+      }, end);
+
+    const SCREENS = [[320, 568, true], [390, 844, true], [768, 1024, true], [1280, 800, false], [1920, 1080, false]] as const;
+    for (const [width, height, hasTouch] of SCREENS) {
+      it(`is clear of the toolbar and inside a ${width} by ${height} window, however long it is`, { timeout: 60_000 }, async () => {
+        for (const n of [1, 5, 50, 2000]) {
+          await open({ viewport: { width, height }, hasTouch, isMobile: hasTouch }, { html: many(n) });
+          await page.locator('.toolbar[data-scan="done"]').waitFor({ timeout: 30_000 });
+          await page.locator('.totals')[hasTouch ? 'tap' : 'click']();
+          // Entries are laid out once they are seen, a frame or two after the list is placed.
+          await scrollTo(0);
+          const gap = width < 640 ? 8 : 12;
+          const opened = await at();
+          expect(opened, `${n}, opened`).toMatchObject({ clear: true, gap });
+          if (n === 1) expect(opened.cut, 'one entry has to be scrolled to').toBe(false);
+          await scrollTo(1e9);
+          expect(await at(), `${n}, at the end`).toMatchObject({ clear: true, gap });
+          await page.context().close();
+        }
+      });
+    }
   });
 });

@@ -222,6 +222,18 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     panel.style.transform = `translate3d(${Math.round(next.left)}px, ${Math.round(next.top)}px, 0)`;
   };
 
+  /**
+   * Put the list's bottom edge at `bottom`, and let it grow upwards from there.
+   *
+   * Its height now is an estimate. What is in it is not laid out until it can be seen, and
+   * then turns out taller or shorter, a frame after this. Held by its top it would run down
+   * under the toolbar. The percentage is of its own height, so the edge stays put.
+   */
+  const standList = (left: number, bottom: number, tallest: number) => {
+    list.style.maxHeight = `${tallest}px`;
+    list.style.transform = `translate3d(${Math.round(left)}px, calc(${Math.round(bottom)}px - 100%), 0)`;
+  };
+
   const placeDock = (rect: DOMRect | null) => {
     if (list.hidden) return;
     const viewport = area();
@@ -229,16 +241,26 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     if (isSheet) {
       const cap = Math.max(0, Math.min(viewport.height * 0.68, viewport.height - SHEET_GAP * 2));
       list.style.maxHeight = `${cap}px`;
-      const sheet = placeSheet(rect ? within(rect, 0, viewport.top) : { top: 0, bottom: 0 }, list.offsetHeight, viewport.height, SHEET_GAP);
-      list.style.maxHeight = `${sheet.height}px`;
-      list.style.transform = `translate3d(${Math.round((viewport.width - width) / 2)}px, ${Math.round(viewport.top + sheet.top)}px, 0)`;
+      const target = rect ? within(rect, 0, viewport.top) : { top: 0, bottom: 0 };
+      const natural = list.offsetHeight;
+      const sheet = placeSheet(target, natural, viewport.height, SHEET_GAP);
+      const left = (viewport.width - width) / 2;
+      const floor = viewport.height - SHEET_GAP;
+      if (sheet.top + sheet.height < floor) {
+        // Over the element, with the top of the screen to hang from.
+        list.style.maxHeight = `${sheet.height}px`;
+        list.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(viewport.top + sheet.top)}px, 0)`;
+        return;
+      }
+      // Unless it was cut short to keep off the element, it may grow as far as the element.
+      const below = floor - SHEET_GAP - target.bottom;
+      const tallest = sheet.height < natural ? sheet.height : below >= natural ? Math.min(cap, below) : cap;
+      standList(left, viewport.top + floor, tallest);
       return;
     }
     slot = placeList(rect && within(rect, 0, viewport.top), width, viewport, slot?.side, MARGIN);
-    list.style.maxHeight = `${slot.height}px`;
     // A short list sits on the toolbar it was opened from.
-    const top = viewport.top + slot.top + slot.height - list.offsetHeight;
-    list.style.transform = `translate3d(${Math.round(slot.left)}px, ${Math.round(top)}px, 0)`;
+    standList(slot.left, viewport.top + slot.top + slot.height, slot.height);
   };
 
   /** The rectangle the list has to keep off, if any. */

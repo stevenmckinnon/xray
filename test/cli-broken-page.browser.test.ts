@@ -136,7 +136,7 @@ describe.skipIf(!chromium)('xray record, on a page it cannot check', () => {
     it('waits for one that lets go after a second', async () => {
       expect(await xray('/slow', '--timeout', '1000', '--baseline', baseline)).toMatchObject({
         status: 0,
-        stdout: 'No change against the baseline (1 findings).\n',
+        stdout: 'No change against the baseline (1 finding).\n',
         stderr: '',
       });
     }, 30_000);

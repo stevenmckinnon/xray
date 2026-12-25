@@ -105,19 +105,12 @@ export default function xray(options: XrayOptions = {}): Plugin {
       // The MutationObserver in the client catches sheets added at runtime, but
       // an HMR CSS update rewrites an existing <style> in place and mutates
       // nothing observable. Vite tells us instead.
-      //
-      // Reading every stylesheet again is only worth it while someone is looking, or
-      // while a sweep is reading them. Otherwise forget the resolver, which is what makes
-      // the next `inspect()` or `record()` collect afresh. `start()` always does.
       return [
         clientBundle(),
         `__xrayClient.start(${JSON.stringify(config)});`,
         `if (import.meta.hot) {`,
         `  import.meta.hot.on('vite:afterUpdate', () => {`,
-        `    const xray = window.__xray;`,
-        `    if (!xray) return;`,
-        `    if (xray.active || xray.sweeps.size) xray.refresh();`,
-        `    else xray.resolver = null;`,
+        `    window.__xray?.invalidate();`,
         `  });`,
         `}`,
         ``,

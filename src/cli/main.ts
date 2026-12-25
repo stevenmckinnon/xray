@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findingsProblem, painter, RECORDING_VERSION, type Recording } from '../shared/recording.js';
+import { findingsProblem, painter, plural, RECORDING_VERSION, type Recording } from '../shared/recording.js';
 import { parseArgs, UsageError, USAGE, type RecordCommand } from './args.js';
 import { wantsColor } from './color.js';
 import { CLIENT_WAIT, stageLimits, within } from './deadline.js';
@@ -280,7 +280,7 @@ async function sweepPage(
   // rendered, and a sweep of half a page makes a misleading baseline.
   if (pageErrors.length) {
     recording.warnings.push(
-      `The page threw ${pageErrors.length} error${pageErrors.length > 1 ? 's' : ''} while loading: ${pageErrors[0]}`,
+      `The page threw ${plural(pageErrors.length, 'error')} while loading: ${pageErrors[0]}`,
     );
   }
   return recording;

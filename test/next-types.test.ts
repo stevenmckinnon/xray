@@ -21,6 +21,7 @@ const errors = (fixture: string, { paths = {}, skipLibCheck = false }: ts.Compil
     types: ['node'],
     paths: {
       '@stevenmckinnon/xray': [at('../dist/index.d.ts')],
+      '@stevenmckinnon/xray/client': [at('../dist/client.d.ts')],
       '@stevenmckinnon/xray/next': [at('../dist/next/index.d.ts')],
       ...paths,
     },
@@ -43,4 +44,8 @@ it('takes and returns Next’s own config types', { timeout: 60_000 }, () => {
 
 it('has types that resolve without Next installed', { timeout: 60_000 }, () => {
   expect(errors('without-next.ts')).toEqual([]);
+});
+
+it('knows window.__xray once the client’s types are imported', { timeout: 60_000 }, () => {
+  expect(errors('console-api.ts')).toEqual([]);
 });

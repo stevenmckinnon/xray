@@ -139,9 +139,11 @@ describe.skipIf(!chromium)('the page and xray sharing input, in a real browser',
       await press('Escape');
       expect(await active()).toBe(false);
       expect(await layers()).toBe(1);
+      expect(await heard()).toEqual([]);
 
       await press('Escape');
       expect(await layers()).toBe(0);
+      expect(await heard()).toEqual(['keydown:Escape', 'keyup:Escape']);
     });
 
     it('Esc leaves a modal dialog and a popover open until xray has gone', async () => {
@@ -273,6 +275,50 @@ describe.skipIf(!chromium)('the page and xray sharing input, in a real browser',
     });
   });
 
+  describe('the release of the Esc that exits', () => {
+    const listeners = () => page.evaluate(() => (window as W as EventsWindow).listeners());
+    const RELEASES = `document.addEventListener('keyup', (e) => heard.push('keyup:' + e.key), true);`;
+
+    it('is waited for by one listener, which goes with it', async () => {
+      await open('', { start: false, early: RELEASES });
+      const idle = await listeners();
+      await begin();
+      await page.keyboard.down('Escape');
+      expect(await active()).toBe(false);
+      expect((await listeners()).filter((l) => !idle.includes(l))).toEqual(['window:keyup']);
+      // Somebody else's key is let through, and does not end the wait.
+      await page.keyboard.press('k');
+      await page.keyboard.up('Escape');
+      expect(await heard()).toEqual(['keyup:k']);
+      expect(await listeners()).toEqual(idle);
+    });
+
+    it('is given up on when it never comes, and when xray is started or stopped again', async () => {
+      await open('', { start: false, early: RELEASES });
+      const idle = await listeners();
+      await begin();
+      await page.keyboard.down('Escape');
+      await expect.poll(listeners, { timeout: 3000 }).toEqual(idle);
+      await page.keyboard.up('Escape');
+      expect(await heard()).toEqual(['keyup:Escape']);
+
+      await begin();
+      await page.keyboard.down('Escape');
+      await stop();
+      expect(await listeners()).toEqual(idle);
+      await page.keyboard.up('Escape');
+
+      await begin();
+      const during = await listeners();
+      await page.keyboard.down('Escape');
+      await begin();
+      expect(await listeners()).toEqual(during);
+      await stop();
+      expect(await listeners()).toEqual(idle);
+      await page.keyboard.up('Escape');
+    });
+  });
+
   describe('the other buttons', () => {
     const HANDLED = `<div class="card" ondblclick="ran.push('dblclick')" oncontextmenu="ran.push('contextmenu'); return false" onauxclick="ran.push('auxclick')">card</div>
       <a class="card link" href="/other">link</a>`;
@@ -399,6 +445,57 @@ describe.skipIf(!chromium)('the page and xray sharing input, in a real browser',
       expect(await heard()).toEqual(['pointerdown', 'keydown']);
       expect(await tag()).toBe('button.a');
       expect(await state()).toBe('pinned');
+    });
+  });
+
+  describe('pin() and unpin()', () => {
+    const pin = (what: string) => page.evaluate(`__xray.pin(${what})`);
+    const unpin = () => page.evaluate('__xray.unpin()');
+
+    it('pins as a click would, and steps on from there', async () => {
+      await open();
+      await pin(`document.querySelector('.a')`);
+      expect([await state(), await tag()]).toEqual(['pinned', 'button.a']);
+      await page.keyboard.press('ArrowRight');
+      expect(await tag()).toBe('button.b');
+      // Where a click on what is pinned lets it go, asking for it twice does not.
+      await pin(`document.querySelector('.b')`);
+      expect([await state(), await tag()]).toEqual(['pinned', 'button.b']);
+      await unpin();
+      expect([await state(), await active()]).toEqual(['inspecting', true]);
+      await unpin();
+      expect([await state(), await active()]).toEqual(['inspecting', true]);
+    });
+
+    it('starts xray when it is not active', async () => {
+      await open('', { start: false });
+      await unpin();
+      expect(await active()).toBe(false);
+      await pin(`document.querySelector('.a')`);
+      expect([await active(), await state(), await tag()]).toEqual([true, 'pinned', 'button.a']);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      expect(await active()).toBe(false);
+    });
+
+    it('does nothing, and does not throw, for what cannot be pinned', async () => {
+      const NOT_OURS = [
+        'null', 'undefined', '"button"', '{}', 'document', 'document.body.firstChild', 'document.createElement("p")',
+        'new DOMParser().parseFromString("<p>elsewhere", "text/html").querySelector("p")',
+        'document.querySelector("nextjs-portal")',
+      ];
+      await open('<nextjs-portal></nextjs-portal>', { start: false });
+      for (const what of NOT_OURS) {
+        await pin(what);
+        expect(await active(), what).toBe(false);
+      }
+      await begin();
+      await page.click('.a');
+      const ours = `document.querySelector('[data-xray]')`;
+      for (const what of [...NOT_OURS, ours, `${ours}.shadowRoot.querySelector('.toolbar')`]) {
+        await pin(what);
+        expect([await state(), await tag()], what).toEqual(['pinned', 'button.a']);
+      }
     });
   });
 

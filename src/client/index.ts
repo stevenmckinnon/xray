@@ -13,6 +13,7 @@ import {
   shouldPreventDefault,
   type Chord,
 } from '../shared/hotkey.js';
+import type { XrayApi } from '../shared/api.js';
 import { AXIS_MIN_TOKENS, type ClientConfig, type RuntimeConfig } from '../shared/types.js';
 import { formatRecording, type FormatOptions, type Recording } from '../shared/recording.js';
 import { analyseElement, type ElementReport } from './analyse.js';
@@ -97,6 +98,8 @@ const SETTLE_MS = 120;
 const PAGE_SCANS = 5;
 /** How far off a scan the page caused can be before the totals admit to being out of date. */
 const PATIENCE_MS = 500;
+/** How long to wait for the key that exited xray to come up. Longer than anyone taps one. */
+const RELEASE_MS = 1000;
 /** How much of the progress shown is the sweep. The rest is tying findings to elements. */
 const SWEEP_SHARE = 80;
 
@@ -114,7 +117,7 @@ const PRESS_EVENTS = [
   'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'dblclick', 'auxclick', 'contextmenu',
 ] as const;
 
-class Xray {
+class Xray implements XrayApi {
   /** One rule model per style root; shadow roots scope their own selectors. */
   private roots = new Map<StyleRoot, Collected>();
   private resolver: TokenResolver | null = null;
@@ -132,6 +135,8 @@ class Xray {
   private pressed: EventTarget | null = null;
   /** That press has been answered without waiting for its click. */
   private answered = false;
+  /** Ends the wait for the key that exited xray, when there is one. */
+  private stopWaiting: (() => void) | null = null;
   /** Keys whose press xray used, and so whose release is not the page's either. */
   private held = new Set<string>();
   /** Whether Tab has already been used to come in from the page since xray started, or since the last pin. */
@@ -186,6 +191,18 @@ class Xray {
     this.rebuild('person');
   }
 
+  /**
+   * The stylesheets have changed, in a way that xray may not have been able to see.
+   *
+   * Reading them all again is only worth it while someone is looking, or while a sweep is
+   * reading them. Otherwise forget the resolver, which is what makes the next `inspect()` or
+   * `record()` collect afresh. `start()` always does.
+   */
+  invalidate(): void {
+    if (this.active || this.sweeps.size) this.refresh();
+    else this.resolver = null;
+  }
+
   private rebuild(cause: Cause): void {
     clearTimeout(this.refreshTimer);
     this.refreshTimer = 0;
@@ -226,6 +243,7 @@ class Xray {
   start(): void {
     if (this.active) return;
     this.active = true;
+    this.stopWaiting?.();
     this.refresh();
     const [hotkey] = this.options.hotkeys;
     this.overlay = createOverlay({
@@ -233,8 +251,8 @@ class Xray {
       exitKey: hotkey ? formatHotkey(hotkey, IS_APPLE) : 'Esc',
       onFlip: () => this.reinspect(),
       onStep: (step) => this.step(step),
-      onClose: () => this.unpin(null),
-      onChoose: (el) => this.pin(el),
+      onClose: () => this.letGo(null),
+      onChoose: (el) => this.hold(el),
       onRescan: () => this.rescan(),
       onExit: () => this.stop(),
     });
@@ -308,6 +326,7 @@ class Xray {
 
   stop(): void {
     this.active = false;
+    this.stopWaiting?.();
     this.pinned = false;
     this.current = null;
     this.under = null;
@@ -653,7 +672,25 @@ class Xray {
 
   // ---------------------------------------------------------------- pinning
 
-  private pin(el: Element): void {
+  /**
+   * Pin the overlay to an element, as clicking it would, starting xray first if need be.
+   *
+   * Asking again for the element that is pinned leaves it pinned, where a click would let it
+   * go: a caller says what it wants, and cannot always see what there is.
+   */
+  pin(el: Element): void {
+    // Anyone can call this with anything, and a `querySelector` that found nothing is common.
+    if (!(el instanceof Element) || !el.isConnected || el.ownerDocument !== document || isOffLimits(el)) return;
+    this.start();
+    if (this.overlay) this.hold(el);
+  }
+
+  /** Let go of the pinned element, as Esc would. xray stays active. */
+  unpin(): void {
+    if (this.pinned) this.letGo(this.touching ? null : this.under);
+  }
+
+  private hold(el: Element): void {
     cancelAnimationFrame(this.frame);
     if (!this.pinned) this.entered = false;
     this.pinned = true;
@@ -662,7 +699,7 @@ class Xray {
   }
 
   /** Back to following the pointer, starting from `next` when there is something there. */
-  private unpin(next: Element | null): void {
+  private letGo(next: Element | null): void {
     this.pinned = false;
     if (next?.isConnected) {
       this.current = next;
@@ -686,7 +723,7 @@ class Xray {
     if (bottom <= 0 || right <= 0 || top >= window.innerHeight || left >= window.innerWidth) {
       next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     }
-    this.pin(next);
+    this.hold(next);
   }
 
   // ---------------------------------------------------------------- events
@@ -768,8 +805,8 @@ class Xray {
 
   /** An element was pressed: pin it, or let it go if it was pinned already. */
   private choose(target: Element): void {
-    if (this.pinned && target === this.current) this.unpin(this.touching ? null : target);
-    else this.pin(target);
+    if (this.pinned && target === this.current) this.letGo(this.touching ? null : target);
+    else this.hold(target);
   }
 
   private onKey = (event: KeyboardEvent): void => {
@@ -778,7 +815,7 @@ class Xray {
     if (event.key === 'Escape') {
       if (this.overlay?.back()) {
         // Out of the list, or back to it. The pin and xray itself are further out.
-      } else if (this.pinned) this.unpin(this.touching ? null : this.under);
+      } else if (this.pinned) this.unpin();
       else this.stop();
       this.take(event);
       return;
@@ -815,6 +852,27 @@ class Xray {
   private take(event: KeyboardEvent): void {
     consume(event);
     if (this.active) this.held.add(event.code);
+    else this.awaitRelease(event.code);
+  }
+
+  /**
+   * The key that exits is still down when everything here has been taken away, so its release
+   * needs a listener that outlives the rest. It goes with the release, or after a second if
+   * the release went to another window.
+   */
+  private awaitRelease(code: string): void {
+    const onRelease = (event: KeyboardEvent) => {
+      if (event.code !== code) return;
+      consume(event);
+      this.stopWaiting?.();
+    };
+    const timer = setTimeout(() => this.stopWaiting?.(), RELEASE_MS);
+    window.addEventListener('keyup', onRelease, true);
+    this.stopWaiting = () => {
+      clearTimeout(timer);
+      window.removeEventListener('keyup', onRelease, true);
+      this.stopWaiting = null;
+    };
   }
 
   private onKeyUp = (event: KeyboardEvent): void => {

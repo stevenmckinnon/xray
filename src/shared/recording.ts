@@ -381,7 +381,7 @@ export function formatRecording(recording: Recording, options: FormatOptions = {
 
   out.push(recording.url);
   out.push(
-    `${scanned.analysed} of ${scanned.elements} elements · ${scanned.locations} locations · ${Math.round(scanned.durationMs)}ms`,
+    `${scanned.analysed} of ${plural(scanned.elements, 'element')} · ${plural(scanned.locations, 'location')} · ${Math.round(scanned.durationMs)}ms`,
   );
   if (scanned.truncated) {
     out.push(paint('yellow', 'sweep hit the element cap; raise --max-elements for the whole page'));
@@ -453,7 +453,7 @@ export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {
       out.push('', `Nothing new in the part that was swept (${plural(diff.unchanged, 'finding')} already in the baseline).`);
     }
   } else if (!diff.added.length && !diff.removed.length && !diff.spread.length) {
-    return paint('green', `No change against the baseline (${diff.unchanged} findings).`);
+    return paint('green', `No change against the baseline (${plural(diff.unchanged, 'finding')}).`);
   }
 
   if (diff.added.length) {
@@ -470,7 +470,7 @@ export function formatDiff(diff: RecordingDiff, options: { color?: boolean } = {
     if (out.length) out.push('');
     out.push(paint('bold', `Spread to more elements (${diff.spread.length}):`));
     for (const { finding, was, now } of diff.spread) {
-      out.push(`  ~ ${location(finding)}  ${finding.prop}: ${was} → ${now} elements`);
+      out.push(`  ~ ${location(finding)}  ${finding.prop}: ${was} → ${plural(now, 'element')}`);
     }
   }
 

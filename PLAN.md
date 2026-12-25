@@ -71,6 +71,8 @@ Status: pending, running, review, done, blocked.
 | T7 | Docs for 0.5.0: README, contributing notes, site docs, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**`, `site/content/**`, `src/index.ts`, `src/next/**`, `src/cli/**` (strings only) | T1 to T6 | done |
 | T12 | Polish found in review: token names, tooling hosts on hover, phone toolbar | `src/client/affinity.ts`, `src/client/index.ts`, `src/client/ui/**`, their tests | T5, T6 | done |
 | T13 | Fixes before release, found by T7 and T12 | `src/cli/**`, engine tie-break, `release.yml`, site code blocks and sample data | T7, T12 | running |
+| T14 | Engine fixes from the review (three workers: variant swap, axis discovery, cascade and values) | `src/client/{tokens,cssom,analyse,color,affinity,scheme,record}.ts`, their tests | review | running |
+| T15 | Overlay and integration fixes from the review (three workers: integrations, overlay host, overlay events) | `src/index.ts`, `src/plugin/**`, `src/next/**`, `src/client/{index,overlay,placement}.ts`, `src/client/ui/**`, their tests | review | running |
 | T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | running |
 | T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
 | T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
@@ -210,6 +212,37 @@ Acceptance criteria:
    release; `CONTRIBUTING.md` matches the checks that exist.
 4. No em-dashes in shipping copy, including strings the package prints.
 
+### T14 Engine fixes from the review
+
+The engine review said do not release, with four blockers, all reproduced by the
+conductor. Criteria:
+
+1. Opening xray, `inspect()` and `record()` never move the page's scroll position.
+2. Sweep time is linear when elements have their own rule for the other theme
+   (`bg-white dark:bg-…`): 800 such cards within a small multiple of the plain case.
+3. `html.dark`, `:root.dark` and `:root[data-theme=dark]` themes give locked for a
+   hardcoded value with the page in its default theme.
+4. `lab()` and `lch()` colours are read, so Next 16 Turbopack with `oklch()` tokens works.
+5. The majors: shorthand over longhand, logical properties, `!important` across
+   layers, component variants mistaken for a theme, merged axes, `:not(.dark)`
+   themes, `axes: [['dark']]`, on-colour names, Tailwind v3 colours, near-miss
+   plausibility, form controls named `attributes` or `style`, large attributes.
+6. Every verdict change on the playground is listed and argued; the guard holds.
+
+### T15 Overlay and integration fixes from the review
+
+The overlay review found two blockers that are already in the published version.
+
+1. xray loads when Vite has a `base`.
+2. The source stamp only touches HTML and SVG elements, so React Three Fiber apps render.
+3. The overlay survives the page replacing `<body>`, works over a modal dialog, and is
+   placed correctly with `transform`, `filter`, `contain` or `zoom` on the page.
+4. On right-to-left pages token names read correctly.
+5. Esc in xray does not close the page's own dialogs; page capture listeners do not
+   receive blocked clicks; double-click and right-click are blocked; disabled controls
+   can be pinned; scripted clicks pass through.
+6. A page that keeps changing stops being rescanned; touch targets are 44px.
+
 ### T13 Fixes before release
 
 1. `xray record` uses the page's own client and options when the app loads one,
@@ -255,6 +288,9 @@ Acceptance criteria:
 | 25 Dec | The site must pass its own tool. | Visitors are invited to inspect any element, and the new engine sees Tailwind arbitrary values the old one could not. |
 | 25 Dec | A value the page already overrides correctly for the other theme is drift, not locked. | The browser is asked what the element renders in the other variant. Reporting it as broken was a false positive on any page that hand-rolls a second theme. |
 | 25 Dec | T9 folded into T7 and T12 added. | With one pull request the site docs can be written with the README. T12 collects three small defects found while verifying T5, T6 and T11, one of them older than this job (`--bg` and `--fg` were not recognised as colour token names). |
+| 25 Dec | Review by three independent reviewers, by area, run while the last fixes were in flight. | 13,000 changed lines is too much for one reviewer to cover with reproductions. It paid off: six blockers, two of them regressions from this job. |
+| 25 Dec | A value the page sets by its own rule for the other variant is never locked, even when it differs from the token. Supersedes the stricter reading from earlier today. | `bg-white dark:bg-zinc-900` is an author handling dark with a colour of their choosing. xray cannot know it is wrong, so it must not say so at high severity. It is drift, and the message says what the page sets there. |
+| 25 Dec | Fix the review's pre-existing defects too, not only the regressions. | Several make the product silently do nothing on headline setups (Next 16 Turbopack with `oklch()` tokens, `html.dark` themes, a Vite `base`), and one blanks React Three Fiber apps. Shipping 0.5.0 as production grade with those known would not meet the definition of done. |
 
 ## Outstanding
 

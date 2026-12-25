@@ -274,9 +274,9 @@ describe.skipIf(!chromium)('the other variants of a page, in a real browser', ()
         '',
         { colorScheme },
       );
-      expect(await locked()).toEqual(['#a background-color', '#b border-color']);
-      const wrong = await Promise.all([find('background-color', '#a'), find('border-color', '#b')]);
-      expect(wrong.map((f) => f.variants!.wrongIn)).toEqual([['dark'], ['light']]);
+      expect(await locked()).toEqual(['#a background-color']);
+      expect((await find('background-color', '#a')).variants!.wrongIn).toEqual(['dark']);
+      expect((await find('border-color', '#b')).message).toBe('rgb(51, 51, 51) is --border at dark, not at light. If it should follow the theme, use the token.');
     });
   });
 

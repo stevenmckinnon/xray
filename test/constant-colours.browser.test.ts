@@ -169,4 +169,119 @@ describe.skipIf(!chromium)('colours that never change, in a real browser', () =>
     const kinds = await page.evaluate(() => window.__xray!.inspect(document.querySelector('#t')!).findings.filter((f) => /color/.test(f.prop)).map((f) => [f.prop, f.kind]));
     expect(Object.fromEntries(kinds)).toEqual({ 'background-color': 'variant-locked', color: 'variant-locked', 'border-color': 'variant-locked' });
   });
+
+  describe('with the system deciding the theme', () => {
+    const DARK_QUERY = '(prefers-color-scheme: dark)';
+    const media = (query = DARK_QUERY) => `:root { ${LIGHT} } @media ${query} { :root { ${DARK} } } ${PAGE}`;
+    const PARTS = `#code { background: #0a0a0a; color: #fafafa; border: 1px solid oklch(0.3 0 0) } #card { background: #fff; color: #0a0a0a; border: 1px solid oklch(0.922 0 0) }`;
+    const BODY = '<pre id="code">x</pre><div id="card">x</div>';
+    const CARD = ['#card background-color', '#card border-color', '#card color'];
+    const CODE = ['#code background-color', '#code border-color', '#code color'];
+
+    /** What is locked under each setting, with the page as `attrs` has it, and every message. */
+    const under = async (css: string, body: string, attrs = '') => {
+      const out: { locked: string[]; messages: Record<string, string>; axes: string[] }[] = [];
+      for (const colorScheme of ['light', 'dark'] as const) {
+        page = await openPage(browser, `<!doctype html><html ${attrs}><head><style>${css}</style></head><body>${body}</body></html>`, [], { colorScheme });
+        out.push(
+          await page.evaluate(() => {
+            const all = [...document.querySelectorAll('[id]')].flatMap((el) =>
+              window.__xray!.inspect(el).findings.filter((f) => /color/.test(f.prop)).map((f) => [`#${el.id} ${f.prop}`, f] as const),
+            );
+            const swept = window.__xray!.record({ minSeverity: 'ok' }).findings.map((f) => f.message);
+            for (const [at, f] of all) if (!swept.includes(f.message)) throw new Error(`not in the sweep: ${at} ${f.message}`);
+            return {
+              locked: all.filter(([, f]) => f.kind === 'variant-locked').map(([at]) => at).sort(),
+              messages: Object.fromEntries(all.map(([at, f]) => [at, f.message])),
+              axes: window.__xray!.diagnose().axes.map((a) => `${a.name}: ${a.variants}`),
+            };
+          }),
+        );
+        await page.close();
+      }
+      return out as [(typeof out)[0], (typeof out)[0]];
+    };
+
+    it.each([
+      ['an override for dark', media(), CARD],
+      ['an override for not light', media('not all and (prefers-color-scheme: light)'), CARD],
+      ['an override for dark in a list', media(`print, ${DARK_QUERY} and (min-width: 1px)`), CARD],
+      ['an override for light', `:root { ${DARK} } @media (prefers-color-scheme: light) { :root { ${LIGHT} } } ${PAGE}`, CODE],
+      ['an override for not dark', `:root { ${DARK} } @media not all and ${DARK_QUERY} { :root { ${LIGHT} } } ${PAGE}`, CODE],
+      ['a default repeated for light', `:root { ${LIGHT} } @media (prefers-color-scheme: light) { :root { ${LIGHT} } } @media ${DARK_QUERY} { :root { ${DARK} } } ${PAGE}`, CARD],
+      ['one token that goes the other way', `${media()} :root { --notice: #300 } @media (prefers-color-scheme: light) { :root { --notice: #fee } }`, CARD],
+      ['light-dark()', `:root { color-scheme: light dark; --background: light-dark(#fff, #0a0a0a); --foreground: light-dark(#0a0a0a, #fafafa); --border: light-dark(oklch(0.922 0 0), oklch(0.3 0 0)) } ${PAGE}`, CARD],
+      ['light-dark() on a page that is dark unless asked', `:root { color-scheme: dark; --background: light-dark(#fff, #0a0a0a); --foreground: light-dark(#0a0a0a, #fafafa); --border: light-dark(oklch(0.922 0 0), oklch(0.3 0 0)) } @media (prefers-color-scheme: light) { :root { color-scheme: light } } ${PAGE}`, CODE],
+    ])('takes for the base what is written without a condition: %s', async (_, css, expected) => {
+      const [light, dark] = await under(`${css} ${PARTS}`, BODY);
+      expect(light.locked).toEqual(expected);
+      expect(dark.locked).toEqual(expected);
+      expect(light.axes).toEqual(['scheme: light,dark']);
+      expect(dark.axes).toEqual(light.axes);
+    });
+
+    it('has none where each scheme is only ever written under its own', async () => {
+      const css = `@media (prefers-color-scheme: light) { :root { ${LIGHT} } } @media ${DARK_QUERY} { :root { ${DARK} } } ${PAGE} ${PARTS}`;
+      const [light, dark] = await under(css, BODY);
+      expect(light.locked).toEqual(expect.arrayContaining(CARD));
+      expect(dark.locked).toEqual(expect.arrayContaining(CODE));
+    });
+
+    it('says light and dark, and not base', async () => {
+      const css = `${media().replace('--primary-foreground: oklch(0.985 0 0)', '--primary-foreground: oklch(0.97 0 0)')} ${PARTS} #tip { background: #0a0a0a } #ink { color: #fafafa } #fixed { background: #2563eb; color: #0a0a0a }`;
+      const [light, dark] = await under(css, `${BODY}<p id="tip">x</p><p id="ink">x</p><p id="fixed">x</p>`);
+      expect(light.locked).toEqual([...CARD, '#ink color', '#tip background-color']);
+      expect(dark.locked).toEqual(light.locked);
+      expect(light.messages['#card background-color']).toBe('rgb(255, 255, 255) is --background at light only. That token changes with scheme: hardcoding it breaks dark.');
+      expect(dark.messages['#card background-color']).toMatch(/^rgb\(255, 255, 255\) is --background at light\. This is dark, where --background is .*: the hardcoded value is wrong here\.$/);
+      for (const { messages } of [light, dark]) {
+        expect(messages['#code background-color']).toBe('rgb(10, 10, 10) is --background at dark, not at light. If it should follow the theme, use the token.');
+        expect(messages['#fixed color']).toBe('rgb(10, 10, 10) is --foreground at light. The background behind it is hardcoded too, so the two stay together in every theme.');
+        expect(messages['#tip background-color']).toMatch(/^rgb\(10, 10, 10\) is --background at dark, not at light\. At light the text on it is --foreground, .*, and cannot be read\.$/);
+        expect(messages['#ink color']).toMatch(/^rgb\(250, 250, 250\) is --foreground at dark, not at light\. At light the background behind it is --background, .*, and it cannot be read\.$/);
+      }
+    });
+
+    it('does not claim text cannot be read where the other scheme hides it', async () => {
+      const css = `${media()} #tip { background: #0a0a0a } @media (prefers-color-scheme: light) { #tip { display: none } }`;
+      for (const { locked } of await under(css, '<p id="tip">x</p>')) expect(locked).toEqual([]);
+    });
+
+    it('leaves the text behind where the scheme changes a hardcoded surface', async () => {
+      const css = `${media()} #t { background: #fefce8; color: #0a0a0a } @media ${DARK_QUERY} { #t { background: #1c1917 } }`;
+      for (const { locked } of await under(css, '<p id="t">x</p>')) expect(locked).toEqual(['#t color']);
+    });
+
+    describe('beside another axis', () => {
+      const SYSTEM = `:root, .light { ${LIGHT} } .dark { ${DARK} } @media ${DARK_QUERY} { :root:not(.light) { ${DARK} } } ${PAGE}`;
+
+      it.each(['', 'class="light"', 'class="dark"'])('a class that overrules the system: %s', async (attrs) => {
+        const [light, dark] = await under(`${SYSTEM} ${PARTS}`, BODY, attrs);
+        expect(light.axes).toEqual(['dark|light: base,dark,light']);
+        expect(dark.axes).toEqual(light.axes);
+        expect(light.locked).toEqual(CARD);
+        expect(dark.locked).toEqual(CARD);
+        expect(dark.messages['#code background-color']).toMatch(/not at (?:base|light)\. If it should follow/);
+      });
+
+      it.each(['', 'class="contrast"'])('a contrast setting that changes the same tokens: %s', async (attrs) => {
+        const css = `:root { ${LIGHT} } @media ${DARK_QUERY} { :root { ${DARK} } }
+          html.contrast { --background: oklch(0 0 0); --foreground: oklch(0.99 0.01 100); --border: oklch(0.5 0 0) } ${PAGE} ${PARTS}`;
+        const [light, dark] = await under(css, BODY, attrs);
+        expect(light.axes.sort()).toEqual(['contrast: base,contrast', 'scheme: light,dark']);
+        for (const { locked } of [light, dark]) expect(locked.filter((at) => at.startsWith('#code'))).toEqual([]);
+        expect(light.locked).toEqual(CARD);
+        if (!attrs) expect(dark.locked).toEqual(CARD);
+      });
+
+      it('a density with no base, whose lengths are judged as they were', async () => {
+        const density = '[data-density=high] { --space-100: 4px; --space-200: 8px; --radius-100: 2px } [data-density=low] { --space-100: 8px; --space-200: 16px; --radius-100: 4px }';
+        const css = `${media()} ${density} ${PARTS} #card { padding: 8px }`;
+        for (const { locked, axes } of await under(css, BODY, 'data-density="low"')) {
+          expect(axes.sort()).toEqual(['density: high,low', 'scheme: light,dark']);
+          expect(locked).toEqual(CARD);
+        }
+      });
+    });
+  });
 });

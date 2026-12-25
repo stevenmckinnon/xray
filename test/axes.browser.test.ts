@@ -314,7 +314,10 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
       expect(padding).toMatchObject({ kind: 'variant-locked', variants: { axis: 'compact', active: 'compact', wrongIn: ['base'] } });
       // Whichever is declared last decides, and it is the other that makes no difference.
       const decides = order === 'theme first' ? 'dark' : 'compact';
-      expect(await find('background-color')).toMatchObject({ variants: { axis: decides, active: decides, wrongIn: [decides] } });
+      // What it is with that one off depends on the other, so it is mentioned and no more.
+      const finding = await find('background-color');
+      expect(finding).toMatchObject({ severity: expect.stringMatching(/low|medium/), variants: null });
+      expect(finding!.message).toContain(` is --background at base. This is ${decides}, where --background is `);
     });
 
     it('are two axes when a selector asks for both of one element', async () => {

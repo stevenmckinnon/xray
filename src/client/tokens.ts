@@ -99,6 +99,26 @@ export interface Axis {
   tokens: Set<string>;
   /** The variant in force, for an axis that is a property of the page and not of an element. */
   current?: () => Variant;
+  /** The system's scheme that its tokens are written for when no condition asks for another. */
+  unasked?: Scheme;
+}
+
+/**
+ * The variant of `axis` that holds when nothing asks for another, if it has one.
+ *
+ * On the system's own axis that is the scheme no override is written for, since `:root {}
+ * @media (prefers-color-scheme: dark) { :root {} }` is light as much as `:root {} .dark {}` is.
+ *
+ * A page with a class for each and the system for a default has the second kind inside the
+ * first: take the classes away with the system in dark, and what is left is dark. There the
+ * variant that says it is light stands in.
+ */
+export function baseOf(axis: Axis): Variant | undefined {
+  if (isSchemeAxis(axis)) return axis.unasked && axis.variants.find((v) => v.name === axis.unasked);
+  const base = axis.variants.find((v) => v.kind === 'base');
+  if (!base || !axis.unasked || axis.unasked === currentScheme()) return base;
+  const said = new RegExp(`(?:^|[^a-z])${axis.unasked}(?:[^a-z]|$)`, 'i');
+  return axis.variants.find((v) => v !== base && said.test(v.value ?? v.name)) ?? base;
 }
 
 /** The two values of `prefers-color-scheme`, written as the condition each stands for. */
@@ -624,7 +644,12 @@ export function surveyAxes(
       current: () => SCHEME_VARIANTS[currentScheme()],
     });
   }
-  return { axes: dedupeNames(axes), dismissed };
+  const named = dedupeNames(axes);
+  for (const axis of named) {
+    const unasked = unaskedScheme(collected, axis.tokens);
+    if (unasked) axis.unasked = unasked;
+  }
+  return { axes: named, dismissed };
 }
 
 /** A set of conditions that disagree about some tokens, before anything has been made of it. */
@@ -1301,6 +1326,51 @@ export function schemeTokens(collected: Collected, axes: Axis[]): Set<string> {
   const rest = [...scheme.lightDark].filter((token) => !out.has(token) && !covered(token));
   if (rest.length && somethingFollows(collected)) for (const token of rest) out.add(token);
   return out;
+}
+
+/**
+ * The scheme that `tokens` are written for where no condition asks for one, or null when
+ * there is no telling.
+ *
+ * Decided for all of them together, by what most of them say. One that is only ever declared
+ * under a condition says nothing.
+ */
+function unaskedScheme({ rules, scheme, declarationsByToken }: Collected, tokens: Set<string>): Scheme | null {
+  if (!scheme || (!scheme.tokens.size && !scheme.lightDark.size)) return null;
+  const now = scheme.readIn ?? currentScheme();
+  const valuesThere = new Map<string, Set<string>>();
+  let styledThere = false;
+  const styledHere = scheme.setsColorScheme && rules.some((rule) => rule.schemeOnly && rule.declarations.some(({ prop }) => prop === 'color-scheme'));
+  for (const rule of scheme.elsewhere) {
+    for (const { prop, value } of rule.declarations) {
+      if (prop === 'color-scheme') styledThere = true;
+      if (!tokens.has(prop)) continue;
+      const known = valuesThere.get(prop);
+      if (known) known.add(value);
+      else valuesThere.set(prop, new Set([value]));
+    }
+  }
+
+  let score = 0;
+  const vote = (scheme: Scheme) => (score += scheme === 'light' ? 1 : -1);
+  for (const token of tokens) {
+    const always = new Set<string>();
+    const here = new Set<string>();
+    for (const rule of declarationsByToken.get(token) ?? []) {
+      for (const { prop, value } of rule.declarations) if (prop === token) (rule.schemeOnly ? here : always).add(value);
+    }
+    if (!always.size) continue;
+    const there = valuesThere.get(token);
+    if (here.size && there) {
+      // Overridden for each. It is written for the one that says the same again.
+      const [isHere, isThere] = [here, there].map((values) => [...values].some((value) => always.has(value)));
+      if (isHere !== isThere) vote(isHere ? now : opposite(now));
+    } else if (here.size) vote(opposite(now));
+    else if (there) vote(now);
+    // Light unless `color-scheme` says otherwise, which some rule may say for one scheme only.
+    else if (scheme.lightDark.has(token)) vote(styledThere === styledHere ? 'light' : styledThere ? now : opposite(now));
+  }
+  return score > 0 ? 'light' : score < 0 ? 'dark' : null;
 }
 
 /** Whether any part of the page takes its used colour scheme from the system. */

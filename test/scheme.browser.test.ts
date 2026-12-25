@@ -25,6 +25,9 @@ const LIGHT = '--surface: #ffffff; --text: #111111;';
 const DARK = '--surface: #0b0e14; --text: #e6e9ef;';
 
 const MEDIA = `:root { ${LIGHT} --brand-background: #3355ff } @media (prefers-color-scheme: dark) { :root { ${DARK} } }`;
+const DARK_FIRST = `:root { ${DARK} --brand-background: #3355ff } @media (prefers-color-scheme: light) { :root { ${LIGHT} } }`;
+/** A page written for the scheme it is shown in, which is the one its values can be locked to. */
+const written: Record<Scheme, string> = { light: MEDIA, dark: DARK_FIRST };
 const LIGHT_DARK = `:root { color-scheme: light dark; --surface: light-dark(#ffffff, #0b0e14); --text: light-dark(#111111, #e6e9ef); --brand-background: #3355ff }`;
 const DENSITY = `
   .compact { --space-100: 4px; --space-200: 8px; --radius-100: 2px }
@@ -129,20 +132,27 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
     (await inspect(page, selector)).findings.find((f) => f.prop === 'background-color')!;
   const schemeWarning = ({ warnings }: { warnings: string[] }) => warnings.filter((w) => w.includes('colour scheme')).join();
 
-  /** The finding for a value that is only right in `scheme`, with both values in it. */
-  const locked = (scheme: Scheme, token = '--surface') => ({
+  /** The finding for a light value on a page that is light unless told otherwise, seen in `scheme`. */
+  const locked = (scheme: Scheme) => ({
     kind: 'variant-locked',
     severity: 'high',
-    tokens: [token],
+    tokens: ['--surface'],
     variants: {
       axis: 'scheme',
       active: scheme,
-      wrongIn: [other(scheme)],
+      wrongIn: ['dark'],
       values: [
-        { label: 'light', value: RGB.light, active: scheme === 'light', wrong: scheme !== 'light' },
-        { label: 'dark', value: RGB.dark, active: scheme === 'dark', wrong: scheme !== 'dark' },
+        { label: 'light', value: RGB.light, active: scheme === 'light', wrong: false },
+        { label: 'dark', value: RGB.dark, active: scheme === 'dark', wrong: true },
       ],
     },
+  });
+  /** What is said of a value that is a token only where the page is told to be otherwise. */
+  const themed = (scheme: Scheme) => ({
+    kind: 'literal',
+    severity: 'low',
+    variants: null,
+    message: `${RGB[scheme]} is --surface at ${scheme}, not at ${other(scheme)}. If it should follow the theme, use the token.`,
   });
 
   describe.each(SCHEMES)('with the system in %s', (scheme) => {
@@ -156,15 +166,14 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       expect(axes).toContain('scheme: light,dark');
       expect(axes).toHaveLength(1 + others.length);
 
-      const finding = await background(page, hardcoded[scheme]);
+      const finding = await background(page, '.light');
       expect(finding).toMatchObject(locked(scheme));
-      expect(finding.message).toContain(`--surface at ${scheme} only. That token changes with scheme: hardcoding it breaks ${other(scheme)}.`);
-      // Hardcoded for the scheme that is not showing, which makes it wrong in this one.
-      const mirrored = await background(page, hardcoded[other(scheme)]);
-      expect(mirrored).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { active: scheme, wrongIn: [scheme] } });
-      expect(mirrored.message).toBe(
-        `${RGB[other(scheme)]} is --surface at ${other(scheme)}. This is ${scheme}, where --surface is ${RGB[scheme]}: the hardcoded value is wrong here.`,
+      expect(finding.message).toBe(
+        scheme === 'light'
+          ? 'rgb(255, 255, 255) is --surface at light only. That token changes with scheme: hardcoding it breaks dark.'
+          : 'rgb(255, 255, 255) is --surface at light. This is dark, where --surface is rgb(11, 14, 20): the hardcoded value is wrong here.',
       );
+      expect(await background(page, '.dark-one')).toMatchObject(themed('dark'));
       expect(await background(page, '.good')).toMatchObject({ kind: 'tokenized', severity: 'ok' });
       expect(await background(page, '.brand')).toMatchObject({ kind: 'literal', tokens: ['--brand-background'], variants: null });
       const recorded = await page.evaluate(() => window.__xray!.record());
@@ -208,26 +217,29 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       ['light-dark() allowed by a style attribute', html(LIGHT_DARK.replace('color-scheme: light dark;', ''), { attrs: 'style="top: 1px;  color-scheme:light dark"' })],
       ['light-dark() in a typed property', html(`@property --surface { syntax: "<color>"; inherits: true; initial-value: red } ${LIGHT_DARK}`)],
       ['light-dark() with the declaration marked important', html(LIGHT_DARK.replace('light dark;', 'dark light !important;'))],
-    ])('agrees with a page that is in the other scheme: %s', async (_, source, files) => {
+    ])('agrees with a page that is in the other scheme: %s', async (name, source, files) => {
+      const base = name === 'light by default' ? 'dark' : 'light';
       const page = await open(source, scheme, files);
       const real = await open(source, other(scheme), files);
       expect(await axesOf(page)).toEqual(['scheme: light,dark']);
       const before = await page.evaluate(() => window.hostState());
 
-      const finding = await background(page, hardcoded[scheme]);
-      expect(finding).toMatchObject({ kind: 'variant-locked', severity: 'high', tokens: expect.arrayContaining(['--surface']) });
+      const finding = await background(page, hardcoded[base]);
+      expect(finding).toMatchObject({ kind: 'variant-locked', severity: 'high', tokens: expect.arrayContaining(['--surface']), variants: { active: scheme } });
+      expect((await background(page, hardcoded[other(base)])).kind).toBe('literal');
       expect(finding.variants!.values.find((v) => !v.active)!.value).toBe(await real.evaluate(() => window.surface()));
       expect(await page.evaluate(() => window.hostState())).toBe(before);
 
       const flipped = await page.evaluate((to) => [window.flip(to), window.surface()], other(scheme));
       expect(flipped).toEqual([true, RGB[other(scheme)]]);
-      // The rules that apply have changed, and so has what is wrong with the page.
-      expect(await background(page, hardcoded[other(scheme)])).toMatchObject({ kind: 'variant-locked', variants: { active: other(scheme) } });
-      expect(await background(page, hardcoded[scheme])).toMatchObject({ kind: 'variant-locked', variants: { wrongIn: [other(scheme)] } });
+      // The rules that apply have changed, and what is wrong with the page has not.
+      expect(await background(page, hardcoded[base])).toMatchObject({ kind: 'variant-locked', variants: { active: other(scheme), wrongIn: [other(base)] } });
+      expect((await background(page, hardcoded[other(base)])).kind).toBe('literal');
       expect(await axesOf(page)).toEqual(['scheme: light,dark']);
       await page.evaluate(() => window.__xray!.refresh());
       expect(await axesOf(page)).toEqual(['scheme: light,dark']);
-      expect(await background(page, hardcoded[other(scheme)])).toMatchObject({ kind: 'variant-locked' });
+      expect(await background(page, hardcoded[base])).toMatchObject({ kind: 'variant-locked' });
+      expect((await background(page, hardcoded[other(base)])).kind).toBe('literal');
 
       expect(await page.evaluate((to) => [window.flip(to), window.surface()], scheme)).toEqual([true, RGB[scheme]]);
       expect(await page.evaluate(() => window.hostState())).toBe(before);
@@ -279,7 +291,7 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
     });
 
     it('does not let one element answer for another that differs only in the other scheme', async () => {
-      const css = `${MEDIA} .t { background: ${scheme === 'light' ? '#ffffff' : '#0b0e14'} }
+      const css = `${written[scheme]} .t { background: ${scheme === 'light' ? '#ffffff' : '#0b0e14'} }
         ${scheme === 'light' ? '@media (prefers-color-scheme: dark) { .in { --surface: #ff0000 } }' : '@media (prefers-color-scheme: light) { .in { --surface: #ff0000 } }'}`;
       const page = await open(html(css, { body: '<p class="t" id="a"></p><div class="in"><p class="t" id="b"></p></div>' }), scheme);
       const there = async (id: string) => (await background(page, id)).variants!.values.find((v) => !v.active)!.value;
@@ -292,7 +304,7 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       const component = `<x-card><template shadowrootmode="open"><style>
           @media (prefers-color-scheme: ${other(scheme)}) { :host { --surface: #00ff00 } }
           .inner { background-color: ${css} }</style><div class="inner"></div><slot></slot></template><p class="t"></p></x-card>`;
-      const page = await open(html(`${MEDIA} .t { background-color: ${css} }`, { body: component }), scheme);
+      const page = await open(html(`${written[scheme]} .t { background-color: ${css} }`, { body: component }), scheme);
       const before = await page.evaluate(() => window.hostState());
       const inner = await page.evaluate(() => {
         const el = document.querySelector('x-card')!.shadowRoot!.querySelector('.inner')!;
@@ -541,8 +553,8 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       expect(await background(page, '.light')).toMatchObject({ kind: 'variant-locked', variants: { active: 'light' } });
       await page.emulateMedia({ colorScheme: 'dark' });
       if (active) await page.waitForTimeout(120);
-      expect(await background(page, '.dark-one')).toMatchObject(locked('dark'));
-      expect(await background(page, '.light')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark', wrongIn: ['dark'] } });
+      expect(await background(page, '.light')).toMatchObject(locked('dark'));
+      expect(await background(page, '.dark-one')).toMatchObject(themed('dark'));
     });
 
     it('lets go of a flip, exactly', async () => {
@@ -555,7 +567,8 @@ describe.skipIf(!chromium)('the colour scheme axis, in a real browser', () => {
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.waitForTimeout(50);
       expect(await page.evaluate(() => [window.hostState(), window.surface()])).toEqual([before, RGB.dark]);
-      expect(await background(page, '.dark-one')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark' } });
+      expect(await background(page, '.light')).toMatchObject({ kind: 'variant-locked', variants: { active: 'dark' } });
+      expect((await background(page, '.dark-one')).kind).toBe('literal');
     });
   });
 

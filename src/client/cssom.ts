@@ -987,11 +987,11 @@ function rulesMentioning(variants: { kind: string; name: string }[], { rules }: 
 }
 
 /** The same question about the system's colour scheme, which conditions ask for and selectors do not. */
-export function mayFollowScheme(el: Element, prop: string, spec: SpecifiedValue, collected: Collected): boolean {
-  if (winners.get(spec)?.schemeOnly) return true;
+export function mayFollowScheme(el: Element, prop: string, spec: SpecifiedValue | null, collected: Collected): boolean {
+  if (spec && winners.get(spec)?.schemeOnly) return true;
   return (collected.scheme?.elsewhere ?? []).some((rule) => {
-    if (!setsProperty(rule.style, prop) || rule.style.getPropertyValue(prop).trim() === spec.value) return false;
-    if (spec.origin === 'inline' && rule.style.getPropertyPriority(prop) !== 'important') return false;
+    if (!setsProperty(rule.style, prop) || rule.style.getPropertyValue(prop).trim() === spec?.value) return false;
+    if (spec?.origin === 'inline' && rule.style.getPropertyPriority(prop) !== 'important') return false;
     try {
       return matches(el, rule.selector);
     } catch {

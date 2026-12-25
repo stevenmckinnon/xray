@@ -11,7 +11,7 @@
 import { explainColor, isCommonplace, isPlausible, isWorthNearMiss, pairedSurfaces, rankScored, type Explanation, type Ranked } from './affinity.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
 import { flowOf, inlineStyle, matchedRules, mayFollowAxis, mayFollowScheme, native, ownTokens, sheetOf, specifiedValue, usuallyPhysical, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
-import { activeVariant, bare, isSchemeAxis, parentOf, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type Axis, type Literal, type RenderWant, type TokenIndex, type TokenResolver, type Variant } from './tokens.js';
+import { activeVariant, bare, baseOf, isSchemeAxis, parentOf, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type Axis, type Literal, type RenderWant, type TokenIndex, type TokenResolver, type Variant } from './tokens.js';
 import { currentScheme } from './scheme.js';
 
 import { roundColors } from '../shared/round-colors.js';
@@ -822,6 +822,7 @@ function variantBreakdown(
   const { el, resolver, collected, deferProbes, wants, prop, spec } = scope;
   const handled: string[] = [];
   let themed: Themed | null = null;
+  let lock: VariantBreakdown | null = null;
   if (tokens.length) {
     for (const axis of from ? [from.axis] : resolver.axes) {
       const all = tokens.map((token) => {
@@ -879,14 +880,18 @@ function variantBreakdown(
       const variants = { axis: axis.name, values, active: active?.label ?? null, wrongIn };
       // `elsewhere` judges those from the base variant, to say the same in both.
       const base = !from && IS_COLOR_PROP.has(prop) ? baseOf(axis) : undefined;
-      if (!base || base.raw === active?.raw) return { variants, handled: '', themed: null };
+      if (from || !base) return { variants, handled: '', themed: null };
+      // Base here, but this may be the dark half of a page that has a contrast setting too.
+      if (base.raw === active?.raw) {
+        lock ??= variants;
+        continue;
+      }
       if (values.some((v) => v.raw === base.raw && !sameValue(literal, v.value))) themed ??= { tokens, axis, variants };
     }
   }
+  if (lock && !themed) return { variants: lock, handled: '', themed: null };
   return { variants: null, handled: handled.join(''), themed };
 }
-
-const baseOf = (axis: Axis) => axis.variants.find((v) => v.kind === 'base');
 
 /**
  * A colour that is a token in some variant of `axis`, and not in the base one.
@@ -995,7 +1000,10 @@ function elsewhere(scope: Scope, literal: string, lab: Lab): { other: Elsewhere 
     const here = variants.values.find((v) => v.active);
     const at = variants.values.filter((v) => sameValue(literal, v.value)).map((v) => v.label);
     // What a colour is in the base variant decides, wherever it is seen from.
-    if (base && variant.raw === base.raw) return { other: { tokens, at, here: here?.wrong ? here.value : null, variants, isUnsure: false }, themed: null, unnamed: null };
+    if (base && variant.raw === base.raw) {
+      const isUnsure = isOffBase(scope, axis, meant);
+      return { other: { tokens, at, here: here?.wrong ? here.value : null, variants, isUnsure }, themed: null, unnamed: null };
+    }
     if (base) {
       if (base.raw === active.raw ? here?.wrong : variants.values.some((v) => v.raw === base.raw && v.wrong)) themed ??= { tokens, axis, variants };
     } else if (here?.wrong) {
@@ -1003,6 +1011,19 @@ function elsewhere(scope: Scope, literal: string, lab: Lab): { other: Elsewhere 
     }
   }
   return { other, themed, unnamed };
+}
+
+/**
+ * Whether some other axis that moves one of `tokens` is out of its base variant.
+ *
+ * With the page in dark and a contrast setting on, what a token comes to with contrast off is
+ * what it is in dark. That is not known to be what it is where neither asks for anything.
+ */
+function isOffBase({ el, resolver }: Scope, axis: Axis, tokens: string[]): boolean {
+  return resolver.axes.some((other) => {
+    const base = baseOf(other);
+    return other !== axis && base && tokens.some((token) => other.tokens.has(token)) && activeVariant(el, other)?.raw !== base.raw;
+  });
 }
 
 /**
@@ -1107,7 +1128,7 @@ function isOnFixedSurface(scope: Scope, axisName: string, options: AnalyseOption
 }
 
 /** Whether some rule of the page's own may give `el` another value for a property in another variant. */
-function mayFollow(el: Element, { prop, spec }: Pick<Written, 'prop' | 'spec'>, axis: Axis, collected: Collected): boolean {
+function mayFollow(el: Element, { prop, spec }: { prop: string; spec: SpecifiedValue | null }, axis: Axis, collected: Collected): boolean {
   return isSchemeAxis(axis) ? mayFollowScheme(el, prop, spec, collected) : mayFollowAxis(el, prop, collected, axis.variants);
 }
 
@@ -1181,7 +1202,7 @@ function isShownThroughout(el: Element, axis: Axis, collected: Collected): boole
   for (let node: Element | null = el; node; node = parentOf(node)) {
     for (const prop of ['display', 'visibility', 'opacity']) {
       const spec = specifiedValue(node, prop, collected);
-      if (spec ? mayFollow(node, { prop, spec }, axis, collected) : !isSchemeAxis(axis) && mayFollowAxis(node, prop, collected, axis.variants)) return false;
+      if (mayFollow(node, { prop, spec }, axis, collected)) return false;
     }
   }
   return true;

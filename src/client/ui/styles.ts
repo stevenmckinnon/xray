@@ -7,18 +7,25 @@
  */
 export const CSS = `
 :host {
-  --surface: #0b0e14;
-  --raised: #171c26;
-  --line: #262c38;
-  --text: #e3e6eb;
-  --muted: #a3adbb;
-  --quiet: #8b96a6;
-  --accent: #7dd3fc;
-  --value: #e5c07b;
-  --token: #86efac;
-  --bad: #fca5a5;
-  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Important, because "all" spares custom properties and the page may use these names. */
+  --surface: #0b0e14 !important;
+  --raised: #171c26 !important;
+  --line: #262c38 !important;
+  --text: #e3e6eb !important;
+  --muted: #a3adbb !important;
+  --quiet: #8b96a6 !important;
+  --accent: #7dd3fc !important;
+  --value: #e5c07b !important;
+  --token: #86efac !important;
+  --bad: #fca5a5 !important;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+}
+/* In the top layer, where nothing the page does to an ancestor moves or clips it. Only
+   while showing: a browser without popovers has to leave the z-indexes below to the page. */
+.layer:popover-open {
+  position: fixed; inset: 0; width: 0; height: 0; margin: 0; padding: 0; border: 0;
+  overflow: visible; background: none; color: inherit;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

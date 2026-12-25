@@ -8,6 +8,7 @@ import { button, h } from './ui/dom.js';
 import { openInEditor } from './ui/editor.js';
 import type { PageEntry } from './ui/findings.js';
 import { renderList, renderTotals, type Scan } from './ui/list.js';
+import { mountHost } from './ui/mount.js';
 import { stepFrom, type Step } from './ui/navigate.js';
 import { renderError, renderPanel, type AxisView, type PanelActions } from './ui/panel.js';
 import { CSS as STYLES } from './ui/styles.js';
@@ -77,7 +78,12 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
   // Out of flow, so a page whose body is a flex or grid container gains no gap.
   // Inline and important, so no `div { ... }` rule of the page's can undo it. Not
   // `fixed`: that would open a stacking context and trap the z-indexes inside it.
-  host.style.cssText = ['all:initial', 'position:absolute', 'left:0', 'top:0', 'width:0', 'height:0']
+  // `all` leaves out `direction` and `unicode-bidi`, and a page set right to left would
+  // reorder the punctuation in token names. `user-select: auto` takes after the parent.
+  host.style.cssText = [
+    'all:initial', 'position:absolute', 'left:0', 'top:0', 'width:0', 'height:0',
+    'direction:ltr', 'unicode-bidi:isolate', '-webkit-user-select:text', 'user-select:text',
+  ]
     .map((d) => `${d} !important`)
     .join(';');
   const root = host.attachShadow({ mode: 'open' });
@@ -105,12 +111,12 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
     scanned,
   );
   const live = h('div', { class: 'live', role: 'status' });
-  root.append(box, list, panel, toolbar, live);
+  // Without popovers it is a plain box, and the z-indexes do what they can.
+  const layer = h('div', { class: 'layer', popover: 'showPopover' in HTMLElement.prototype && 'manual' }, box, list, panel, toolbar);
+  root.append(layer, live);
 
   const contain = (event: Event) => event.stopPropagation();
   for (const type of CONTAINED) host.addEventListener(type, contain, { passive: true });
-
-  document.body.appendChild(host);
 
   /** Disclosures the person opened, kept while they stay on one element. */
   const open = new Set<string>();
@@ -589,11 +595,21 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
 
   showScan();
   setState(false);
-  measure();
+  const mount = mountHost({
+    host,
+    layer,
+    handle: toolbar,
+    onMove() {
+      settle();
+      if (shown) outline(shown.getBoundingClientRect(), false);
+    },
+    onLost: () => options.onExit(),
+  });
 
   return {
     root,
     show(report, el, pinned) {
+      mount.notice(el);
       fill(el, pinned, () =>
         renderPanel(
           {
@@ -614,6 +630,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
       if (pinned) announce(`Pinned ${report.tag}. ${spoken(report.findings)}`);
     },
     showError(message, el, pinned) {
+      mount.notice(el);
       fill(el, pinned, () => renderError(message, pinned, actions));
     },
     /**
@@ -625,6 +642,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
      */
     reposition(el) {
       if (!shown) return;
+      mount.syncZoom();
       const rect = el.getBoundingClientRect();
       outline(rect, false);
       if (!isSheet) place(rect);
@@ -710,7 +728,7 @@ export function createOverlay(options: OverlayOptions): OverlayHost {
       leave(root);
       for (const id of timers) clearTimeout(id);
       owners.clear();
-      host.remove();
+      mount.destroy();
     },
   };
 }

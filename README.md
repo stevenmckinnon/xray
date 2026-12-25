@@ -165,7 +165,7 @@ Some values must not follow the theme: the white behind a QR code, a document pr
 
 The element and everything inside it are left out of the totals, the findings list and `xray record`. The value is optional, and is there to say why. If you would rather not touch the markup, pass selectors: `xray({ ignore: ['.qr'] })` in Vite, or `<Xray ignore={['.qr']} />` in Next.js.
 
-Nothing is hidden silently. The panel says when an element is ignored and by what, `__xray.diagnose().ignored` lists them, and `xray record` prints how many there were.
+Nothing is hidden silently. The panel says when an element is ignored and by what, the findings list says how many are, `__xray.diagnose().ignored` lists them, and `xray record` prints how many there were.
 
 ## In CI
 

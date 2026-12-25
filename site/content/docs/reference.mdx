@@ -83,7 +83,8 @@ record`. Its value, if it has one, is the reason:
 
 - On a shadow host, or on anything around one, it covers the shadow tree.
 - xray reads it live. Add or remove it, then scan again to change the totals.
-- `data-xray-ignore="false"` ignores nothing.
+- `data-xray-ignore="false"` ignores nothing, in any letter case. Any other value ignores the element and is shown as the reason, `"no"` and `"0"` included. `"true"` counts as no reason.
+- Inside an ignored element, `data-xray-ignore="false"` does not bring anything back. Put the attribute on the smaller elements instead.
 - Nothing of xray runs in a production build, so the attribute does nothing there.
 
 ## Console API

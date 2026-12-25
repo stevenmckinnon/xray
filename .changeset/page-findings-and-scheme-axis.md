@@ -10,7 +10,8 @@ Some verdicts are different, so read the first comparison and then record your b
 
 - Hardcoded colours that equal tokens such as `--primary`, `--muted` and `--accent` can now be locked. They were reported as drift, so apps with shadcn-style names will see new high findings and CI may fail.
 - Hardcoded colours get the same verdict in every theme of an app with a base theme, which is usually `:root`. A colour that matches a token there is locked, even while you are looking at dark. One that matches only in another theme is drift, unless it leaves text that cannot be read.
-- Text and borders on a hardcoded background are locked only if the background is.
+- Text and borders on a solid hardcoded background are locked only if the background is.
+- Tailwind classes with a hex colour in them, such as `bg-[#ffffff]`, are now read. Expect new findings on pages that use them, which can fail CI.
 - A value your own CSS sets for the other theme, such as `bg-white dark:bg-zinc-900`, is drift and not locked.
 - The variants of a component, such as `.btn-primary` or `.callout-info`, are no longer taken for a theme. Nor is a selector xray cannot recognise as one, such as `.ocean` on a section. `__xray.diagnose().dismissedAxes` lists both, and the `axes` option names a theme it left out.
 - A colour close to a token is only off-scale if the token is named for the property. For a length close to a token under 2px, the limit is half the token.
@@ -64,6 +65,7 @@ Some verdicts are different, so read the first comparison and then record your b
 
 **Fixed: engine**
 
+- A rule whose class has an escaped `#` in it, such as Tailwind's `bg-[#ffffff]`, was not read at all, so nothing it set was reported. Record the baseline again once you have looked at the new findings.
 - Colours in `lab()`, `lch()` and the other CSS colour spaces are read. Next 16 with Turbopack rewrites `oklch()` tokens to `lab()`, so they were missed.
 - Tokens that hold bare channels, such as `--background: 0 0% 100%`, are read as colours when your CSS wraps them, and Copy gives `hsl(var(--background))`.
 - Themes that only `<html>` can match (`html.dark`), themes written `:root:not(.dark)`, and a theme and a density in one selector are read correctly.

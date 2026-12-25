@@ -49,9 +49,13 @@ theme: "rgb(10, 10, 10) is --background at dark, not at base. If it should follo
 use the token."
 
 Text, borders and outlines on a hardcoded background are locked only when that background is,
-because the two stay together in every theme. A see-through colour, a gradient or a picture
-counts as a hardcoded background. If your own CSS changes the background with the theme, the
-text is judged by itself.
+because the two stay together in every theme. If your own CSS changes the background with the
+theme, the text is judged by itself.
+
+That takes a background nothing shows through: a solid colour or an opaque gradient. Behind a
+see-through colour, a gradient that fades out, a picture, or anything with `opacity` or a blend
+mode, xray looks at the next background out. If that is a token or the page, the text is judged
+by itself. White text on a picture is drift, because xray cannot tell what is in the picture.
 
 A colour from another theme is still locked when it is seen with a token and leaves text that
 cannot be read. A box with `background: #262626` and text from `var(--foreground)` is unreadable in

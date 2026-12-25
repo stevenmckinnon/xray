@@ -76,8 +76,8 @@ Status: pending, running, review, done, blocked.
 | T16 | CLI, packaging and site fixes from the review (two workers) | `src/cli/**`, `src/shared/recording.ts`, `package.json`, `playground/package.json`, `site/src/**` | review | done, plus one worker on the Next 15.0 to 15.2 config key |
 | T17 | Final docs and changeset pass after the fix round | `README.md`, `site/content/**`, `.changeset/**` | T14, T15, T16 | done |
 | T18 | Fixes from the confirmation review of the fix round (E4: component variants read by a child are not a theme, library hooks are not missing tokens; E5: exact matches with neutrally named tokens, Tailwind v3 channel tokens, rounded values; overlay: theme chips on a page in its light state, phone toolbar against the visible viewport, totals never claim a clean page from a partial scan) | `src/client/**`, tests | T14 to T17 | The reviewer's reproductions give the right verdicts in both directions; guard holds; site has zero findings outside specimens; full suite green | done |
-| T19 | Fixes from the reviewer's second pass: deliberate dark sections (an always-dark footer or code block) are not locked in either theme; `data-xray-ignore` and an `ignore` option for values that are deliberate; the toolbar settles on the site's home page; docs follow; the reviewer says release | `src/client/{analyse,affinity}.ts` (E5); options, `record.ts`, CLI, one panel line (E4); `src/client/overlay.ts`, `ui/*`, `site/src` (U3); docs (T17) | T18 | fixes merged; reviewer's third look running |
-| T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | pull request #30 open, CI green; merge held by the reviewer (T19) |
+| T19 | Fixes from the reviewer's second pass: deliberate dark sections (an always-dark footer or code block) are not locked in either theme; `data-xray-ignore` and an `ignore` option for values that are deliberate; the toolbar settles on the site's home page; docs follow; the reviewer says release | `src/client/{analyse,affinity}.ts` (E5); options, `record.ts`, CLI, one panel line (E4); `src/client/overlay.ts`, `ui/*`, `site/src` (U3); docs (T17) | T18 | done |
+| T8 | Independent review of the whole diff (three reviewers by area), then the pull request, merge and release of 0.5.0 | none (review) | T7, T12 | pull request #30; three review passes done, merge on green CI |
 | T9 | After publish: the site's dependency bump lands and the site builds on 0.5.0 | none | T8 released | pending |
 | T10 | Production verification: npm version, live site, overlay on the live site | none | T9 | pending |
 
@@ -335,6 +335,9 @@ size, sweep speed, the Salt sample) are re-measured.
 | 25 Dec | Add `data-xray-ignore` and an `ignore` option now, not later. Ignored elements are counted and reported, never silent. | A white QR code cannot be told from an untokenised card. Without an opt-out the baseline is the only escape and each new one fails CI. |
 | 25 Dec | On the scheme axis the base theme is the scheme the tokens describe outside any condition, decided per axis by a majority of its tokens. No majority, no base. | Tailwind's default dark mode switches on `prefers-color-scheme`. Without a base there, the always-dark footer was still locked on those apps. |
 | 25 Dec | A page that changes its content gets up to five scans from xray itself before Rescan is offered. Content used to wait for the button at once. | On xray's own site the page changes a label when xray starts, so the first thing a visitor saw was "may be out of date". The limit of five and the growing waits already existed for style changes. |
+| 25 Dec | The surface rule applies only to opaque surfaces. White text on a picture stays drift. | The reviewer's third look: dark text on a see-through tint was locked in 0.4.2 and had become low, with a message that was false. A hero image with white text is deliberate far more often than not, and xray cannot see the picture. |
+| 25 Dec | Fix the escaped `#` class miss before release although 0.4.2 has it too. | `bg-[#ffffff]` is probably the commonest way a Tailwind app hardcodes a colour, and the panel said "Nothing to fix". Upgrading users will see new findings; the changeset says so. |
+| 25 Dec | Release after the third review pass without a fourth. | The reviewer's verdict was: fix the escaped class and the tint, rerun the counts, then release. I reran their pages and my own on the final build; counts hold and both fixes are covered by tests. |
 
 ## Outstanding
 
@@ -354,5 +357,7 @@ size, sweep speed, the Salt sample) are re-measured.
 - `.ocean.app`, with no theme word and the theme written first, picks the wrong class. `axes` fixes it.
 - On a page that sets the same tokens by `prefers-color-scheme: dark` and by `.dark`, only the class is an axis. With the system in dark and no class set, a card hardcoded to the light values is not locked. `xray record` always runs with a light system and has no option for it.
 - Lengths are not judged from the other variant, and off-scale depends on the variant the page is in.
-- A setting a package leaves unset is only recognised under Vite in development or from a CDN link. In a bundled stylesheet it is high.
+- A setting a package leaves unset is only recognised under Vite in development or from a CDN link. In a bundled or inlined stylesheet, such as MUI's and Radix's hooks, it is high.
+- Readability is only checked between a hardcoded colour that is a token somewhere and a token. A light SVG `fill` that vanishes on a light page is low, a box in a colour that is no token with token text on it is not judged, and placeholders are not looked at.
+- The surface rule does not consider `filter` or `mask`.
 - The docs pages still show findings from Fumadocs' own styles; only the landing page is held to zero.

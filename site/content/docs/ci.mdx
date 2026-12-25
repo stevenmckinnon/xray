@@ -83,6 +83,10 @@ counted, because ignored or fixed", and not under `Fixed`, because xray cannot t
 After you ignore something that is in the baseline, run with `--update-baseline` to drop its old
 findings.
 
+Findings with the same value in one file are compared as one. If you ignore some of the elements
+that share a finding, the comparison says nothing has changed. If you stop ignoring them, they
+are listed under `Spread to more elements`, which does not fail the run.
+
 ## Pages larger than the cap
 
 A sweep stops at `--max-elements`, which is 2000 by default. When a page has more, the run

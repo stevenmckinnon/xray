@@ -66,7 +66,7 @@ Status: pending, running, review, done, blocked.
 | T3 | CLI polish | `src/cli/**`, `src/shared/recording.ts`, their tests | none | done |
 | T4 | Site quality: performance, a11y, SEO, mobile, copy | `site/**` | none | done |
 | T11 | Site design, layout and copy rethink | `site/**` | T4 | running |
-| T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | running |
+| T5 | Page findings view in the overlay | overlay files, `src/client/index.ts` | T1, T2 | done |
 | T6 | `prefers-color-scheme` and `light-dark()` as an axis | `src/client/{tokens,cssom,analyse}.ts` | T2 | running |
 | T7 | README, contributing notes, package metadata, changeset | `README.md`, `CONTRIBUTING.md`, `package.json`, `.changeset/**` | T1 to T6 | pending |
 | T8 | Independent review of the whole diff, then PR 1 and release 0.5.0 | none (review) | T7 | pending |

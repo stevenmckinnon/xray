@@ -41,6 +41,47 @@ describe.skipIf(!chromium)('verdicts, in a real browser', () => {
       [prop, selector],
     );
 
+  describe('a property nothing sets', () => {
+    const LIBRARY = ':root { --bs-body-color: #111 } .nav-link { --bs-nav-link-padding-x: 1rem; padding: 0 var(--bs-nav-link-padding-x); font-size: var(--bs-nav-link-font-size) }';
+    const OPTIONAL = { kind: 'unresolved', severity: 'low', message: expect.stringMatching(/^No rule on this page sets --bs-nav-link-font-size, so this declaration from bootstrap does nothing/) };
+    const DROPPED = { kind: 'unresolved', severity: 'high' };
+    const vite = (path: string, css: string) => `<style data-vite-dev-id="${path}">${css}</style>`;
+    const link = (url: string) => `<link rel="stylesheet" crossorigin href="${url}">`;
+    const show = async (head: string, attrs = 'class="nav-link"', files = {}) => {
+      page = await openPage(browser, `<!doctype html><html><head>${head}</head><body><a id="t" ${attrs}>x</a></body></html>`, [], { files });
+      return find('font-size');
+    };
+
+    it.each([
+      '/app/node_modules/bootstrap/dist/css/bootstrap.css',
+      'C:/app/node_modules/.pnpm/bootstrap@5.3.9/node_modules/bootstrap/dist/css/bootstrap.css',
+    ])('is a setting the package leaves open, in %s', async (path) => {
+      expect(await show(vite(path, LIBRARY))).toMatchObject(OPTIONAL);
+    });
+
+    it.each([
+      'https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css',
+      'https://unpkg.com/bootstrap@5.3.9/dist/css/bootstrap.css',
+      'https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.9/css/bootstrap.css',
+      'http://xray.test/node_modules/bootstrap/dist/css/bootstrap.css',
+    ])('is one from %s', async (url) => {
+      expect(await show(link(url), undefined, { [url]: LIBRARY })).toMatchObject(OPTIONAL);
+    });
+
+    const INSTALLED = vite('/app/node_modules/bootstrap/dist/css/bootstrap.css', LIBRARY);
+    it.each<[string, string, string?, Record<string, string>?]>([
+      ['a typo in the page\'s own stylesheet', `${INSTALLED}${vite('/app/src/index.css', '#t { font-size: var(--bs-nav-link-font-sise) }')}`],
+      ['the same property read by the page\'s own stylesheet', `${INSTALLED}${vite('/app/src/index.css', '#t { font-size: var(--bs-nav-link-font-size) }')}`],
+      ['a typo on the element', INSTALLED, 'class="nav-link" style="font-size: var(--bs-nav-link-font-sise)"'],
+      ['a stylesheet that says nothing of where it is from', `<style>${LIBRARY}</style>`],
+      ['the app\'s own stylesheet on another origin', link('https://assets.example.com/app.css'), undefined, { 'https://assets.example.com/app.css': LIBRARY }],
+      ['a package whose theme was never loaded', vite('/app/node_modules/@acme/ui/button.css', '.nav-link { font-size: var(--acme-font-size) }')],
+      ['a package\'s property that is set, but not here', `${INSTALLED}<style>.nav { --bs-nav-link-font-size: 20px }</style>`],
+    ])('is still missing: %s', async (_, head, attrs, files) => {
+      expect(await show(head, attrs, files)).toMatchObject(DROPPED);
+    });
+  });
+
   describe('var() with a fallback', () => {
     it.each<[string, string, string[]]>([
       ['a token', 'var(--gone, var(--space-100))', ['--space-100']],

@@ -10,7 +10,7 @@
 
 import { isPlausible, rankScored, type Ranked } from './affinity.js';
 import { colorDistance, parseColor, type Lab } from './color.js';
-import { flowOf, inlineStyle, matchedRules, mayFollowAxis, mayFollowScheme, native, ownTokens, specifiedValue, usuallyPhysical, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
+import { flowOf, inlineStyle, matchedRules, mayFollowAxis, mayFollowScheme, native, ownTokens, sheetOf, specifiedValue, usuallyPhysical, type Collected, type CollectedRule, type SpecifiedValue } from './cssom.js';
 import { activeVariant, isSchemeAxis, SCHEME_DEPENDENT, tokenNamesInScope, VIEWPORT_UNIT, type RenderWant, type TokenIndex, type TokenResolver } from './tokens.js';
 
 import type { FindingKind, Severity } from '../shared/types.js';
@@ -370,7 +370,7 @@ export function analyseElement(
     if (text.includes('var(')) {
       // A var() inside a shorthand cannot be attributed to one longhand, so
       // report it against the shorthand and let identical rows collapse.
-      findings.push(tokenizedFinding(el, spec.viaShorthand ?? prop, computedValue, spec));
+      findings.push(tokenizedFinding(el, spec.viaShorthand ?? prop, computedValue, spec, collected));
       continue;
     }
 
@@ -577,11 +577,63 @@ function describe(el: Element): string {
   return `${native(el, 'tagName').toLowerCase()}${id}${cls}`;
 }
 
+/** Where the public CDNs that serve npm packages put the package's name. */
+const PACKAGE_URL = [
+  /^https?:\/\/cdn\.jsdelivr\.net\/npm\/((?:@[^/]+\/)?[^/@]+)/,
+  /^https?:\/\/unpkg\.com\/((?:@[^/]+\/)?[^/@]+)/,
+  /^https?:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/([^/]+)/,
+];
+
+/**
+ * The package a stylesheet was installed from, where that is certain: Vite writes the path
+ * of the file on each `<style>` it adds, and a `<link>` has a URL. Being on another origin
+ * is not enough, because plenty of apps serve their own CSS from one.
+ */
+function packageOf(sheet: CSSStyleSheet | null): string | null {
+  for (let at = sheet; at; at = at.parentStyleSheet) {
+    const node = at.ownerNode;
+    const path = at.href ?? (node instanceof Element ? node.getAttribute('data-vite-dev-id') : null);
+    if (!path) continue;
+    // The last one, because pnpm keeps packages in a `node_modules` inside another.
+    const installed = /.*\/node_modules\/((?:@[^/]+\/)?[^/?]+)\//.exec(path)?.[1];
+    if (installed) return installed;
+    for (const pattern of PACKAGE_URL) {
+      const name = pattern.exec(path)?.[1];
+      if (name) return name;
+    }
+  }
+  return null;
+}
+
+/**
+ * The package that reads `missing` as a setting it leaves to the page, if that is what it is.
+ *
+ * Bootstrap has `font-size: var(--bs-nav-link-font-size)` and declares that nowhere: with
+ * nothing set the size is inherited, as intended. It takes a stylesheet nobody here wrote,
+ * a property no rule declares, and others of the same family that are declared. Without the
+ * last it is as likely that the package's theme was never loaded, which is worth failing over.
+ */
+function optionalIn(spec: SpecifiedValue, missing: string[], { declarationsByToken }: Collected): string | null {
+  const from = packageOf(sheetOf(spec));
+  if (!from) return null;
+  const optional = missing.every((name) => {
+    if (declarationsByToken.has(name)) return false; // declared, and out of scope here
+    const family = /^--[^-]+-/.exec(name)?.[0];
+    if (!family) return false;
+    for (const [token, rules] of declarationsByToken) {
+      if (token.startsWith(family) && rules.some((rule) => packageOf(rule.style.parentRule?.parentStyleSheet ?? null))) return true;
+    }
+    return false;
+  });
+  return optional ? from : null;
+}
+
 function tokenizedFinding(
   el: Element,
   prop: string,
   computedValue: string,
   spec: SpecifiedValue,
+  collected: Collected,
 ): Finding {
   // Ask the element, not our parsed rules. A token declared in a stylesheet we
   // are not allowed to read still resolves here, and reporting it as missing
@@ -592,17 +644,20 @@ function tokenizedFinding(
   const missing = [...new Set(hasFallback ? defaulted : dropped)];
 
   if (missing.length) {
+    const optional = hasFallback ? null : optionalIn(spec, missing, collected);
     return {
       prop,
       computed: computedValue,
       specified: spec,
       kind: 'unresolved',
-      severity: hasFallback ? 'medium' : 'high',
+      severity: hasFallback ? 'medium' : optional ? 'low' : 'high',
       tokens: tokenRefs(spec.value),
       nearest: null,
       variants: null,
       message: hasFallback
         ? `${missing.join(', ')} is not in scope here, so the fallback is what renders.`
+        : optional
+        ? `No rule on this page sets ${missing.join(', ')}, so this declaration from ${optional} does nothing. It looks like a setting ${optional} leaves to you: set it if you want to change this property.`
         : `${missing.join(', ')} is not in scope here: the declaration is dropped and the property falls back to its inherited or initial value.`,
     };
   }

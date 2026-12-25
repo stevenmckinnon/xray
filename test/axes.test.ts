@@ -307,7 +307,7 @@ describe('discoverAxes: conditions in selectors', () => {
     ['html:not(.dark) .x', '.dark .x', [':root', '.dark']],
     [':root', ':where(.dark)', [':root', '.dark']],
     [':root', ':root:not(:not(.dark))', [':root', '.dark']],
-    [':root', '.dark a[href$=".pdf"]:not([class*="x"])', [':root', '.dark', '[href]']],
+    [':root', '.dark a[href$=".pdf"]:not([class*="x"])', [':root', '.dark']],
   ])('%s and %s', (light, dark, raws) => {
     expect(pair(light, dark)).toEqual([raws]);
   });

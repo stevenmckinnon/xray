@@ -53,9 +53,10 @@ export async function openPage(
   { colorScheme, files = {} }: { colorScheme?: 'light' | 'dark'; files?: Record<string, string> } = {},
 ): Promise<Page> {
   const page = await browser.newPage({ colorScheme });
-  // Stylesheets by URL. One on any other host is cross-origin, and so unreadable.
+  // Stylesheets by URL. One on any other host is cross-origin, and so unreadable unless
+  // its `<link>` says `crossorigin`.
   for (const [url, body] of Object.entries(files)) {
-    await page.route(url, (route) => route.fulfill({ status: 200, contentType: 'text/css', body }));
+    await page.route(url, (route) => route.fulfill({ status: 200, contentType: 'text/css', headers: { 'access-control-allow-origin': '*' }, body }));
   }
   // A real origin: reading `cssRules` off a sheet with an opaque one throws, which would
   // test the unreadable-stylesheet path instead of the one meant.

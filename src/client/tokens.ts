@@ -567,18 +567,23 @@ export function surveyAxes(
 
   const overlaps = findOverlaps(bulky, collected, conditionsOf, declaredBy);
   const real: Axis[] = [];
-  const components: Axis[] = [];
+  const components = new Map<string, Axis[]>();
+  const dismiss = (axis: Axis, why: string) => {
+    const others = components.get(why);
+    if (others) others.push(axis);
+    else components.set(why, [axis]);
+  };
   const readers = readersIn(collected.rules);
-  for (const candidate of bulky) {
-    if (isComponent(candidate, collected, readers, overlaps, conditionsOf)) components.push(candidate);
-    else real.push(...separate(candidate, bulky, overlaps));
+  for (const { theme, others } of sortVariants(bulky, collected, conditionsOf)) {
+    for (const [why, axis] of others) dismiss(axis, why);
+    if (!theme) continue;
+    if (isComponent(theme, collected, readers, overlaps, conditionsOf)) {
+      dismiss(theme, 'only the component that sets these tokens reads them, so they are its variants and not a theme');
+    } else real.push(...separate(theme, bulky, overlaps));
   }
 
   const axes = mergeOverlapping(real, overlaps);
-  const dismissed = mergeOverlapping(components, NO_OVERLAPS).map((axis) => ({
-    axis,
-    why: 'only the component that sets these tokens reads them, so they are its variants and not a theme',
-  }));
+  const dismissed = [...components].flatMap(([why, found]) => mergeOverlapping(found, NO_OVERLAPS).map((axis) => ({ axis, why })));
   const tokens = schemeTokens(collected, axes);
   // Not held to `minTokens`, which is there to tell a theme from a state class. Nothing but
   // a theme is written against the system's colour scheme, so one token is enough.
@@ -735,6 +740,275 @@ const isKindOf = (name: string, block: string) => name.startsWith(block) && /^[-
 
 /** The part of a class name before its first separator: `dropdown` for `dropdown-item`. */
 const firstWord = (name: string) => name.split(/[-_]/)[0]!;
+
+/** `darkMode`, `dark-mode` and `dark_mode` are the words `dark` and `mode`. */
+const wordsOf = (name: string): string[] =>
+  name
+    .replace(/([a-z\d])([A-Z])/g, '$1-$2')
+    .toLowerCase()
+    .split(/[^a-z\d\u00a0-\uffff]+/)
+    .filter(Boolean);
+
+/** Words for a theme or a density itself: `density` in `.salt-density-high`. */
+const AXIS_WORD = /theme|scheme|density/;
+/** Words that are only that where something follows. `.btn-brand` is a button, `.brand-acme` is not. */
+const AXIS_LEAD = new Set(['appearance', 'brand', 'contrast', 'mode', 'palette', 'skin']);
+/** Words for one state of a theme or a density, wherever they stand. */
+const STATE_WORD = new Set([
+  'light', 'lighter', 'dark', 'darker', 'day', 'night', 'dim', 'dimmed', 'sepia',
+  'compact', 'comfortable', 'condensed', 'cosy', 'cozy', 'dense', 'relaxed', 'spacious', 'touch',
+]);
+/** What a token is for. `.color-dark` is not a variant of a component called `color`. */
+const PURPOSE_WORD = new Set([
+  'accent', 'background', 'border', 'color', 'colour', 'font', 'foreground', 'primary', 'radius', 'root',
+  'secondary', 'shadow', 'size', 'space', 'spacing', 'surface', 'text',
+]);
+
+/** How plainly a condition is written as a theme or density: by naming the axis, by naming a state of it, or not. */
+function themeWording({ kind, name, value }: Variant): 'axis' | 'state' | null {
+  const words = wordsOf(name);
+  const lead = kind === 'attr' ? words : words.slice(0, -1);
+  if (words.some((w) => AXIS_WORD.test(w)) || lead.some((w) => AXIS_LEAD.has(w))) return 'axis';
+  const all = value === null ? words : [...words, ...wordsOf(value)];
+  return all.some((w) => STATE_WORD.has(w) || AXIS_LEAD.has(w)) ? 'state' : null;
+}
+
+/** A selector that puts a condition on the page element itself: `html.ocean`, `:root:not(.ocean)`. */
+const PAGE_COMPOUND = /(?:^|[\s>+~,(])(?::root|html|body)(?=[.:[])((?:\[[^\]]*\]|[^\s>+~,])*)/g;
+
+/** Fewer tokens than this, however large a part of the palette, could be a component's. */
+const PALETTE_SIZE = 6;
+/** On a page with less than this in it, being round most of it says nothing. */
+const WRAPPER_SIZE = 20;
+
+export const UNSURE =
+  'nothing shows whether these are a theme or the variants of a component, so no value is reported against them. ' +
+  'If it is a theme, name it in the `axes` option, along with every other axis you want checked';
+
+/**
+ * Tell the variants of the page from those of its components, condition by condition.
+ *
+ * One candidate can hold both: a callout whose colours also change in dark mode is declared
+ * under `.callout-info`, `.callout-warn` and `.dark`. Being wrong costs more one way than the
+ * other. A component taken for a theme makes a false alarm of every hardcoded value in it,
+ * and a theme taken for a component can be put right with the `axes` option. So a condition
+ * is a theme's only where something says so:
+ *
+ * - it is on `<html>` or `<body>`, or a selector puts it there;
+ * - it is written in the words for a theme or a density, and the tokens are not named after
+ *   the component it is a kind of, as in `.navbar-dark { --navbar-bg: … }`;
+ * - it sets `color-scheme` with the tokens, or gives them what the system's setting does;
+ * - or it resets most of the palette, or is round most of the page, with no other like it
+ *   on show at the same time.
+ *
+ * Who reads the tokens is no help here: `.title` and `.body` read what `.card-blue` sets,
+ * and look no different from things that read a theme. What sits on the page together is
+ * only used against a condition that has no wording to go by, because a page can show a
+ * light section and a dark one at once.
+ */
+function sortVariants(
+  candidates: Candidate[],
+  collected: Collected,
+  conditionsOf: (rule: CollectedRule) => Conditions,
+): { theme: Candidate | null; others: [why: string, axis: Axis][] }[] {
+  const { root, tokenNames, declarationsByToken } = collected;
+  const page = (root && 'body' in root ? [root.documentElement, root.body] : []).filter((el) => !!el);
+
+  let written: Set<string> | null = null;
+  const isPages = (v: Variant): boolean => {
+    if (page.some((el) => matchesVariant(el, v))) return true;
+    if (!written) {
+      written = new Set();
+      for (const rule of new Set([...declarationsByToken.values()].flat())) {
+        for (const [, rest] of rule.selector.matchAll(PAGE_COMPOUND)) {
+          const { on, off } = conditionsIn(rest!);
+          for (const raw of [...on.keys(), ...off.keys()]) written.add(raw);
+        }
+      }
+    }
+    return written.has(v.raw);
+  };
+
+  /** How many tokens have each word in their name. */
+  let common: Map<string, number> | null = null;
+  // `acme` in `--acme-background`, where every token starts that way.
+  const isLibrary = (word: string): boolean => {
+    if (!common) {
+      common = new Map();
+      for (const name of tokenNames) for (const w of new Set(wordsOf(name))) common.set(w, (common.get(w) ?? 0) + 1);
+    }
+    return (common.get(word) ?? 0) * 2 > tokenNames.length;
+  };
+
+  /** How many tokens each condition sets, and how many the page sets on itself. */
+  let reach: Map<string, Set<string>> | null = null;
+  const reachOf = (raw: string): number => {
+    if (!reach) {
+      reach = new Map();
+      for (const [token, rules] of declarationsByToken) {
+        for (const rule of rules) {
+          const { on } = conditionsOf(rule);
+          const under = on.size ? on.keys() : /^(?::root|:host|html|body)\b/.test(rule.selector) ? [BASE_VARIANT.raw] : [];
+          for (const key of under) {
+            const set = reach.get(key);
+            if (set) set.add(token);
+            else reach.set(key, new Set([token]));
+          }
+        }
+      }
+    }
+    return reach.get(raw)?.size ?? 0;
+  };
+
+  /** What each token is given for one colour scheme only, by the system's setting. */
+  let bySystem: Map<string, Set<string>> | null = null;
+  /** Whether a condition is about light and dark by what it sets, whatever it is called. */
+  const isScheme = (v: Variant, { tokens }: Candidate): boolean => {
+    if (!bySystem) {
+      bySystem = new Map();
+      for (const rule of [...collected.rules.filter((r) => r.schemeOnly), ...(collected.scheme?.elsewhere ?? [])]) {
+        for (const { prop, value } of rule.declarations) {
+          const values = bySystem.get(prop);
+          if (values) values.add(value);
+          else bySystem.set(prop, new Set([value]));
+        }
+      }
+    }
+    return [...tokens].every((token) =>
+      (declarationsByToken.get(token) ?? []).some(
+        (rule) =>
+          !rule.schemeOnly &&
+          conditionsOf(rule).on.has(v.raw) &&
+          rule.declarations.some(({ prop, value }) => prop === 'color-scheme' || (prop === token && bySystem!.get(token)?.has(value))),
+      ),
+    );
+  };
+
+  /** Whether an unnamed condition is on enough, or sets enough, to be the page's. */
+  const isBroad = (v: Variant, { variants }: Candidate): boolean => {
+    const worn = [...carriers(v.raw, collected)];
+    const apart = variants.some(
+      (o) => o !== v && o.kind !== 'base' && !themeWording(o) && [...carriers(o.raw, collected)].some((el) => !worn.includes(el)),
+    );
+    if (apart && worn.length) return false;
+    const palette = Math.max(...variants.filter((o) => o.kind === 'base' || themeWording(o)).map((o) => reachOf(o.raw)), 0);
+    if (palette && reachOf(v.raw) >= Math.max(PALETTE_SIZE, palette / 2)) return true;
+    const all = root?.querySelectorAll('body *').length ?? 0;
+    return worn.some((el) => {
+      const inside = el.getElementsByTagName('*').length;
+      return inside >= WRAPPER_SIZE && (inside + 1) * 2 > all;
+    });
+  };
+
+  // First what each candidate's tokens are named after, because a class that is a component's
+  // in one is so in all of them, whatever else it sets.
+  const known = new Map<string, string>();
+  const named = candidates.map(({ variants, tokens, context }) => {
+    const counts = new Map<string, number>();
+    for (const token of tokens) for (const w of new Set(wordsOf(token))) counts.set(w, (counts.get(w) ?? 0) + 1);
+    const owner = (v: Variant): string | null =>
+      wordsOf(v.name).find(
+        (w) =>
+          w.length > 2 && !PURPOSE_WORD.has(w) && !STATE_WORD.has(w) && !AXIS_LEAD.has(w) && !AXIS_WORD.test(w) &&
+          (counts.get(w) ?? 0) * 2 > tokens.size,
+      ) ?? null;
+    const owners = new Map<string, string>();
+    for (const v of variants) {
+      const word = v.kind === 'base' ? null : owner(v);
+      if (!word) continue;
+      owners.set(v.raw, word);
+      if (!themeWording(v) && !isPages(v)) known.set(v.raw, word);
+    }
+    for (const raw of context) {
+      const word = raw.startsWith('.') ? owner(classVariant(raw.slice(1))) : null;
+      if (word) owners.set(raw, word);
+    }
+    return owners;
+  });
+
+  return candidates.map((candidate, i) => {
+    const owners = named[i]!;
+    const conditions = candidate.variants.filter((v) => v.kind !== 'base');
+    const rules = new Set([...candidate.tokens].flatMap((token) => declarationsByToken.get(token) ?? []));
+
+    const judge = (v: Variant): string | null => {
+      if (isPages(v)) return null;
+      const wording = themeWording(v);
+      const word = owners.get(v.raw);
+      const after = (name: string) => `these tokens are named after the \`${name}\` component, so they are taken for its variants and not for a theme`;
+      if (!wording) {
+        const name = word ?? known.get(v.raw);
+        if (name) return after(name);
+        // `.forest`, which nothing wears, where the page is `.ocean` and has to be one of them.
+        const alternative =
+          conditions.length === candidate.variants.length &&
+          conditions.some((o) => o !== v && !themeWording(o) && isPages(o)) &&
+          ![...carriers(v.raw, collected)].length;
+        return alternative || isScheme(v, candidate) || isBroad(v, candidate) ? null : UNSURE;
+      }
+      if (word) {
+        // `.btn-dark` beside `.btn-primary`.
+        const beside = conditions.some((o) => o !== v && !themeWording(o) && owners.get(o.raw) === word && wordsOf(o.name).length > 1);
+        if (beside) return after(word);
+        // With no other token to go by, two states and no plain one are as likely a component's.
+        const library = isLibrary(word);
+        const alone = [...candidate.tokens].filter((t) => wordsOf(t).includes(word)).length === common?.get(word);
+        const started = candidate.variants.length > conditions.length || conditions.some((o) => o !== v && isKindOf(v.name, o.name));
+        if (!library || (wording === 'state' && alone && !started)) {
+          if (wording === 'state') return after(word);
+          // `class="card card-theme-blue"` is a card. Nothing is only a `salt`.
+          for (const o of conditions) {
+            if (owners.get(o.raw) !== word) continue;
+            for (const el of carriers(o.raw, collected)) if (bare(el).classList.contains(word)) return after(word);
+          }
+        }
+        return null;
+      }
+      // `.card.dark { --card-bg: … }` is a dark card, and `.dark .card { … }` a card in the dark.
+      let owned: string | null = null;
+      for (const rule of rules) {
+        const { on, subject } = conditionsOf(rule);
+        if (!on.has(v.raw)) continue;
+        const block = subject.has(v.raw) ? [...subject.keys()].map((raw) => owners.get(raw)).find((w) => w && !isLibrary(w)) : null;
+        if (!block) return null;
+        owned = block;
+      }
+      return owned && after(owned);
+    };
+
+    const verdicts = new Map(conditions.map((v) => [v, judge(v)]));
+    // `.acme`, where `.acme-dark` is a theme, is what there is without it.
+    for (const v of conditions) {
+      if (v.kind !== 'class' || !verdicts.get(v)) continue;
+      if (conditions.some((o) => o.kind === 'class' && !verdicts.get(o) && isKindOf(o.name, v.name))) verdicts.set(v, null);
+    }
+
+    const only = (kept: Variant[]) => ({
+      ...candidate,
+      name: axisLabel(kept),
+      variants: shortenLabels(kept.map((v) => (v.kind === 'class' ? { ...v, label: v.name } : v))),
+    });
+    const theme = conditions.filter((v) => !verdicts.get(v));
+    if (theme.length === conditions.length) return { theme: candidate, others: [] };
+    const groups = new Map<string, Variant[]>();
+    for (const v of conditions) {
+      const why = verdicts.get(v);
+      if (!why) continue;
+      const group = groups.get(why);
+      if (group) group.push(v);
+      else groups.set(why, [v]);
+    }
+    const others = [...groups].map(([why, group]): [string, Axis] => [why, only(group)]);
+    if (!theme.length) return { theme: null, others };
+    // A rule for a component alone is what there is without the theme.
+    const plain =
+      candidate.variants.length > conditions.length ||
+      theme.length === 1 ||
+      [...rules].some((rule) => !theme.some((v) => conditionsOf(rule).on.has(v.raw)));
+    const kept = only(theme);
+    return { theme: plain ? { ...kept, variants: [{ ...BASE_VARIANT }, ...kept.variants] } : kept, others };
+  });
+}
 
 /** A rule that reads tokens, with the ones it reads. */
 type Reader = [rule: CollectedRule, tokens: Set<string>];

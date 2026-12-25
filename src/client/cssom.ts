@@ -748,6 +748,9 @@ export interface SpecifiedValue {
   viaShorthand: string | null;
 }
 
+/** The stylesheet a value was written in. Null for one written on the element. */
+export const sheetOf = (spec: SpecifiedValue): CSSStyleSheet | null => winners.get(spec)?.style.parentRule?.parentStyleSheet ?? null;
+
 /**
  * Shorthands we fall back to when a longhand lookup comes up empty.
  *

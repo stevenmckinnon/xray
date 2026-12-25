@@ -95,6 +95,99 @@ describe.skipIf(!chromium)('axes, in a real browser', () => {
     });
   });
 
+  /**
+   * A theme or the variants of a component: the answer follows from reading each page. `#t`
+   * holds a hardcoded value equal to a token, and `locked` is what it breaks in.
+   */
+  describe('a theme or a component', () => {
+    const ROOT = `:root { ${LIGHT} } .dark { ${DARK} }`;
+    const CALLOUT = `.callout-info { --callout-bg: #def; --callout-fg: #024; --callout-bd: #9cf }
+      .callout-warn { --callout-bg: #fed; --callout-fg: #420; --callout-bd: #fc9 }`;
+    const PARTS = '.callout-title { color: var(--callout-fg) } .callout-body { background: var(--callout-bg); border: 1px solid var(--callout-bd) }';
+    const callout = (style: string, kind = 'callout-info') => `<div class="${kind}"><b class="callout-title">x</b><p class="callout-body" id="t" style="${style}">x</p></div>`;
+    const DARK_AXIS = { dark: ['base', 'dark'] };
+    const generic = (a: string, b: string) => `${a} { --bg: #def; --fg: #024; --bd: #9cf } ${b} { --bg: #fed; --fg: #420; --bd: #fc9 }
+      .title { color: var(--fg) } .body { background: var(--bg); border-color: var(--bd) }`;
+    const INFO = 'background-color: #def';
+
+    type Row = [name: string, css: string, body: string, axes: Record<string, string[]>, locked: string[] | null, attrs?: string];
+
+    it.each<Row>([
+      ['read by the parts of a callout', `${ROOT} ${CALLOUT} ${PARTS}`, callout(INFO), DARK_AXIS, null],
+      ['read by the callout itself', `${ROOT} ${CALLOUT} [class*="callout-"] { background: var(--callout-bg); color: var(--callout-fg) }`,
+        `<div class="callout-info" id="t" style="${INFO}">x</div>`, DARK_AXIS, null],
+      ['read by parts with other names', `.card-blue { --card-bg: #def; --card-text: #024; --card-line: #9cf } .card-pink { --card-bg: #fde; --card-text: #402; --card-line: #f9c }
+        .title { color: var(--card-text) } .body { background: var(--card-bg); border: 1px solid var(--card-line) }`,
+        `<div class="card-blue"><h3 class="title">x</h3><p class="body" id="t" style="${INFO}">x</p></div>`, {}, null],
+      ['several on show at once', `${ROOT} ${CALLOUT} ${PARTS}`, `${callout(INFO)}${callout('', 'callout-warn').replace(' id="t"', '')}`, DARK_AXIS, null],
+      ['with defaults on the root', `${ROOT} :root { --callout-bg: #eee; --callout-fg: #222; --callout-bd: #ccc } ${CALLOUT} ${PARTS}`, callout(INFO), DARK_AXIS, null],
+      ['a base class and modifiers', `${ROOT} .callout { --callout-bg: #eee; --callout-fg: #222; --callout-bd: #ccc }
+        .callout.info { --callout-bg: #def; --callout-fg: #024; --callout-bd: #9cf } .callout.warn { --callout-bg: #fed; --callout-fg: #420; --callout-bd: #fc9 } ${PARTS}`,
+        callout(INFO, 'callout info'), DARK_AXIS, null],
+      ['told apart by an attribute', `${ROOT} .callout[data-tone=info] { --callout-bg: #def; --callout-fg: #024; --callout-bd: #9cf }
+        .callout[data-tone=warn] { --callout-bg: #fed; --callout-fg: #420; --callout-bd: #fc9 } ${PARTS}`,
+        callout(INFO, 'callout" data-tone="info'), DARK_AXIS, null],
+      ['tokens named for no component', `${ROOT} ${generic('.info', '.warn')}`, `<div class="info"><p class="body" id="t" style="${INFO}">x</p></div>`, DARK_AXIS, null],
+      ['Bootstrap alerts, read by a part', `${ROOT} .alert { --bs-alert-bg: transparent; --bs-alert-color: inherit; --bs-alert-link-color: inherit; color: var(--bs-alert-color) }
+        .alert-info { --bs-alert-bg: #def; --bs-alert-color: #024; --bs-alert-link-color: #013 } .alert-dark { --bs-alert-bg: #ccc; --bs-alert-color: #111; --bs-alert-link-color: #000 }
+        .link { color: var(--bs-alert-link-color) } .inner { background: var(--bs-alert-bg) }`,
+        `<div class="alert alert-info"><p class="inner" id="t" style="${INFO}">x</p></div>`, DARK_AXIS, null],
+      ['a component with a dark kind of its own', `${ROOT} .navbar { --navbar-bg: #def; --navbar-fg: #024; --navbar-bd: #9cf } .navbar-dark { --navbar-bg: #024; --navbar-fg: #def; --navbar-bd: #013 }
+        .brand { color: var(--navbar-fg) } .bar { background: var(--navbar-bg) }`,
+        `<nav class="navbar"><p class="bar" id="t" style="${INFO}">x</p></nav>`, DARK_AXIS, null],
+      ['a component with a theme in its name', `${ROOT} .card-theme-blue { --card-bg: #def; --card-fg: #024; --card-bd: #9cf } .card-theme-pink { --card-bg: #fde; --card-fg: #402; --card-bd: #f9c }
+        .title { color: var(--card-fg) } .body { background: var(--card-bg) }`,
+        `<div class="card card-theme-blue"><p class="body" id="t" style="${INFO}">x</p></div>`, DARK_AXIS, null],
+      ['a callout in a dark theme, against the theme', `${ROOT} ${CALLOUT} ${PARTS}`, callout('background-color: #111'), DARK_AXIS, ['base'], 'class="dark"'],
+      ['a callout with dark colours of its own', `${ROOT} ${CALLOUT} .dark .callout-info { --callout-bg: #024; --callout-fg: #def; --callout-bd: #036 }
+        .dark .callout-warn { --callout-bg: #420; --callout-fg: #fed; --callout-bd: #630 } ${PARTS}`, callout(INFO), DARK_AXIS, ['dark']],
+
+      ['.theme-dark on a section', `:root { ${LIGHT} } .theme-dark { ${DARK} } ${CARD}`,
+        '<p>x</p><p>x</p><p>x</p><section class="theme-dark"><p id="t" style="background-color: #111">x</p></section>', { 'theme-dark': ['base', 'theme-dark'] }, ['base']],
+      ['a light section and a dark one', `.theme-light { ${LIGHT} } .theme-dark { ${DARK} } ${CARD}`,
+        '<section class="theme-light"><p id="t" style="background-color: #fff">x</p></section><section class="theme-dark"><p>x</p></section>', { theme: ['dark', 'light'] }, ['dark']],
+      ['[data-theme] on a preview', `[data-theme=ocean] { ${LIGHT} } [data-theme=forest] { ${DARK} } ${CARD}`,
+        '<p>x</p><p>x</p><div data-theme="ocean"><p id="t" style="background-color: #fff">x</p></div>', { theme: ['forest', 'ocean'] }, ['forest']],
+      ['[data-bs-theme] on any element', `:root, [data-bs-theme=light] { ${LIGHT} } [data-bs-theme=dark] { ${DARK} } ${CARD}`,
+        '<p>x</p><p>x</p><div data-bs-theme="dark"><p id="t" style="background-color: #111">x</p></div>', { 'bs-theme': ['base', 'dark', 'light'] }, ['base', 'light']],
+      ['a density on a toolbar', `:root { ${ROOMY} } .compact { ${TIGHT} } .tool { padding-top: var(--space-100) }`,
+        '<p>x</p><p>x</p><p>x</p><div class="compact"><button class="tool" id="t" style="background-color: red">x</button></div>', { compact: ['base', 'compact'] }, null],
+      ['a Salt density beside a theme', `${ROOT} .salt-density-high { --salt-spacing: 4px; --salt-size-base: 20px; --salt-curve: 2px } .salt-density-low { --salt-spacing: 12px; --salt-size-base: 36px; --salt-curve: 6px }
+        .saltButton { padding-top: var(--salt-spacing) }`,
+        '<p>x</p><div class="salt-density-high"><button class="saltButton" id="t" style="background-color: #fff">x</button></div>', { ...DARK_AXIS, density: ['high', 'low'] }, ['dark']],
+      ['a library whose tokens all carry its name', `:root { --acme-background: #fff; --acme-foreground: #111; --acme-border: #ccc } .acme-dark { --acme-background: #111; --acme-foreground: #eee; --acme-border: #333 }
+        .acme-button { background-color: var(--acme-background) }`, '<button class="acme-button" id="t" style="background-color: #fff">x</button>', { 'acme-dark': ['base', 'acme-dark'].sort() }, ['acme-dark']],
+      ['no wording to go by, on the root', generic('.ocean', '.forest'), `<p id="t" style="${INFO}">x</p>`, { 'forest|ocean': ['forest', 'ocean'] }, ['forest'], 'class="ocean"'],
+      ['no wording to go by, put on the root by a selector', `:root { --bg: #def; --fg: #024; --bd: #9cf } html.ocean { --bg: #012; --fg: #def; --bd: #036 }`,
+        `<p id="t" style="${INFO}">x</p>`, { ocean: ['base', 'ocean'] }, ['ocean']],
+      ['no wording to go by, but a colour scheme of its own', `:root { ${LIGHT} } .midnight { ${DARK} color-scheme: dark }`,
+        '<p id="t" style="background-color: #fff">x</p>', { midnight: ['base', 'midnight'] }, ['midnight']],
+      ['no wording to go by, but most of the palette', `:root { ${LIGHT} --card: #fafafa; --muted: #f5f5f5; --ring: #25e } .ocean { ${DARK} --card: #012; --muted: #123; --ring: #8af }`,
+        '<p id="t" style="background-color: #fff">x</p>', { ocean: ['base', 'ocean'] }, ['ocean']],
+    ])('%s', async (_, css, body, expected, locked, attrs) => {
+      await open(css, body, attrs);
+      expect(await axes()).toEqual(expected);
+      const finding = await find('background-color');
+      if (locked) expect(finding).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { wrongIn: locked } });
+      else expect(finding?.severity).toBe('low');
+    });
+
+    it('says what a dismissed one was taken for', async () => {
+      await open(`${ROOT} ${CALLOUT} ${PARTS} ${generic('.info', '.warn')}`, callout(INFO));
+      expect(await find('background-color')).toMatchObject({ kind: 'literal', message: expect.stringContaining('is exactly --callout-bg') });
+      expect(await dismissed()).toEqual([
+        { name: 'callout', variants: ['info', 'warn'], tokens: 3, why: expect.stringContaining('named after the `callout` component') },
+        { name: 'info|warn', variants: ['info', 'warn'], tokens: 3, why: expect.stringContaining('`axes` option') },
+      ]);
+    });
+
+    it('is a theme where the axes option says so', async () => {
+      await open(`${ROOT} ${CALLOUT} ${PARTS}`, callout(INFO), '', { axes: [['callout-info', 'callout-warn']] });
+      expect(await find('background-color')).toMatchObject({ kind: 'variant-locked', severity: 'high', variants: { wrongIn: ['callout-warn'] } });
+      expect(await dismissed()).toEqual([]);
+    });
+  });
+
   describe('a real axis', () => {
     const THEME = `:root { ${LIGHT} } .dark { ${DARK} } ${CARD}`;
     const theme = (name: string) => `.${name} { ${LIGHT} } .${name}-dark { ${DARK} }`;

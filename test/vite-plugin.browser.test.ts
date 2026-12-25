@@ -95,6 +95,22 @@ describe.skipIf(!chromium)('in a page Vite serves', { timeout: 30_000 }, () => {
     return missing;
   };
 
+  it('can tell a stylesheet of a dependency from the app\'s own', async () => {
+    const origin = await serve({}, {
+      ...PAGE,
+      'node_modules/kit/package.json': '{ "name": "kit", "version": "1.0.0" }',
+      'node_modules/kit/kit.css': ':root { --kit-gap: 8px } .b { font-size: var(--kit-size) }',
+      'src/own.css': '.b { color: var(--colr-primary) }',
+      'extra.html': '<!doctype html><p class="b">x</p><script type="module">import "kit/kit.css"; import "/src/own.css";</script>',
+    });
+    await visit(`${origin}/extra.html`);
+    const findings = () => page!.evaluate(() => {
+      const xray = (window as any).__xray;
+      return Object.fromEntries(xray.inspect(document.querySelector('.b')).findings.map((f: any) => [f.prop, f.severity]));
+    });
+    await expect.poll(findings).toMatchObject({ 'font-size': 'low', color: 'high' });
+  });
+
   it.each([
     ['/', '/'],
     ['/app/', '/app/'],

@@ -31,7 +31,6 @@ import {
   activeVariant,
   bare,
   configuredAxis,
-  discoverAxes,
   isTooling,
   matchesVariant,
   parentOf,
@@ -39,6 +38,7 @@ import {
   tokenNamesInScope,
   TokenResolver,
   unmentioned,
+  UNSURE,
   type Axis,
   type DismissedAxis,
 } from './tokens.js';
@@ -499,10 +499,16 @@ class Xray implements XrayApi {
     // on a Tailwind page there are dozens of them, which buried the one entry that
     // mattered under `shadow`, `blur` and `duration`.
     const { axisMinTokens } = this.options;
-    const small = discoverAxes(collected, 2)
+    const survey = surveyAxes(collected, 2);
+    const small = survey.axes
       .filter((a) => !kept.has(a.name) && a.tokens.size < axisMinTokens)
       .map((a) => describe(a, a.tokens.size, `changes ${a.tokens.size} tokens, and axisMinTokens is ${axisMinTokens}`));
-    return [...small, ...this.components.map(({ axis, why }) => describe(axis, axis.tokens.size, why))];
+    // Something that only resets a few of a theme's own tokens is no gap: the theme has them.
+    const covered = (token: string) => survey.axes.some((axis) => kept.has(axis.name) && axis.tokens.has(token));
+    const unsure = survey.dismissed
+      .filter(({ axis, why }) => why === UNSURE && axis.tokens.size < axisMinTokens && ![...axis.tokens].every(covered))
+      .map(({ axis, why }) => describe(axis, axis.tokens.size, why));
+    return [...small, ...unsure, ...this.components.map(({ axis, why }) => describe(axis, axis.tokens.size, why))];
   }
 
   // ---------------------------------------------------------------- the page scan
